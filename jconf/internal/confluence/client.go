@@ -1,0 +1,312 @@
+// Package confluence is the hand-rolled Confluence Server/Data Center REST client (D1).
+package confluence
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+)
+
+const (
+	// maxResponse caps every JSON response; anything larger is an upstream error.
+	maxResponse = 1 << 20
+	// excerptCap bounds the body text quoted back on an unexpected response.
+	excerptCap = 400
+	// maxRedirects mirrors the net/http default of ten hops.
+	maxRedirects = 10
+)
+
+// Options configures one Client. Timeout 0 falls back to the target's timeout.
+type Options struct {
+	Timeout   time.Duration
+	DryRun    bool
+	UserAgent string
+}
+
+// Client talks to one instance: base is <url>/rest/api, site is <url> for _links joins.
+type Client struct {
+	base  *url.URL
+	site  *url.URL
+	token string
+	http  *http.Client
+	opts  Options
+}
+
+// New validates the target and derives the two base URLs; a bad target is a config error.
+func New(t *config.Target, o Options) (*Client, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	site, err := url.Parse(t.URL)
+	if err != nil {
+		return nil, errs.Wrap(errs.Config, err, "target %q url", t.Name)
+	}
+	site.Path = strings.TrimSuffix(site.Path, "/")
+	site.RawPath, site.RawQuery, site.Fragment = "", "", ""
+	base := *site
+	base.Path += "/rest/api"
+	if o.Timeout <= 0 {
+		timeout, err := t.Duration()
+		if err != nil {
+			return nil, errs.Wrap(errs.Config, err, "target %q timeout", t.Name)
+		}
+		o.Timeout = timeout
+	}
+	if o.UserAgent == "" {
+		o.UserAgent = "jconf"
+	}
+	return &Client{
+		base:  &base,
+		site:  site,
+		token: t.Secret(),
+		http:  &http.Client{CheckRedirect: crossHostRedirect},
+		opts:  o,
+	}, nil
+}
+
+// authHeader is the only auth this client speaks: a personal access token (D3).
+func (c *Client) authHeader() string { return "Bearer " + c.token }
+
+// DryRunEnabled reports whether write helpers must call DoDry instead of Do.
+func (c *Client) DryRunEnabled() bool { return c.opts.DryRun }
+
+// Do sends one call and returns the raw response body; path is relative to /rest/api.
+func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body any) ([]byte, error) {
+	payload, err := marshalBody(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := c.request(ctx, method, path, query, payload)
+	if err != nil {
+		return nil, err
+	}
+	return c.send(req, method, path)
+}
+
+// DoDry builds the request Do would send and returns it unsent, for --dry-run reporting.
+func (c *Client) DoDry(ctx context.Context, method, path string, query url.Values, body any) (*DryRun, error) {
+	payload, err := marshalBody(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := c.request(ctx, method, path, query, payload)
+	if err != nil {
+		return nil, err
+	}
+	return &DryRun{Method: method, Path: req.URL.RequestURI(), Body: payload}, nil
+}
+
+// marshalBody encodes a JSON request body; nil means "this call has no body".
+func marshalBody(body any) ([]byte, error) {
+	if body == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, errs.Wrap(errs.Failure, err, "encode request body")
+	}
+	return raw, nil
+}
+
+// request builds the authenticated call; the caller owns sending it.
+func (c *Client) request(ctx context.Context, method, path string, query url.Values, payload []byte) (*http.Request, error) {
+	target := *c.base
+	target.Path = c.base.Path + "/" + strings.TrimPrefix(path, "/")
+	target.RawQuery = ""
+	if query != nil {
+		target.RawQuery = query.Encode()
+	}
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
+	if err != nil {
+		return nil, errs.Wrap(errs.Failure, err, "build %s %s", method, path)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", c.authHeader())
+	req.Header.Set("User-Agent", c.opts.UserAgent)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+// send runs the request under the per-call timeout and maps the answer to a payload or a code.
+func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(req.Context(), c.opts.Timeout)
+	defer cancel()
+	resp, err := c.http.Do(req.WithContext(ctx))
+	if err != nil {
+		return nil, errs.Wrap(errs.Upstream, err, "%s %s", method, path)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil {
+		return nil, errs.Wrap(errs.Upstream, err, "read %s %s response", method, path)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, statusError(method, resp, raw)
+	}
+	if len(raw) > maxResponse {
+		return nil, errs.New(errs.Upstream, "%s %s: response over the %d byte cap", method, path, maxResponse)
+	}
+	if len(raw) > 0 && !json.Valid(raw) {
+		return nil, errs.New(errs.Upstream, "%s %s: %s body is not JSON: %s", method, path, resp.Status, excerpt(raw))
+	}
+	return raw, nil
+}
+
+// crossHostRedirect stops off-site redirects so a bearer token never leaves its host (D3).
+func crossHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects || req.URL.Host != via[0].URL.Host {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+// statusError maps one non-2xx answer onto the documented exit codes.
+func statusError(method string, resp *http.Response, raw []byte) error {
+	status := resp.StatusCode
+	msg := apiMessage(raw)
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return errs.New(errs.Auth, "%s", statusText(resp, msg))
+	case status == http.StatusNotFound:
+		return errs.New(errs.NotFound, "%s", statusText(resp, msg))
+	case status == http.StatusConflict && method != http.MethodPost:
+		// A POST conflict is a duplicate title, not a version race (contracts/confluence-api.md).
+		return conflictError(msg)
+	case status >= 300 && status < 400:
+		return errs.New(errs.Upstream, "%d redirect not followed (%s)", status, resp.Header.Get("Location"))
+	case status == http.StatusTooManyRequests:
+		return errs.New(errs.Upstream, "%s%s", statusText(resp, msg), retryAfter(resp))
+	}
+	return errs.New(errs.Upstream, "%s", statusText(resp, msg))
+}
+
+// statusText renders "<code> <text>" plus the API message when there is one.
+func statusText(resp *http.Response, msg string) string {
+	text := strconv.Itoa(resp.StatusCode) + " " + http.StatusText(resp.StatusCode)
+	if msg == "" {
+		return text
+	}
+	return text + ": " + msg
+}
+
+// retryAfter appends the server's Retry-After when it sent one; the client never retries.
+func retryAfter(resp *http.Response) string {
+	if value := resp.Header.Get("Retry-After"); value != "" {
+		return " (retry after " + value + ")"
+	}
+	return ""
+}
+
+// conflictError words an update conflict with both versions when the message names them.
+func conflictError(msg string) error {
+	if sent, server, ok := conflictVersions(msg); ok {
+		return errs.New(errs.Conflict, "version conflict: sent %d, server has %d", sent, server)
+	}
+	if msg == "" {
+		return errs.New(errs.Conflict, "version conflict")
+	}
+	return errs.New(errs.Conflict, "version conflict: %s", msg)
+}
+
+// conflictVersions pulls the first two integers out of the server's conflict wording.
+func conflictVersions(msg string) (sent, server int, ok bool) {
+	var nums [2]int
+	found := 0
+	for i := 0; i < len(msg); i++ {
+		if msg[i] < '0' || msg[i] > '9' {
+			continue
+		}
+		end := i
+		for end < len(msg) && msg[end] >= '0' && msg[end] <= '9' {
+			end++
+		}
+		value, err := strconv.Atoi(msg[i:end])
+		if err != nil || found == len(nums) {
+			return 0, 0, false
+		}
+		nums[found] = value
+		found++
+		i = end - 1
+	}
+	if found != len(nums) {
+		return 0, 0, false
+	}
+	return nums[0], nums[1], true
+}
+
+// apiMessage decodes Confluence's {"message": "..."}; anything else becomes an excerpt.
+func apiMessage(raw []byte) string {
+	var envelope struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &envelope) == nil && envelope.Message != "" {
+		return clip(envelope.Message)
+	}
+	return excerpt(raw)
+}
+
+// excerpt renders at most excerptCap bytes of a response with the markup stripped.
+func excerpt(raw []byte) string { return clip(stripTags(string(raw))) }
+
+// stripTags drops markup so an error page stays readable on a single line.
+func stripTags(text string) string {
+	var out strings.Builder
+	out.Grow(len(text))
+	inTag := false
+	for _, r := range text {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+			out.WriteByte(' ')
+		case !inTag:
+			out.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.Fields(out.String()), " ")
+}
+
+// clip bounds text to the excerpt cap without splitting a rune.
+func clip(text string) string {
+	if len(text) <= excerptCap {
+		return text
+	}
+	cut := excerptCap
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "…"
+}
+
+// fetchJSON runs a GET and decodes the response into T; an empty body leaves the zero value.
+func fetchJSON[T any](ctx context.Context, c *Client, path string, query url.Values) (T, error) {
+	var out T
+	raw, err := c.Do(ctx, http.MethodGet, path, query, nil)
+	if err != nil {
+		return out, err
+	}
+	if len(raw) == 0 {
+		return out, nil
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, errs.Wrap(errs.Upstream, err, "decode %s", path)
+	}
+	return out, nil
+}

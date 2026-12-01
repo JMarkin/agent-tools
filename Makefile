@@ -1,10 +1,10 @@
 # Root targets delegate to the tool that owns the detail; each tool keeps its Makefile.
 GO ?= go
 
-.PHONY: build test lint integration jmdb-% jget-% jmmail-%
+.PHONY: build test lint integration jmdb-% jget-% jmmail-% jconf-%
 
 build:
-	$(GO) build -o bin/ ./jmdb/cmd/jmdb ./jget/cmd/jget ./jmmail/cmd/jmmail
+	$(GO) build -o bin/ ./jmdb/cmd/jmdb ./jget/cmd/jget ./jmmail/cmd/jmmail ./jconf/cmd/jconf
 
 # Live-engine tests skip on empty vars, so this stays docker- and network-free.
 test:
@@ -25,6 +25,8 @@ jget-%:
 	$(MAKE) -C jget $*
 jmmail-%:
 	$(MAKE) -C jmmail $*
+jconf-%:
+	$(MAKE) -C jconf $*
 
 # Each tool names its live suite differently; these are the short forms.
 jmdb-integration:

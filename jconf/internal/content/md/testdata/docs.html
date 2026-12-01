@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><title>Configuration reference - jget</title></head><body>
+<nav class="sidebar"><a href="/docs/intro">Intro</a><a href="/docs/config">Config</a></nav>
+<main>
+<h1>Configuration reference</h1>
+<p>jget reads configuration from three sources, applied in order.</p>
+<pre><code class="language-toml">format = "json"
+max_tokens = 4000
+</code></pre>
+<h2>Environment</h2>
+<pre><code class="language-sh">export JGET_ARCHIVE_DIR=/tmp/archive
+</code></pre>
+<table><thead><tr><th>Variable</th><th>Meaning</th></tr></thead>
+<tbody><tr><td>JGET_ARCHIVE</td><td>0 disables writes</td></tr>
+<tr><td>JGET_STATE_DIR</td><td>sessions and keys</td></tr></tbody></table>
+<p>Inline code such as <code>--format json</code> is fine.</p>
+</main>
+<footer><a href="/privacy">Privacy</a></footer>
+</body></html>

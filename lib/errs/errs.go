@@ -21,10 +21,13 @@ type Error struct {
 	Msg  string
 	Hint string
 	Err  error
+	// Inline renders the hint in parentheses on the message line instead of
+	// a separate indented line; jconf reports one line per failure.
+	Inline bool
 }
 
-// Error implements error. The cause is appended, then any hint on its own
-// indented line.
+// Error implements error. The cause is appended, then any hint, indented on
+// its own line unless Inline is set.
 func (e *Error) Error() string {
 	msg := e.Msg
 	if e.Err != nil {
@@ -32,6 +35,9 @@ func (e *Error) Error() string {
 	}
 	if e.Hint == "" {
 		return msg
+	}
+	if e.Inline {
+		return msg + " (hint: " + e.Hint + ")"
 	}
 	return msg + "\n  hint: " + e.Hint
 }

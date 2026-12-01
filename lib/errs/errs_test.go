@@ -46,4 +46,9 @@ func TestErrorRendering(t *testing.T) {
 	if got, want := wrapped.Error(), "GET https://example.com: i/o timeout"; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
 	}
+	wrapped.Inline = true
+	wrapped.WithHint("retry once")
+	if got, want := wrapped.Error(), "GET https://example.com: i/o timeout (hint: retry once)"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
 }

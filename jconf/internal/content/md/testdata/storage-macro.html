@@ -1,0 +1,13 @@
+<h1>Macros</h1>
+<p>Storage bodies carry elements that Markdown cannot express.</p>
+<ac:structured-macro ac:name="info">
+  <ac:parameter ac:name="title">Heads up</ac:parameter>
+  <ac:rich-text-body>
+    <p>The info panel body survives as plain text.</p>
+  </ac:rich-text-body>
+</ac:structured-macro>
+<p>A macro with an empty body renders nothing:
+  <ac:structured-macro ac:name="toc"/></p>
+<h2>References</h2>
+<p>Read the <ac:link><ri:page ri:content-title="Release notes"/><ac:plain-text-link-body><![CDATA[release notes]]></ac:plain-text-link-body></ac:link> for the full list, or the attached <ac:link><ri:attachment ri:filename="spec.pdf"/><ac:plain-text-link-body><![CDATA[spec]]></ac:plain-text-link-body></ac:link>.</p>
+<p>The page id reference <ri:page ri:content-title="Page 42"/> has no link body, so only its neighbours render.</p>

@@ -40,7 +40,7 @@
 
             # One go.sum serves every tool, so every build shares this hash.
             # Refresh after a dependency change: nix build .#jmdb 2>&1 | grep 'got:'
-            vendorHash = "sha256-A2JdVqJijXfHL+PDwy6Z0bpAfXEy9nBO/bmMHJqEvt0=";
+            vendorHash = "sha256-T4q+NeBxpmlSdG+ZLle+uXzSzhSzlJi4WMPrTN0ytgU=";
 
             mk = args: pkgs.callPackage ./nix/package.nix ({ inherit version vendorHash; } // args);
 
@@ -65,6 +65,18 @@
                 pname = "jmmail";
                 description = "Read-only mail CLI for AI agents: EWS + IMAP, offline cache";
                 homepage = "https://git.jmarkin.ru/jmarkin/jmmail";
+              };
+
+              jconf = mk {
+                pname = "jconf";
+                description = "Agent-facing CLI for Confluence Server/Data Center: pages, comments, attachments, labels, CQL search";
+                homepage = "https://git.jmarkin.ru/jmarkin/jconf";
+                # The binary reports the flake revision, so `jconf version` names the build.
+                ldflags = [
+                  "-s"
+                  "-w"
+                  "-X git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/cli.version=${version}"
+                ];
               };
 
               jget = mk {
@@ -123,14 +135,17 @@
             jmdb = import ./nix/home-manager/jmdb.nix { inherit self; };
             jget = import ./nix/home-manager/jget.nix { inherit self; };
             jmmail = import ./nix/home-manager/jmmail.nix { inherit self; };
+            jconf = import ./nix/home-manager/jconf.nix { inherit self; };
           };
           nixosModules = {
             jmdb = import ./nix/system/jmdb.nix { inherit self; };
             jmmail = import ./nix/system/jmmail.nix { inherit self; };
+            jconf = import ./nix/system/jconf.nix { inherit self; };
           };
           darwinModules = {
             jmdb = import ./nix/system/jmdb.nix { inherit self; };
             jmmail = import ./nix/system/jmmail.nix { inherit self; };
+            jconf = import ./nix/system/jconf.nix { inherit self; };
           };
         };
       }
