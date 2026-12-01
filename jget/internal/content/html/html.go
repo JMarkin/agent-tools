@@ -197,7 +197,7 @@ func resolve(base *url.URL, ref string) string {
 	return base.ResolveReference(parsed).String()
 }
 
-// toMarkdown converts a selection to CommonMark with table support.
+// toMarkdown converts a selection to CommonMark through the shared renderer.
 // toMarkdown renders a node with the shared converter, plugin set and cleanup.
 func toMarkdown(root *goquery.Selection, base *url.URL) (string, error) {
 	return libhtmlmd.ToMarkdown(root.Get(0), base)

@@ -64,3 +64,20 @@ func TestTruncateKeepsWholeRunes(t *testing.T) {
 
 // utf8Valid reports whether b is valid UTF-8; the test keeps the boundary check honest.
 func utf8Valid(b []byte) bool { return strings.ToValidUTF8(string(b), "\uFFFD") == string(b) }
+
+func TestTinyCapEmitsOnlyTheNote(t *testing.T) {
+	var buf bytes.Buffer
+	info, err := Render(&buf, Payload{Text: strings.Repeat("x", 5000)}, Options{Format: Text, MaxBytes: 20})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !info.Truncated {
+		t.Fatal("expected truncation")
+	}
+	if strings.Contains(buf.String(), "x") {
+		t.Fatalf("cap not honored, got %d bytes: %q", buf.Len(), buf.String())
+	}
+	if !strings.Contains(buf.String(), "[truncated: kept 20 of 5001 bytes]") {
+		t.Fatalf("no note: %q", buf.String())
+	}
+}

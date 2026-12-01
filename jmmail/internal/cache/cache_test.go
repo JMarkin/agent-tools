@@ -79,7 +79,7 @@ func TestMetaRoundTrip(t *testing.T) {
 
 func TestStampWritesSchemaVersion(t *testing.T) {
 	store, writer := newCache(t)
-	if err := writer.Stamp(); err != nil {
+	if err := writer.Stamp(t.Context()); err != nil {
 		t.Fatalf("stamp: %v", err)
 	}
 	value, err := store.Meta("schema_version")
@@ -256,19 +256,6 @@ func TestReadDoesNotDeleteBusyCache(t *testing.T) {
 	}
 }
 
-func TestDSNKeepsURIDelimitersInThePath(t *testing.T) {
-	path := "/tmp/q?m#x%20.db"
-	for _, dsn := range []string{readDSN(path, time.Second), writeDSN(path, time.Second)} {
-		full := "file:" + dsnPath(path) + "?" + strings.SplitN(dsn, "?", 2)[1]
-		if strings.Count(full, "?") != 1 || strings.Contains(full, "#") {
-			t.Fatalf("dsn keeps a raw uri delimiter: %q", full)
-		}
-		if !strings.Contains(full, dsnPath(path)) {
-			t.Fatalf("dsn lost the escaped path: %q", full)
-		}
-	}
-}
-
 func TestWithWriteDoesNotRebuildAStaleCache(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mail.db")
 	writer, err := OpenWriter(t.Context(), path, time.Second)
@@ -315,5 +302,18 @@ func TestProbeReportsCorruptionNotBusy(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unreadable") {
 		t.Fatalf("err = %v, want the real cause", err)
+	}
+}
+
+func TestDefaultPathFollowsXDGWithAndWithoutHome(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", "/tmp/xdg-cache")
+	t.Setenv("HOME", "")
+	if got, want := DefaultPath("work"), "/tmp/xdg-cache/jmmail/work.db"; got != want {
+		t.Fatalf("with XDG only, got %q want %q", got, want)
+	}
+
+	t.Setenv("XDG_CACHE_HOME", "")
+	if got, want := DefaultPath("work"), filepath.Join("jmmail", "work.db"); got != want {
+		t.Fatalf("without HOME and XDG, got %q want %q", got, want)
 	}
 }

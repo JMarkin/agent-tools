@@ -9,6 +9,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/content"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // cachePlan is the archive decision taken before the network.
@@ -79,7 +80,7 @@ func (f *Fetcher) serveStored(plan *cachePlan, v *archive.Version, cache string,
 		Classification: meta.Classification,
 		Title:          storedTitle(meta, markdown),
 		Markdown:       markdown,
-		Tokens:         output.Tokens(markdown),
+		Tokens:         textcap.Tokens(markdown),
 		Truncated:      truncated,
 		Cache:          cache,
 		Warnings:       meta.Warnings,
@@ -174,7 +175,7 @@ func (f *Fetcher) serveDiff(plan *cachePlan, versions []archive.Version, o Optio
 	} else {
 		res.Envelope.Markdown = diff
 	}
-	res.Envelope.Tokens = output.Tokens(res.Envelope.Markdown)
+	res.Envelope.Tokens = textcap.Tokens(res.Envelope.Markdown)
 	return res, nil
 }
 

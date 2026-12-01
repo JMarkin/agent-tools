@@ -9,9 +9,10 @@ import (
 const (
 	// paginationCap is the hard stop for --all (D8); reaching it is reported, not an error.
 	paginationCap = 1000
-	// defaultLimit mirrors the documented --limit default.
-	defaultLimit = 25
 )
+
+// DefaultLimit mirrors the documented --limit default.
+const DefaultLimit = 25
 
 // rawPage is the wire shape of every v1 list response.
 type rawPage[T any] struct {
@@ -27,7 +28,7 @@ type rawPage[T any] struct {
 // paginate walks one list endpoint; with all false it sends exactly one request.
 func paginate[T any](ctx context.Context, c *Client, path string, q url.Values, limit int, all bool) (PageSlice[T], error) {
 	if limit <= 0 {
-		limit = defaultLimit
+		limit = DefaultLimit
 	}
 	query := cloneQuery(q)
 	query.Set("limit", strconv.Itoa(limit))

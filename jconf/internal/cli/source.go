@@ -15,13 +15,12 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/pageref"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 const (
 	// bodyCap bounds one body argument; a larger body belongs to a file anyway.
 	bodyCap = 5 << 20
-	// defaultLimit mirrors the documented --limit default.
-	defaultLimit = 25
 	// bodyMarkdown is the default body representation; storage is the macro escape hatch.
 	bodyMarkdown = "markdown"
 	bodyStorage  = "storage"
@@ -113,11 +112,11 @@ func readBody(cmd *cobra.Command, path string) ([]byte, error) {
 
 // readCapped reads one body and rejects anything over the cap instead of truncating it.
 func readCapped(r io.Reader) ([]byte, error) {
-	raw, err := io.ReadAll(io.LimitReader(r, bodyCap+1))
+	raw, over, err := textcap.Read(r, bodyCap)
 	if err != nil {
 		return nil, errs.Wrap(errs.Usage, err, "read body")
 	}
-	if len(raw) > bodyCap {
+	if over {
 		return nil, tooLarge()
 	}
 	return raw, nil
@@ -244,7 +243,7 @@ func bodyFormatFlag(cmd *cobra.Command) {
 
 // limitFlags adds the pagination pair every listing takes.
 func limitFlags(cmd *cobra.Command) {
-	cmd.Flags().Int("limit", defaultLimit, "items to request per call")
+	cmd.Flags().Int("limit", confluence.DefaultLimit, "items to request per call")
 	cmd.Flags().Bool("all", false, "follow pagination to the 1000-item cap")
 }
 

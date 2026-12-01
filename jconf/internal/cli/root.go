@@ -12,6 +12,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 )
 
 // version is stamped by the nix build; a plain go build reports dev.
@@ -83,7 +84,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	flags.String("target", "", "target name from the config; default: its default")
 	flags.String("token", "", "access token; wins over the environment, the keychain and the config")
 	flags.Duration("timeout", 0, "per-request HTTP timeout (default: the target's timeout)")
-	completeFlag(root, "target", completeTargets)
+	cobrahelp.CompleteFlag(root, "target", completeTargets)
 	root.AddCommand(newPageCmd(), newCommentCmd(), newAttachmentCmd(), newLabelCmd(), newSearchCmd())
 	return root
 }

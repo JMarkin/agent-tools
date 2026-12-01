@@ -17,6 +17,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/format"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // Output formats an agent can ask for; text is the token-cheap default.
@@ -199,7 +200,7 @@ func (a *app) printJSONL(items []map[string]any) error {
 // budget reads JMMMAIL_BUDGET: empty or -1 means unlimited.
 func budget() (int, error) {
 	raw := strings.TrimSpace(os.Getenv("JMMMAIL_BUDGET"))
-	value, ok := format.Budget(raw)
+	value, ok := textcap.ParseBudget(raw)
 	if !ok {
 		return 0, errs.Config("JMMMAIL_BUDGET=%q is not a byte count", raw)
 	}

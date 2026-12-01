@@ -6,31 +6,24 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 )
-
-// noFiles stops the shell from offering paths where only our values fit.
-const noFiles = cobra.ShellCompDirectiveNoFileComp
-
-// completeFlag wires a flag's value completion; the flag must already exist.
-func completeFlag(cmd *cobra.Command, name string, fn cobra.CompletionFunc) {
-	_ = cmd.RegisterFlagCompletionFunc(name, fn)
-}
 
 // completeTargets offers target names from the config; it must stay offline and
 // can never prompt, so it reads through Locate but never bootstraps.
 func completeTargets(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	loc, err := config.Locate(optionsOf(cmd).config)
 	if err != nil {
-		return nil, noFiles
+		return nil, cobrahelp.NoFileComp
 	}
 	cfg, err := config.Load(loc.Path)
 	if err != nil {
-		return nil, noFiles
+		return nil, cobrahelp.NoFileComp
 	}
 	names := make([]string, 0, len(cfg.Targets))
 	for name := range cfg.Targets {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names, noFiles
+	return names, cobrahelp.NoFileComp
 }

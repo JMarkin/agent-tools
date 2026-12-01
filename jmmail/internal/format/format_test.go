@@ -47,25 +47,6 @@ func TestMessageText(t *testing.T) {
 	}
 }
 
-func TestBudget(t *testing.T) {
-	cases := map[string]struct {
-		want int
-		ok   bool
-		raw  string
-	}{
-		"empty":     {raw: "", want: 0, ok: true},
-		"unlimited": {raw: "-1", want: 0, ok: true},
-		"number":    {raw: "20000", want: 20000, ok: true},
-		"garbage":   {raw: "abc", want: 0, ok: false},
-	}
-	for name, tc := range cases {
-		got, ok := Budget(tc.raw)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("%s: got %d/%v, want %d/%v", name, got, ok, tc.want, tc.ok)
-		}
-	}
-}
-
 func contains(haystack, needle string) bool {
 	return len(haystack) >= len(needle) && (haystack == needle || indexOf(haystack, needle) >= 0)
 }

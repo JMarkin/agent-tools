@@ -19,6 +19,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fingerprint"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // maxRedirects caps one fetch. More than this is a loop, not a redirect chain.
@@ -153,17 +154,13 @@ func readCapped(r io.Reader, limit int64, encoding string) (data []byte, truncat
 	if limit <= 0 {
 		limit = DefaultMaxBody
 	}
-	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	raw, truncated, err := textcap.Read(r, limit)
 	if err != nil {
 		return nil, false, err
 	}
 	if len(raw) == 0 {
 		// A bodiless 304 or HEAD still carries Content-Encoding; gzip on zero bytes is io.EOF.
 		return nil, false, nil
-	}
-	truncated = int64(len(raw)) > limit
-	if truncated {
-		raw = raw[:limit]
 	}
 	decoded, cut, err := decompress(raw, encoding, limit)
 	if err != nil {

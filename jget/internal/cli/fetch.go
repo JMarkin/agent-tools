@@ -31,6 +31,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fingerprint"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // browserFactory builds the browser renderer. Tests replace it; US7 wires the
@@ -459,7 +460,7 @@ func (a *app) renderTimeout() time.Duration {
 // needs, so a broken host fails before any process starts.
 func (a *app) artifact() (engine.Artifact, error) {
 	exe, _ := os.Executable()
-	found, err := engine.Resolve(a.cfg.KitesurfArtifact, filepath.Join(cacheHome(), "jget"), exe)
+	found, err := engine.Resolve(a.cfg.KitesurfArtifact, filepath.Join(libconfig.CacheDir(), "jget"), exe)
 	if err != nil {
 		return engine.Artifact{}, err
 	}

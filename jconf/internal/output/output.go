@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"unicode/utf8"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // The formats an agent can ask for; text is the token-cheap default.
@@ -43,19 +43,16 @@ func Render(w io.Writer, payload Payload, opts Options) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	info := Info{Bytes: len(raw), Tokens: Tokens(string(raw))}
+	info := Info{Bytes: len(raw), Tokens: textcap.Tokens(string(raw))}
 	if opts.MaxBytes > 0 && len(raw) > opts.MaxBytes {
 		raw = truncate(raw, opts.MaxBytes)
-		info = Info{Bytes: len(raw), Tokens: Tokens(string(raw)), Truncated: true}
+		info = Info{Bytes: len(raw), Tokens: textcap.Tokens(string(raw)), Truncated: true}
 	}
 	if _, err := w.Write(raw); err != nil {
 		return info, errs.Wrap(errs.Failure, err, "write output")
 	}
 	return info, nil
 }
-
-// Tokens estimates the model cost of text; the 4-bytes-per-token rule is enough here.
-func Tokens(text string) int { return (len(text) + 3) / 4 }
 
 // encode picks the rendering; text ends with exactly one newline.
 func encode(payload Payload, format string) ([]byte, error) {
@@ -94,12 +91,9 @@ func CheckFormat(format string) error {
 func truncate(raw []byte, limit int) []byte {
 	note := fmt.Sprintf("\n[truncated: kept %d of %d bytes]\n", limit, len(raw))
 	keep := limit - len(note)
-	if keep < 0 {
-		keep = 0
+	if keep <= 0 { // the note alone fills the cap; Cut's 0 means no cap
+		return []byte(note)
 	}
-	end := keep
-	for end > 0 && !utf8.RuneStart(raw[end]) {
-		end--
-	}
-	return append(raw[:end:end], note...)
+	body, _ := textcap.Cut(string(raw), keep)
+	return append([]byte(body), note...)
 }

@@ -96,8 +96,8 @@ type InstanceEntry struct {
 // Default returns the built-in configuration.
 func Default() Config {
 	return Config{
-		ArchiveDir:   filepath.Join(dataHome(), "jget", "archive"),
-		StateDir:     filepath.Join(stateHome(), "jget"),
+		ArchiveDir:   filepath.Join(libconfig.DataDir(), "jget", "archive"),
+		StateDir:     filepath.Join(libconfig.StateDir(), "jget"),
 		Format:       "md",
 		MaxBodyBytes: 8 << 20,
 		Timeout:      Duration{30 * time.Second},
@@ -269,37 +269,4 @@ func oneOf(v string, allowed ...string) bool {
 		}
 	}
 	return false
-}
-
-// dataHome returns $XDG_DATA_HOME or the macOS/Linux default.
-func dataHome() string {
-	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
-		return v
-	}
-	return filepath.Join(homeDir(), ".local", "share")
-}
-
-// stateHome returns $XDG_STATE_HOME or the macOS/Linux default.
-func stateHome() string {
-	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
-		return v
-	}
-	return filepath.Join(homeDir(), ".local", "state")
-}
-
-// cacheHome returns $XDG_CACHE_HOME or the macOS/Linux default.
-func cacheHome() string {
-	if v := os.Getenv("XDG_CACHE_HOME"); v != "" {
-		return v
-	}
-	return filepath.Join(homeDir(), ".cache")
-}
-
-// homeDir returns the user home directory, or "." when unknown.
-func homeDir() string {
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return h
 }

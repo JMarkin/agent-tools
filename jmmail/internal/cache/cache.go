@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver: the shipped binary stays cgo-free
+
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/sqlcache"
 )
 
 // SchemaVersion bumps drop the cache: it is rebuildable, so no migrations.
@@ -87,16 +89,12 @@ type Cache struct {
 	AttachmentsPath string
 }
 
-// DefaultPath returns the account database path under XDG_CACHE_HOME.
+// DefaultPath returns the account database path under XDG_CACHE_HOME; without a
+// HOME it keeps the cache under the working directory, as it always did.
 func DefaultPath(account string) string {
-	base := os.Getenv("XDG_CACHE_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			base = "."
-		} else {
-			base = filepath.Join(home, ".cache")
-		}
+	base := libconfig.CacheDir()
+	if libconfig.Home() == "." && os.Getenv("XDG_CACHE_HOME") == "" {
+		base = ""
 	}
 	return filepath.Join(base, "jmmail", account+".db")
 }
@@ -110,7 +108,7 @@ func Open(path string, busy time.Duration) (*Cache, error) {
 		}
 		return nil, fmt.Errorf("stat cache: %w", err)
 	}
-	db, err := sql.Open("sqlite", readDSN(path, busy))
+	db, err := sql.Open("sqlite", sqlcache.ReadDSN(path, busy))
 	if err != nil {
 		return nil, fmt.Errorf("open cache: %w", err)
 	}
@@ -120,26 +118,6 @@ func Open(path string, busy time.Duration) (*Cache, error) {
 		Path:            path,
 		AttachmentsPath: attachmentsPath(path),
 	}, nil
-}
-
-// readDSN needs the file: prefix: the driver ignores URI parameters otherwise.
-func readDSN(path string, busy time.Duration) string {
-	return "file:" + dsnPath(path) + "?mode=ro&_busy_timeout=" + busyMillis(busy)
-}
-
-// writeDSN asks for WAL: it is what lets readers answer while a write is open.
-func writeDSN(path string, busy time.Duration) string {
-	return "file:" + dsnPath(path) + "?_busy_timeout=" + busyMillis(busy) +
-		"&_journal_mode=WAL&_synchronous=NORMAL"
-}
-
-// dsnPath escapes the URI delimiters, so a path holding ? or # stays one path.
-func dsnPath(path string) string {
-	return strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
-}
-
-func busyMillis(busy time.Duration) string {
-	return strconv.FormatInt(busy.Milliseconds(), 10)
 }
 
 func attachmentsPath(path string) string {

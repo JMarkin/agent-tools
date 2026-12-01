@@ -25,6 +25,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/guard"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // Browser renders a page and returns its HTML. A real chromedp renderer and a
@@ -202,7 +203,7 @@ func (f *Fetcher) store(plan *cachePlan, res Result, mode string, resp *client.R
 	// The archive holds the whole rendition; --max-tokens shapes the response only.
 	full := res.Document.Markdown
 	meta := metaFrom(res.Envelope, mode, resp, o, f.now())
-	meta.MarkdownBytes, meta.Tokens, meta.Truncated = len(full), output.Tokens(full), resp.Truncated
+	meta.MarkdownBytes, meta.Tokens, meta.Truncated = len(full), textcap.Tokens(full), resp.Truncated
 	if !f.canStore(o) || meta.Freshness.NoStore {
 		return res, nil
 	}
@@ -567,7 +568,7 @@ func (f *Fetcher) result(doc content.Document, mode string, resp *client.Respons
 		Title:          doc.Title,
 		Byline:         byline,
 		Markdown:       markdown,
-		Tokens:         output.Tokens(markdown),
+		Tokens:         textcap.Tokens(markdown),
 		Truncated:      truncated || resp.Truncated,
 		Warnings:       doc.Warnings,
 		Guard:          &report,

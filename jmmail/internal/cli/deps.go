@@ -8,7 +8,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox/ews"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox/imap"
-	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/secret"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // connectHook is connectAccount; tests replace it so no test resolves a secret

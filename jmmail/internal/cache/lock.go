@@ -4,18 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/lockfile"
 )
 
 // Lock is the one-writer guard for a cache file.
 type Lock struct {
-	file *os.File
+	inner *lockfile.Lock
 }
 
 // Lock takes the cache's exclusive lock, waiting up to timeout. A writer that
@@ -25,50 +22,23 @@ func (c *Cache) Lock(timeout time.Duration) (*Lock, error) { return lockFile(c.P
 // lockFile is the same guard without a handle, for the write session that needs
 // the lock before any database exists.
 func lockFile(path string, timeout time.Duration) (*Lock, error) {
-	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 — path is our own cache path
+	lock, err := lockfile.Acquire(path, timeout)
 	if err != nil {
-		return nil, fmt.Errorf("open cache lock: %w", err)
+		var busy *lockfile.Busy
+		if errors.As(err, &busy) {
+			return nil, errs.Busy("cache busy: pid %s", busy.PID)
+		}
+		return nil, err
 	}
-	deadline := time.Now().Add(timeout)
-	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			_ = file.Truncate(0)
-			_, _ = file.WriteAt([]byte(strconv.Itoa(os.Getpid())), 0)
-			return &Lock{file: file}, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-			_ = file.Close()
-			return nil, fmt.Errorf("lock cache: %w", err)
-		}
-		if time.Now().After(deadline) {
-			return nil, errs.Busy("cache busy: pid %s", holderPID(file))
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	return &Lock{inner: lock}, nil
 }
 
 // Unlock releases the cache lock.
 func (l *Lock) Unlock() error {
-	if l == nil || l.file == nil {
+	if l == nil {
 		return nil
 	}
-	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
-	return l.file.Close()
-}
-
-// holderPID names the writer an agent is waiting for; unknown reads as "?".
-func holderPID(file *os.File) string {
-	buf := make([]byte, 16)
-	n, err := file.ReadAt(buf, 0)
-	if n == 0 && err != nil {
-		return "?"
-	}
-	pid := strings.TrimSpace(string(buf[:n]))
-	if pid == "" {
-		return "?"
-	}
-	return pid
+	return l.inner.Unlock()
 }
 
 // WithLock runs write work under the cache lock.

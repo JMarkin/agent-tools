@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/sqlcache"
 )
 
 func TestPutGet(t *testing.T) {
@@ -55,7 +56,7 @@ func TestSchemaBumpDropsFile(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	db, err := sql.Open("sqlite", dsn(path, false))
+	db, err := sql.Open("sqlite", sqlcache.WriteDSN(path, busyTimeout, false))
 	if err != nil {
 		t.Fatalf("open raw: %v", err)
 	}

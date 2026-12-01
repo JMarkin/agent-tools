@@ -15,6 +15,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/content"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // cacheFixture builds a fetcher with an archive and a counting server.
@@ -716,7 +717,7 @@ func seedRaw(t *testing.T, c *cacheFixture, markdown string) archive.Entry {
 			Schema: output.Schema, URL: c.server.URL, FetchedAt: c.now, ValidatedAt: c.now,
 			ResolvedMode: output.ModeRaw, QualityRank: archive.Rank(output.ModeRaw),
 			Classification: content.ClassContent, Credentials: "anon",
-			MarkdownBytes: len(markdown), Tokens: output.Tokens(markdown),
+			MarkdownBytes: len(markdown), Tokens: textcap.Tokens(markdown),
 		},
 		Markdown: []byte(markdown),
 	}); err != nil {
@@ -858,9 +859,9 @@ func assertStoredFullRendition(t *testing.T, c *cacheFixture, full string) {
 	if string(stored) != full {
 		t.Fatalf("stored markdown = %d bytes, want the full %d", len(stored), len(full))
 	}
-	if v.Meta.Truncated || v.Meta.MarkdownBytes != len(full) || v.Meta.Tokens != output.Tokens(full) {
+	if v.Meta.Truncated || v.Meta.MarkdownBytes != len(full) || v.Meta.Tokens != textcap.Tokens(full) {
 		t.Fatalf("meta.json = truncated %v, %d bytes, %d tokens; want false, %d bytes, %d tokens",
-			v.Meta.Truncated, v.Meta.MarkdownBytes, v.Meta.Tokens, len(full), output.Tokens(full))
+			v.Meta.Truncated, v.Meta.MarkdownBytes, v.Meta.Tokens, len(full), textcap.Tokens(full))
 	}
 }
 
@@ -925,14 +926,14 @@ func TestStoredTokenCountMatchesServedMarkdown(t *testing.T) {
 	if cut.Envelope.Tokens > 30 {
 		t.Fatalf("capped response reports %d tokens, want at most 30", cut.Envelope.Tokens)
 	}
-	if want := output.Tokens(cut.Envelope.Markdown); cut.Envelope.Tokens != want {
+	if want := textcap.Tokens(cut.Envelope.Markdown); cut.Envelope.Tokens != want {
 		t.Fatalf("capped tokens = %d, want %d for the served markdown", cut.Envelope.Tokens, want)
 	}
 	full, err := c.fetcher.Fetch(context.Background(), c.options())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := output.Tokens(full.Envelope.Markdown); full.Envelope.Tokens != want {
+	if want := textcap.Tokens(full.Envelope.Markdown); full.Envelope.Tokens != want {
 		t.Fatalf("uncapped tokens = %d, want %d for the served markdown", full.Envelope.Tokens, want)
 	}
 	if c.hits.Load() != 1 {
@@ -950,7 +951,7 @@ func TestServedShortVersionWarns(t *testing.T) {
 			Schema: output.Schema, URL: c.server.URL, FetchedAt: c.now, ValidatedAt: c.now,
 			ResolvedMode: output.ModeStatic, QualityRank: 2, Classification: content.ClassContent, Credentials: "anon",
 			Freshness:     archive.Freshness{CacheControl: "max-age=300"},
-			MarkdownBytes: len(short), Tokens: output.Tokens(short), Truncated: true,
+			MarkdownBytes: len(short), Tokens: textcap.Tokens(short), Truncated: true,
 		},
 		Markdown: []byte(short),
 	}); err != nil {
@@ -1003,7 +1004,7 @@ func TestStoredCutWarningSurvivesJSONPath(t *testing.T) {
 			Schema: output.Schema, URL: c.server.URL, FetchedAt: c.now, ValidatedAt: c.now,
 			ResolvedMode: output.ModeStatic, QualityRank: 2, Classification: content.ClassContent, Credentials: "anon",
 			Freshness:     archive.Freshness{CacheControl: "max-age=300"},
-			MarkdownBytes: len(short), Tokens: output.Tokens(short), Truncated: true,
+			MarkdownBytes: len(short), Tokens: textcap.Tokens(short), Truncated: true,
 		},
 		Markdown: []byte(short),
 	}); err != nil {

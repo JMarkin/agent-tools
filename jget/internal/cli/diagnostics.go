@@ -20,6 +20,7 @@ import (
 	cookiespkg "git.jmarkin.ru/jmarkin/agent-tools/jget/internal/cookies"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // Check statuses.
@@ -190,7 +191,7 @@ func browserCheck(configured, artifactPath string) check {
 	}
 	exe, _ := os.Executable()
 	preflight := engine.Preflight(exec.LookPath, kvmPresent, runtime.GOOS)
-	artifact, err := engine.Resolve(artifactPath, filepath.Join(cacheHome(), "jget"), exe)
+	artifact, err := engine.Resolve(artifactPath, filepath.Join(libconfig.CacheDir(), "jget"), exe)
 	if err != nil {
 		if preflight == nil {
 			return check{Name: "browser", Status: statusOK, Detail: "warm engine machine, no artifact on this host"}

@@ -3,6 +3,7 @@
 package cache
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -13,10 +14,14 @@ import (
 	_ "modernc.org/sqlite" // pure-Go driver: the shipped binary stays cgo-free.
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/sqlcache"
 )
 
 // SchemaVersion bumps drop the file; nothing here is worth migrating.
 const SchemaVersion = 1
+
+// busyTimeout keeps a writer waiting instead of failing on a concurrent handle.
+const busyTimeout = 5 * time.Second
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -45,7 +50,7 @@ func Open(path string) (*Cache, error) {
 	if err := dropIfStale(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", dsn(path, false))
+	db, err := sql.Open("sqlite", sqlcache.WriteDSN(path, busyTimeout, false))
 	if err != nil {
 		return nil, errs.Wrap(errs.Failure, err, "open cache %s", path)
 	}
@@ -68,7 +73,7 @@ func OpenReadOnly(path string) (*Cache, error) {
 		return nil, errs.New(errs.NotFound, "no cache at %s", path).
 			WithHint("run a command that fetches data first")
 	}
-	db, err := sql.Open("sqlite", dsn(path, true))
+	db, err := sql.Open("sqlite", sqlcache.ReadDSN(path, busyTimeout))
 	if err != nil {
 		return nil, errs.Wrap(errs.Failure, err, "open cache %s", path)
 	}
@@ -95,13 +100,16 @@ func (c *Cache) Close() error { return c.db.Close() }
 
 // Version reports the schema version stored in the file.
 func (c *Cache) Version() (int, error) {
-	var raw string
-	if err := c.db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&raw); err != nil {
+	raw, err := sqlcache.SchemaVersion(context.Background(), c.db)
+	if err != nil {
 		return 0, errs.Wrap(errs.NotFound, err, "read cache schema")
 	}
-	version, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, errs.Wrap(errs.Failure, err, "cache schema %q", raw)
+	if raw == "" {
+		return 0, errs.Wrap(errs.NotFound, sql.ErrNoRows, "read cache schema")
+	}
+	version, convErr := strconv.Atoi(raw)
+	if convErr != nil {
+		return 0, errs.Wrap(errs.Failure, convErr, "cache schema %q", raw)
 	}
 	return version, nil
 }
@@ -143,20 +151,9 @@ func (c *Cache) Count() (int, error) {
 	return rows, nil
 }
 
-// dsn keeps one connection busy-waiting instead of failing on a concurrent writer.
-func dsn(path string, readOnly bool) string {
-	mode := "rwc"
-	if readOnly {
-		mode = "ro"
-	}
-	return "file:" + path + "?mode=" + mode + "&_pragma=busy_timeout(5000)"
-}
-
 // setVersion records the schema this binary works with.
 func (c *Cache) setVersion() error {
-	_, err := c.db.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.Itoa(SchemaVersion))
-	if err != nil {
+	if err := sqlcache.StampVersion(context.Background(), c.db, SchemaVersion); err != nil {
 		return errs.Wrap(errs.Failure, err, "record cache schema")
 	}
 	return nil
@@ -167,25 +164,17 @@ func dropIfStale(path string) error {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	db, err := sql.Open("sqlite", dsn(path, true))
+	db, err := sql.Open("sqlite", sqlcache.ReadDSN(path, busyTimeout))
 	if err != nil {
 		return errs.Wrap(errs.Failure, err, "inspect cache %s", path)
 	}
 	defer func() { _ = db.Close() }()
-	var raw string
-	err = db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&raw)
-	if err == nil && raw == strconv.Itoa(SchemaVersion) {
+	version, err := sqlcache.SchemaVersion(context.Background(), db)
+	if err == nil && version == strconv.Itoa(SchemaVersion) {
 		return nil
 	}
-	return drop(path)
-}
-
-// drop removes the database and its write-ahead files.
-func drop(path string) error {
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return errs.Wrap(errs.Failure, err, "drop stale cache %s", path)
-		}
+	if err := sqlcache.RemoveFiles(path); err != nil {
+		return errs.Wrap(errs.Failure, err, "drop stale cache %s", path)
 	}
 	return nil
 }

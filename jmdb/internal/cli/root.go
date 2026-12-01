@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,6 +13,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // Execute runs jmdb with the process streams and returns its exit code.
@@ -175,15 +175,9 @@ func report(w io.Writer, line string) {
 // unlimited.
 func budgetFromEnv() (int, error) {
 	raw := os.Getenv("JMDB_BUDGET")
-	if raw == "" {
-		return 0, nil
-	}
-	budget, err := strconv.Atoi(raw)
-	if err != nil || budget < -1 {
+	budget, ok := textcap.ParseBudget(raw)
+	if !ok {
 		return 0, dberr.Usage("invalid JMDB_BUDGET: " + raw)
-	}
-	if budget < 0 {
-		return 0, nil
 	}
 	return budget, nil
 }

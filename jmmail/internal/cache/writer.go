@@ -17,6 +17,7 @@ import (
 	"modernc.org/sqlite"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/sqlcache"
 )
 
 // Writer is the only handle that may change the cache. It owns the cache lock
@@ -55,7 +56,7 @@ func openWriter(ctx context.Context, path string, timeout time.Duration, rebuild
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite", writeDSN(path, timeout))
+	db, err := sql.Open("sqlite", sqlcache.WriteDSN(path, timeout, true))
 	if err != nil {
 		_ = lock.Unlock()
 		return nil, fmt.Errorf("open cache: %w", err)
@@ -70,7 +71,7 @@ func openWriter(ctx context.Context, path string, timeout time.Duration, rebuild
 		_ = writer.Close()
 		return nil, fmt.Errorf("migrate cache: %w", err)
 	}
-	if err := writer.Stamp(); err != nil {
+	if err := writer.Stamp(ctx); err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("stamp cache: %w", err)
 	}
@@ -106,24 +107,16 @@ func probeStale(ctx context.Context, path string, busy time.Duration) (bool, err
 		}
 		return false, fmt.Errorf("probe cache: %w", err)
 	}
-	db, err := sql.Open("sqlite", writeDSN(path, busy))
+	db, err := sql.Open("sqlite", sqlcache.WriteDSN(path, busy, true))
 	if err != nil {
 		return false, fmt.Errorf("probe cache: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
-	var tables int
-	err = db.QueryRowContext(ctx,
-		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'meta'`).Scan(&tables)
-	if err != nil {
-		return false, probeError(err, path)
+	version, err := sqlcache.SchemaVersion(ctx, db)
+	if errors.Is(err, sqlcache.ErrNoMeta) {
+		return true, nil // nothing stamped yet: rebuild
 	}
-	if tables == 0 {
-		return true, nil // a file without our tables carries no version
-	}
-	var version string
-	err = db.QueryRowContext(ctx,
-		`SELECT coalesce((SELECT value FROM meta WHERE key = 'schema_version'), '')`).Scan(&version)
 	if err != nil {
 		return false, probeError(err, path)
 	}
@@ -148,27 +141,15 @@ func dropStaleCache(path string, rebuild bool) error {
 	if !rebuild {
 		return fmt.Errorf("cache schema changed: run jmmail sync")
 	}
-	return removeCacheFiles(path)
-}
-
-// removeCacheFiles drops the database and its WAL side files; the lock is held.
-func removeCacheFiles(path string) error {
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("drop stale cache: %w", err)
-		}
+	if err := sqlcache.RemoveFiles(path); err != nil {
+		return fmt.Errorf("drop stale cache: %w", err)
 	}
 	return nil
 }
 
 // Stamp records the schema version; a write session runs it once per open.
-func (w *Writer) Stamp() error {
-	_, err := w.DB.Exec(
-		"INSERT INTO meta (key, value) VALUES ('schema_version', ?) "+
-			"ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-		strconv.Itoa(SchemaVersion),
-	)
-	if err != nil {
+func (w *Writer) Stamp(ctx context.Context) error {
+	if err := sqlcache.StampVersion(ctx, w.DB, SchemaVersion); err != nil {
 		return fmt.Errorf("stamp schema version: %w", err)
 	}
 	return nil

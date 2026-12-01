@@ -10,6 +10,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/format"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mime"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // defaultBodyBytes keeps a body inside a useful slice of agent context.
@@ -63,7 +64,7 @@ func (a *app) read(ctx context.Context, id string, flags *readFlags) error {
 	if err != nil {
 		return err
 	}
-	body, truncated := cut(msg.BodyText, flags.bodyBytes)
+	body, truncated := textcap.Cut(msg.BodyText, flags.bodyBytes)
 	warning := ""
 	if msg.BodyText == "" {
 		warning = "body not cached"
@@ -154,20 +155,6 @@ func readFields(msg cache.Message, body string, truncated bool) map[string]any {
 	entity["truncated"] = truncated
 	return entity
 }
-
-// cut trims a body to the byte cap without splitting a rune.
-func cut(body string, limit int) (string, bool) {
-	if limit <= 0 || len(body) <= limit {
-		return body, false
-	}
-	trimmed := body[:limit]
-	for trimmed != "" && !isRuneStart(trimmed[len(trimmed)-1]) {
-		trimmed = trimmed[:len(trimmed)-1]
-	}
-	return trimmed, true
-}
-
-func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
 func humanSize(size int64) string {
 	switch {

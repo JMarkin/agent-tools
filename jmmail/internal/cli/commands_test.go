@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/cache"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
@@ -273,6 +274,22 @@ func TestReadShowsHeaderBodyAndNotes(t *testing.T) {
 	}
 	requireContains(t, h.stderrText(), "note: body truncated (5 bytes)")
 	requireAbsent(t, h.stdoutText(), "вторая строка")
+}
+
+func TestReadBodyCutKeepsValidUTF8(t *testing.T) {
+	h := newHarness(t)
+	msg := h.seed("1", "Inbox", "тема", "ip@example.com", time.Date(2026, 11, 12, 9, 14, 0, 0, time.UTC), false)
+	// "привет" is two bytes per rune, so a 3-byte cap lands inside the second one.
+	h.seedBody(msg, "привет мир", false)
+
+	if code := h.run("read", msg.ShortID, "--body-bytes", "3"); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	if out := h.stdoutText(); !utf8.ValidString(out) {
+		t.Fatalf("cut body is not valid UTF-8: %q", out)
+	}
+	requireContains(t, h.stdoutText(), "привет"[:2])
+	requireAbsent(t, h.stdoutText(), "р")
 }
 
 func TestReadRejectsUnknownAndAmbiguousIDs(t *testing.T) {

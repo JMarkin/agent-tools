@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 const (
@@ -152,14 +152,14 @@ func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
 		return nil, errs.Wrap(errs.Upstream, err, "%s %s", method, path)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	raw, over, err := textcap.Read(resp.Body, maxResponse)
 	if err != nil {
 		return nil, errs.Wrap(errs.Upstream, err, "read %s %s response", method, path)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, statusError(method, resp, raw)
 	}
-	if len(raw) > maxResponse {
+	if over {
 		return nil, errs.New(errs.Upstream, "%s %s: response over the %d byte cap", method, path, maxResponse)
 	}
 	if len(raw) > 0 && !json.Valid(raw) {
@@ -285,14 +285,11 @@ func stripTags(text string) string {
 
 // clip bounds text to the excerpt cap without splitting a rune.
 func clip(text string) string {
-	if len(text) <= excerptCap {
+	body, cut := textcap.Cut(text, excerptCap)
+	if !cut {
 		return text
 	}
-	cut := excerptCap
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
-		cut--
-	}
-	return text[:cut] + "…"
+	return body + "…"
 }
 
 // fetchJSON runs a GET and decodes the response into T; an empty body leaves the zero value.

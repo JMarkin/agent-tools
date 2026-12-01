@@ -2,7 +2,6 @@
 package format
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -61,18 +60,6 @@ func (m Message) Text() string {
 	}
 	b.WriteString("\n" + m.Body + "\n")
 	return trim(b.String())
-}
-
-// Budget reads JMMMAIL_BUDGET-style values: -1 or empty means unlimited.
-func Budget(raw string) (int, bool) {
-	if raw == "" || raw == "-1" {
-		return 0, true
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < -1 {
-		return 0, false
-	}
-	return value, true
 }
 
 func trim(text string) string {

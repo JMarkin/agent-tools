@@ -5,27 +5,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-)
 
-func TestTokensRule(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		in   string
-		want int
-	}{
-		{"", 0},
-		{"a", 1},
-		{"abcd", 1},
-		{"abcde", 2},
-		{strings.Repeat("x", 400), 100},
-		{"привет", 3}, // 12 UTF-8 bytes
-	}
-	for _, tc := range cases {
-		if got := Tokens(tc.in); got != tc.want {
-			t.Fatalf("Tokens(%q) = %d, want %d", tc.in, got, tc.want)
-		}
-	}
-}
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
+)
 
 func TestTruncateNoCap(t *testing.T) {
 	t.Parallel()
@@ -46,7 +28,7 @@ func TestTruncateWithinBudget(t *testing.T) {
 		if !truncated {
 			t.Fatalf("max=%d: expected truncation", max)
 		}
-		if n := Tokens(got); n > max {
+		if n := textcap.Tokens(got); n > max {
 			t.Fatalf("max=%d: result is %d tokens", max, n)
 		}
 		// A budget below the marker's own size can only carry a fragment of it.
@@ -66,7 +48,7 @@ func TestTruncateKeepsValidUTF8(t *testing.T) {
 	if !utf8.ValidString(got) {
 		t.Fatalf("truncated text is not valid UTF-8: %q", got)
 	}
-	if n := Tokens(got); n > 7 {
+	if n := textcap.Tokens(got); n > 7 {
 		t.Fatalf("result is %d tokens, want at most 7", n)
 	}
 }
@@ -89,16 +71,16 @@ func TestTruncateProperty(t *testing.T) {
 		doc := randomDoc(rng, alphabet)
 		limit := rng.Intn(200) + 1
 		got, truncated := Truncate(doc, limit)
-		if Tokens(doc) <= limit {
+		if textcap.Tokens(doc) <= limit {
 			if truncated {
-				t.Fatalf("document of %d tokens reported truncation at %d", Tokens(doc), limit)
+				t.Fatalf("document of %d tokens reported truncation at %d", textcap.Tokens(doc), limit)
 			}
 			continue
 		}
 		if !truncated {
-			t.Fatalf("document of %d tokens was not truncated at %d", Tokens(doc), limit)
+			t.Fatalf("document of %d tokens was not truncated at %d", textcap.Tokens(doc), limit)
 		}
-		if n := Tokens(got); n > limit {
+		if n := textcap.Tokens(got); n > limit {
 			t.Fatalf("limit %d produced %d tokens", limit, n)
 		}
 		if !utf8.ValidString(got) {

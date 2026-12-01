@@ -15,6 +15,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fingerprint"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/guard"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 // fingerprintCmd prints generated browser profiles.
@@ -112,7 +113,7 @@ func (a *app) doBrowser(ctx context.Context, rawURL string, o *fetchOptions) err
 		Provider:     "generic",
 		Title:        doc.Title,
 		Markdown:     scanned.Markdown,
-		Tokens:       output.Tokens(scanned.Markdown),
+		Tokens:       textcap.Tokens(scanned.Markdown),
 		Guard:        &scanned.Report,
 		Warnings:     doc.Warnings,
 		FetchedAt:    time.Now().UTC().Truncate(time.Millisecond),
@@ -124,7 +125,7 @@ func (a *app) doBrowser(ctx context.Context, rawURL string, o *fetchOptions) err
 	}
 	if a.cfg.MaxTokens > 0 {
 		env.Markdown, env.Truncated = output.Truncate(env.Markdown, a.cfg.MaxTokens)
-		env.Tokens = output.Tokens(env.Markdown)
+		env.Tokens = textcap.Tokens(env.Markdown)
 	}
 	return a.render(env, o.out)
 }
