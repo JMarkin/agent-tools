@@ -1,0 +1,148 @@
+{
+  "schema_version": "1.0",
+  "extensions": {
+    "agent-context": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:9a1dc02d2d0139bb03860392ecacef79183be2c442feda2f9ccaa4e5907b1e47",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "agy": [
+          "speckit.agent-context.update"
+        ],
+        "codex": [
+          "speckit.agent-context.update"
+        ],
+        "cursor-agent": [
+          "speckit.agent-context.update"
+        ],
+        "opencode": [
+          "speckit.agent-context.update"
+        ],
+        "zed": [
+          "speckit.agent-context.update"
+        ],
+        "claude": [
+          "speckit.agent-context.update"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-06-25T14:26:49.726496+00:00"
+    },
+    "artifacts": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:a0d4f77d38332aa0ce78b64a0478c2c63fa059831005f8925fbf0df10f0fcc14",
+      "enabled": true,
+      "priority": 20,
+      "registered_commands": {
+        "opencode": [
+          "speckit.artifacts.generate",
+          "speckit.artifacts"
+        ],
+        "claude": [
+          "speckit.artifacts.generate",
+          "speckit.artifacts"
+        ],
+        "codex": [
+          "speckit.artifacts.generate",
+          "speckit.artifacts"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-07-15T19:15:00.000000+00:00"
+    },
+    "cleanup": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:b15a5e3b4e5b43f867c093d962492f502b01503d0ec174611d0797854b017578",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "cursor-agent": [
+          "speckit.cleanup.run",
+          "speckit.cleanup"
+        ],
+        "opencode": [
+          "speckit.cleanup.run",
+          "speckit.cleanup"
+        ],
+        "claude": [
+          "speckit.cleanup.run",
+          "speckit.cleanup"
+        ],
+        "codex": [
+          "speckit.cleanup.run",
+          "speckit.cleanup"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-07-09T19:43:22.957055+00:00"
+    },
+    "wiki": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:0b4b9b3b306ccd3cbf9094d93cada6f5b10cafcc79e330867356cda0a53e137a",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "cursor-agent": [
+          "speckit.wiki.init",
+          "speckit.wiki.ingest",
+          "speckit.wiki.query",
+          "speckit.wiki.lint",
+          "speckit.wiki.status"
+        ],
+        "opencode": [
+          "speckit.wiki.init",
+          "speckit.wiki.ingest",
+          "speckit.wiki.query",
+          "speckit.wiki.lint",
+          "speckit.wiki.status"
+        ],
+        "claude": [
+          "speckit.wiki.init",
+          "speckit.wiki.ingest",
+          "speckit.wiki.query",
+          "speckit.wiki.lint",
+          "speckit.wiki.status"
+        ],
+        "codex": [
+          "speckit.wiki.init",
+          "speckit.wiki.ingest",
+          "speckit.wiki.query",
+          "speckit.wiki.lint",
+          "speckit.wiki.status"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-07-15T12:41:54.023913+00:00"
+    },
+    "gitlab-review": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "enabled": true,
+      "priority": 30,
+      "registered_commands": {
+        "opencode": [
+          "speckit.gitlab-review.fetch",
+          "speckit.gitlab-review"
+        ],
+        "claude": [
+          "speckit.gitlab-review.fetch",
+          "speckit.gitlab-review"
+        ],
+        "codex": [
+          "speckit.gitlab-review.fetch",
+          "speckit.gitlab-review"
+        ]
+      },
+      "registered_skills": [
+        "gitlab-review-fetch"
+      ],
+      "installed_at": "2026-07-16T00:00:00.000000+00:00"
+    }
+  }
+}

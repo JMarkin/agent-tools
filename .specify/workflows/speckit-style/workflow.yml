@@ -1,0 +1,147 @@
+schema_version: "1.0"
+workflow:
+  id: "speckit-style"
+  name: "Full SDD Cycle + features"
+  version: "1.1.0"
+  author: "Yury Markin"
+  description: >-
+    Runs specify → plan → tasks → implement loop → artifacts. Interactive
+    gates (auto=false) or fully non-interactive (auto=true)
+
+requires:
+  # 0.8.5 is the first release with engine-side resolution of the
+  # ``integration: "auto"`` default. Older versions would treat "auto"
+  # as a literal integration key and fail at dispatch.
+  speckit_version: ">=0.8.5"
+  integrations:
+    # The four commands below (specify, plan, tasks, implement) are core
+    # spec-kit commands provided by every integration. The list here is an
+    # advisory, non-exhaustive compatibility hint following the documented
+    # ``any: [...]`` schema -- it is NOT a closed set. The workflow runs
+    # against any integration the project was initialized with, including
+    # ones not listed below, as long as that integration provides the four
+    # core commands referenced in ``steps``.
+    any:
+      - "claude"
+      - "copilot"
+      - "gemini"
+      - "opencode"
+      - "pi"
+
+inputs:
+  spec:
+    type: string
+    required: true
+    prompt: "Describe what you want to build"
+  integration:
+    type: string
+    default: "auto"
+    prompt: >-
+      Integration to use (e.g. claude, pi, opencode, copilot, gemini;
+      'auto' uses the project's initialized integration)
+  scope:
+    type: string
+    default: "full"
+    enum: ["full", "backend-only", "frontend-only"]
+  auto:
+    type: boolean
+    default: false
+    prompt: >-
+      Non-interactive mode: auto-approve gates and loop
+      implement → cleanup → validate until all tasks are done
+  max_iterations:
+    type: number
+    default: 4
+    prompt: >-
+      Hard cap on implement → cleanup → validate loop iterations
+      (engine's literal max_iterations stays as a higher safety net)
+
+steps:
+  - id: specify
+    command: speckit.specify
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "{{ inputs.spec }}"
+
+  # Gates run only in interactive mode (auto=false). In auto mode they are
+  # skipped entirely so the workflow runs end-to-end without human input.
+  - id: review-spec
+    type: if
+    condition: "{{ not inputs.auto }}"
+    then:
+      - id: gate-spec
+        type: gate
+        message: "Review the generated spec before planning."
+        options: [approve, reject]
+        on_reject: abort
+
+  - id: plan
+    command: speckit.plan
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "{{ inputs.spec }}"
+
+  - id: review-plan
+    type: if
+    condition: "{{ not inputs.auto }}"
+    then:
+      - id: gate-plan
+        type: gate
+        message: "Review the plan before generating tasks."
+        options: [approve, reject]
+        on_reject: abort
+
+  - id: tasks
+    command: speckit.tasks
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "{{ inputs.spec }}"
+
+  # Reset the iteration counter so every fresh run starts at 1 (resume of
+  # a paused run continues from its existing counter).
+  - id: reset-loop
+    type: shell
+    run: "rm -f .specify/.loop-iter"
+
+  # Loop implement → cleanup → validate until tasks.md has no unfinished
+  # tasks left, or inputs.max_iterations is reached. The engine's literal
+  # max_iterations is a mandatory safety cap (default 10, must stay above
+  # any reasonable max_iterations input); the real cap is enforced by the
+  # iteration counter in the condition.
+  - id: implement-loop
+    type: do-while
+    condition: >-
+      {{ steps.check-tasks.output.data.remaining_tasks > 0 and
+      steps.check-tasks.output.data.iterations < inputs.max_iterations }}
+    max_iterations: 50
+    steps:
+      - id: implement
+        command: speckit.implement
+        integration: "{{ inputs.integration }}"
+        input:
+          args: "{{ inputs.spec }}"
+      - id: cleanup
+        command: speckit.cleanup.run
+        integration: "{{ inputs.integration }}"
+        input:
+          args: "{{ inputs.spec }}"
+      - id: validate
+        command: speckit.implement
+        integration: "{{ inputs.integration }}"
+        input:
+          args: >-
+            Validation pass: verify that ALL tasks in tasks.md are
+            genuinely completed — check each task's acceptance criteria
+            against the actual code, run the tests. Re-execute ONLY tasks
+            that are missed or incomplete. Do NOT re-run completed tasks,
+            do NOT redo finished work.
+      - id: check-tasks
+        type: shell
+        run: "bash .specify/scripts/bash/remaining-tasks.sh"
+        output_format: json
+
+  - id: artifacts
+    command: speckit.artifacts.generate
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "{{ inputs.spec }}"

@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><title>Why does my TLS handshake fail? - Forum</title></head><body>
+<nav><a href="/">Forum</a><a href="/new">New</a></nav>
+<div id="content">
+<h1>Why does my TLS handshake fail?</h1>
+<div class="post"><p class="author">bob</p><p>The server answers with a reset after ClientHello.</p></div>
+<div class="post"><p class="author">alice</p><p>Your ALPN list probably lacks h2. Try:</p>
+<pre><code>curl -v --tls-max 1.2 https://example.com</code></pre></div>
+<div class="post"><p class="author">bob</p><p>That was it, thanks.</p></div>
+</div>
+<div class="comments"><p>Sign in to reply</p></div>
+</body></html>

@@ -1,0 +1,269 @@
+package driver
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// Catalog SQL; $n placeholders, not psycopg2's %s.
+const (
+	pgTablesSQL = "SELECT table_name FROM information_schema.tables " +
+		"WHERE table_schema = 'public' ORDER BY table_name"
+
+	pgColumnsSQL = `SELECT c.column_name, c.data_type,
+		CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END
+		FROM information_schema.columns c
+		LEFT JOIN (
+			SELECT ku.column_name FROM information_schema.table_constraints tc
+			JOIN information_schema.key_column_usage ku
+				ON tc.constraint_name = ku.constraint_name
+			WHERE tc.table_name = $1 AND tc.constraint_type = 'PRIMARY KEY'
+		) pk ON c.column_name = pk.column_name
+		WHERE c.table_name = $2 AND c.table_schema = 'public'
+		ORDER BY c.ordinal_position`
+
+	// No array_agg: pgx returns arrays as text, so index columns arrive one per
+	// row and are grouped in Go, which also keeps names containing commas intact.
+	pgIndexesSQL = `SELECT i.relname, ix.indisunique, a.attname
+		FROM pg_index ix
+		JOIN pg_class t ON t.oid = ix.indrelid
+		JOIN pg_class i ON i.oid = ix.indexrelid
+		JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
+		WHERE t.relname = $1 AND NOT ix.indisprimary
+		ORDER BY i.relname, array_position(ix.indkey::smallint[], a.attnum::smallint)`
+
+	pgForeignKeysSQL = `SELECT kcu.column_name, ccu.table_name, ccu.column_name
+		FROM information_schema.table_constraints tc
+		JOIN information_schema.key_column_usage kcu
+			ON tc.constraint_name = kcu.constraint_name
+		JOIN information_schema.constraint_column_usage ccu
+			ON ccu.constraint_name = tc.constraint_name
+		WHERE tc.table_name = $1 AND tc.constraint_type = 'FOREIGN KEY'`
+)
+
+// PostgresDriver talks to PostgreSQL through database/sql and pgx's stdlib adapter.
+type PostgresDriver struct {
+	db *sql.DB
+}
+
+func (d *PostgresDriver) Name() string { return "postgres" }
+
+func (d *PostgresDriver) Quote(ident string) string { return quoteDouble(ident) }
+
+// TypeClass fixes the two names the substring helper reads wrong: INTERVAL holds
+// "INT" and MONEY holds no numeric marker at all.
+func (d *PostgresDriver) TypeClass(typ string) string {
+	switch strings.ToUpper(strings.TrimSpace(typ)) {
+	case "MONEY":
+		return ClassNumeric
+	case "INTERVAL":
+		return ClassTemporal
+	}
+	return TypeClass(typ)
+}
+
+func (d *PostgresDriver) Connect(url string) error {
+	handle, err := sql.Open("pgx", url)
+	if err != nil {
+		return fmt.Errorf("open postgres: %w", err)
+	}
+	// database/sql dials lazily; ping so a bad URL fails in Connect like psycopg2 did.
+	if err := handle.Ping(); err != nil {
+		closeQuietly(handle)
+		return fmt.Errorf("connect postgres: %w", err)
+	}
+	if d.db != nil {
+		closeQuietly(d.db)
+	}
+	d.db = handle
+	return nil
+}
+
+func (d *PostgresDriver) Close() error {
+	if d.db == nil {
+		return nil
+	}
+	err := d.db.Close()
+	d.db = nil
+	return err
+}
+
+func (d *PostgresDriver) conn() (*sql.DB, error) {
+	if d.db == nil {
+		return nil, errors.New("postgres: not connected")
+	}
+	return d.db, nil
+}
+
+// limitPool caps this instance's pool; maxConns < 1 keeps the database/sql defaults.
+func (d *PostgresDriver) limitPool(maxConns int) {
+	if d.db == nil || maxConns < 1 {
+		return
+	}
+	d.db.SetMaxOpenConns(maxConns)
+	d.db.SetMaxIdleConns(maxConns)
+}
+
+func (d *PostgresDriver) Tables() ([]string, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	return queryStrings(handle, pgTablesSQL)
+}
+
+func (d *PostgresDriver) Columns(table string) ([]ColumnInfo, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	fks, err := d.ForeignKeys(table)
+	if err != nil {
+		return nil, err
+	}
+	fkOf := make(map[string]string, len(fks))
+	for _, fk := range fks {
+		fkOf[fk.Column] = fk.RefTable + "." + fk.RefColumn
+	}
+
+	rows, err := handle.Query(pgColumnsSQL, table, table)
+	if err != nil {
+		return nil, err
+	}
+	defer closeQuietly(rows)
+
+	var columns []ColumnInfo
+	for rows.Next() {
+		var (
+			name, typ string
+			isPK      bool
+		)
+		if err := rows.Scan(&name, &typ, &isPK); err != nil {
+			return nil, err
+		}
+		columns = append(columns, ColumnInfo{
+			Name: name,
+			Type: strings.ToUpper(typ),
+			IsPK: isPK,
+			FK:   fkOf[name],
+		})
+	}
+	return columns, rows.Err()
+}
+
+func (d *PostgresDriver) Indexes(table string) ([]IndexInfo, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := handle.Query(pgIndexesSQL, table)
+	if err != nil {
+		return nil, err
+	}
+	defer closeQuietly(rows)
+
+	var indexes []IndexInfo
+	for rows.Next() {
+		var (
+			name, column string
+			unique       bool
+		)
+		if err := rows.Scan(&name, &unique, &column); err != nil {
+			return nil, err
+		}
+		if last := len(indexes) - 1; last >= 0 && indexes[last].Name == name {
+			indexes[last].Columns = append(indexes[last].Columns, column)
+			continue
+		}
+		indexes = append(indexes, IndexInfo{Name: name, Columns: []string{column}, Unique: unique})
+	}
+	return indexes, rows.Err()
+}
+
+func (d *PostgresDriver) ForeignKeys(table string) ([]FKInfo, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := handle.Query(pgForeignKeysSQL, table)
+	if err != nil {
+		return nil, err
+	}
+	defer closeQuietly(rows)
+
+	var fks []FKInfo
+	for rows.Next() {
+		var fk FKInfo
+		if err := rows.Scan(&fk.Column, &fk.RefTable, &fk.RefColumn); err != nil {
+			return nil, err
+		}
+		fks = append(fks, fk)
+	}
+	return fks, rows.Err()
+}
+
+func (d *PostgresDriver) RowCount(table string) (int64, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	if err := handle.QueryRow("SELECT COUNT(*) FROM " + d.Quote(table)).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (d *PostgresDriver) Query(query string) (columns []string, rows [][]any, err error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, nil, err
+	}
+	columns, rows, err = queryRows(handle, query)
+	if err != nil {
+		return nil, nil, err
+	}
+	// pgx decodes timestamptz into the machine's zone; UTC keeps one database printing
+	// the same wall clock on every machine.
+	for _, row := range rows {
+		for i, cell := range row {
+			if stamp, ok := cell.(time.Time); ok {
+				row[i] = stamp.UTC()
+			}
+		}
+	}
+	return columns, rows, nil
+}
+
+func (d *PostgresDriver) Exec(query string) (int64, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return 0, err
+	}
+	result, err := handle.Exec(query)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return max(affected, 0), nil
+}
+
+func (d *PostgresDriver) Sample(table string, n int) (columns []string, rows [][]any, err error) {
+	return d.Query(fmt.Sprintf("SELECT * FROM %s ORDER BY RANDOM() LIMIT %d", d.Quote(table), n))
+}
+
+func (d *PostgresDriver) Explain(query string) ([]string, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	return explainLines(handle, query)
+}

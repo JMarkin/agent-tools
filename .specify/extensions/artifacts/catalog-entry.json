@@ -1,0 +1,32 @@
+{
+  "name": "Feature Completion Artifacts",
+  "id": "artifacts",
+  "description": "Generates review.md (technical review with code ranges) and testing.md (manual QA instructions) after feature implementation.",
+  "author": "formin",
+  "version": "1.0.0",
+  "download_url": "",
+  "repository": "",
+  "license": "",
+  "requires": {
+    "speckit_version": ">=0.8.5"
+  },
+  "provides": {
+    "commands": 1,
+    "hooks": 1
+  },
+  "tags": [
+    "quality",
+    "artifacts",
+    "review",
+    "testing",
+    "documentation",
+    "qa"
+  ],
+  "verified": false,
+  "created_at": "2026-07-15T00:00:00Z",
+  "updated_at": "2026-07-15T00:00:00Z",
+  "statistics": {
+    "downloads": 0,
+    "stars": 0
+  }
+}

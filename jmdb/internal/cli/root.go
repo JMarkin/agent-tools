@@ -1,0 +1,159 @@
+// Package cli wires the jmdb commands to the driver, store and format packages.
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/dberr"
+	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
+	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
+)
+
+// Execute runs jmdb with the process streams and returns its exit code.
+func Execute() int {
+	return ExecuteArgs(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+}
+
+// ExecuteArgs runs one invocation; tests pass buffers to capture the output.
+func ExecuteArgs(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	root := newRoot(stdin, stdout)
+	root.SetErr(stderr)
+	root.SetArgs(args)
+	err := root.Execute()
+	if err == nil {
+		return dberr.CodeOK
+	}
+	classified := classify(err)
+	report(stderr, classified.Error())
+	return dberr.Code(classified)
+}
+
+func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "jmdb",
+		Short:         "jmdb — Database CLI for AI agents",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cmd.Help(); err != nil {
+				return err
+			}
+			return dberr.Usage("no command")
+		},
+	}
+	root.SetOut(stdout)
+	root.SetIn(stdin)
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return dberr.Usage(err.Error()) })
+	root.AddCommand(
+		newConnectCmd(), newUseCmd(), newStatusCmd(), newTablesCmd(),
+		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(),
+		newQueryCmd("q", "Execute a SELECT query (alias for query)"),
+		newQueryCmd("query", "Execute a SELECT query"),
+		newSampleCmd(), newCountCmd(),
+		newExecCmd(), newExecFileCmd(), newExplainCmd(),
+		newProfileCmd(), newSnapCmd(), newAuditCmd(), newERDCmd(), newDiffCmd(),
+	)
+	return root
+}
+
+// classify tags cobra's own untyped errors: a mistyped command is a usage error, not SQL.
+func classify(err error) error {
+	if strings.HasPrefix(err.Error(), "unknown command ") {
+		return dberr.Usage(err.Error())
+	}
+	return dberr.Classify(err)
+}
+
+// usageArgs turns cobra's argument-count errors into usage errors so the code is 5.
+func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := check(cmd, args); err != nil {
+			return dberr.Usage(err.Error())
+		}
+		return nil
+	}
+}
+
+// activeDriver opens the active connection, runs fn and always closes the driver.
+func activeDriver(fn func(driver.Driver) error) (err error) {
+	info, ok, err := store.Active()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return dberr.NoConn()
+	}
+	d, err := driver.Open(info.URL)
+	if err != nil {
+		return dberr.Conn(err)
+	}
+	defer func() {
+		if closeErr := d.Close(); closeErr != nil && err == nil {
+			err = dberr.Conn(closeErr)
+		}
+	}()
+	return fn(d)
+}
+
+// activeDriverLimited is activeDriver with this invocation's pool capped at limit.
+func activeDriverLimited(limit int, fn func(driver.Driver) error) (err error) {
+	info, ok, err := store.Active()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return dberr.NoConn()
+	}
+	d, err := driver.OpenWithLimit(info.URL, limit)
+	if err != nil {
+		return dberr.Conn(err)
+	}
+	defer func() {
+		if closeErr := d.Close(); closeErr != nil && err == nil {
+			err = dberr.Conn(closeErr)
+		}
+	}()
+	return fn(d)
+}
+
+// emit writes one newline-terminated item.
+func emit(cmd *cobra.Command, item string) error {
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), item)
+	return err
+}
+
+// emitLines writes lines as one block; no lines means no output at all.
+func emitLines(cmd *cobra.Command, lines []string) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	return emit(cmd, strings.Join(lines, "\n"))
+}
+
+// report writes a line to stderr; a failing stderr has nowhere left to report.
+func report(w io.Writer, line string) {
+	_, _ = io.WriteString(w, line+"\n")
+}
+
+// budgetFromEnv reads JMDB_BUDGET: bytes of rendered output allowed, -1 (the default) means
+// unlimited.
+func budgetFromEnv() (int, error) {
+	raw := os.Getenv("JMDB_BUDGET")
+	if raw == "" {
+		return 0, nil
+	}
+	budget, err := strconv.Atoi(raw)
+	if err != nil || budget < -1 {
+		return 0, dberr.Usage("invalid JMDB_BUDGET: " + raw)
+	}
+	if budget < 0 {
+		return 0, nil
+	}
+	return budget, nil
+}

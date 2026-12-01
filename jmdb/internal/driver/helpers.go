@@ -1,0 +1,101 @@
+package driver
+
+import (
+	"database/sql"
+	"io"
+	"strings"
+)
+
+// closeQuietly drops close errors: reads already report failure through rows.Err.
+func closeQuietly(closer io.Closer) {
+	_ = closer.Close()
+}
+
+// quoteDouble is the ANSI identifier quoting PostgreSQL, ClickHouse and SQLite accept.
+func quoteDouble(ident string) string {
+	return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
+}
+
+// queryRows runs query and returns column names plus rows of plain values:
+// []byte becomes string, nil stays nil, time.Time is left for the format layer.
+func queryRows(db *sql.DB, query string, args ...any) (columns []string, rows [][]any, err error) {
+	columns, _, result, err := queryRowsWithTypes(db, query, args...)
+	return columns, result, err
+}
+
+// queryRowsWithTypes is queryRows plus the driver's column types, which ClickHouse
+// needs to recover the scale dropped from a Decimal.
+func queryRowsWithTypes(db *sql.DB, query string, args ...any) (columns []string, types []*sql.ColumnType, rows [][]any, err error) {
+	handle, err := db.Query(query, args...)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer closeQuietly(handle)
+
+	columns, err = handle.Columns()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	types, err = handle.ColumnTypes()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	result := make([][]any, 0, 16)
+	for handle.Next() {
+		values := make([]any, len(columns))
+		targets := make([]any, len(columns))
+		for i := range values {
+			targets[i] = &values[i]
+		}
+		if err := handle.Scan(targets...); err != nil {
+			return nil, nil, nil, err
+		}
+		for i, v := range values {
+			if b, ok := v.([]byte); ok {
+				values[i] = string(b)
+			}
+		}
+		result = append(result, values)
+	}
+	if err := handle.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	return columns, types, result, nil
+}
+
+// queryStrings runs a single-text-column query.
+func queryStrings(db *sql.DB, query string, args ...any) ([]string, error) {
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer closeQuietly(rows)
+
+	result := make([]string, 0, 16)
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		result = append(result, value)
+	}
+	return result, rows.Err()
+}
+
+// explainLines renders "EXPLAIN <query>" rows as " | "-joined lines, the plan shape a
+// dialect falls back to when it has no custom format.
+func explainLines(db *sql.DB, query string) ([]string, error) {
+	_, rows, err := queryRows(db, "EXPLAIN "+query)
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		cells := make([]string, len(row))
+		for j, cell := range row {
+			cells[j] = text(cell)
+		}
+		lines[i] = strings.Join(cells, " | ")
+	}
+	return lines, nil
+}

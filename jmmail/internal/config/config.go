@@ -1,0 +1,232 @@
+// Package config loads the accounts file and builds backend settings from it.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+)
+
+// EnvPath overrides the config file location.
+const EnvPath = "JMMMAIL_CONFIG"
+
+// Defaults apply when the account leaves a field empty.
+const (
+	DefaultProtocol        = "ews"
+	DefaultKeychainService = "jmmail"
+	DefaultBodyDays        = 30
+	DefaultSyncInterval    = "5m"
+	DefaultMaxCachedMIME   = "1MiB"
+	DefaultBusyTimeout     = "10s"
+	DefaultIMAPPort        = 993
+)
+
+// Config is the whole file.
+type Config struct {
+	DefaultAccount string              `toml:"default_account"`
+	Accounts       map[string]*Account `toml:"accounts"`
+}
+
+// Account is one mailbox; Protocol selects which backend section is used.
+type Account struct {
+	Name             string   `toml:"-"`
+	Protocol         string   `toml:"protocol"`
+	Email            string   `toml:"email"`
+	Password         string   `toml:"password"`
+	KeychainService  string   `toml:"keychain_service"`
+	Folders          []string `toml:"folders"`
+	BodyDays         int      `toml:"body_days"`
+	SyncInterval     string   `toml:"sync_interval"`
+	CacheBusyTimeout string   `toml:"cache_busy_timeout"`
+	MaxCachedMIME    string   `toml:"max_cached_mime"`
+	EWS              *EWS     `toml:"ews"`
+	IMAP             *IMAP    `toml:"imap"`
+}
+
+// EWS holds the Exchange endpoint settings. URL has no default on purpose.
+type EWS struct {
+	URL           string   `toml:"url"`
+	Domain        string   `toml:"domain"`
+	Auth          []string `toml:"auth"`
+	TLSSkipVerify bool     `toml:"tls_skip_verify"`
+}
+
+// IMAP holds the IMAP endpoint settings.
+type IMAP struct {
+	Host          string `toml:"host"`
+	Port          int    `toml:"port"`
+	TLS           string `toml:"tls"`
+	Username      string `toml:"username"`
+	TLSSkipVerify bool   `toml:"tls_skip_verify"`
+}
+
+// Path returns the config path: JMMMAIL_CONFIG, else the XDG config directory.
+func Path() string {
+	if env := os.Getenv(EnvPath); env != "" {
+		return env
+	}
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return filepath.Join(".config", "jmmail", "config.toml")
+		}
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "jmmail", "config.toml")
+}
+
+// Load reads and validates the file at path.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 — path comes from the user's own config env or home.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errs.Config("no config at %s: set JMMMAIL_CONFIG or create the file", path)
+	}
+	if err != nil {
+		return nil, errs.Config("read %s: %v", path, err)
+	}
+	cfg := &Config{}
+	if err := toml.Unmarshal(raw, cfg); err != nil {
+		return nil, errs.Config("parse %s: %v", path, err)
+	}
+	if len(cfg.Accounts) == 0 {
+		return nil, errs.Config("%s has no [accounts.*] sections", path)
+	}
+	for name, account := range cfg.Accounts {
+		account.Name = name
+		account.applyDefaults()
+		if err := account.validate(); err != nil {
+			return nil, err
+		}
+	}
+	return cfg, nil
+}
+
+// PlaintextPasswordWarning describes a config readable by group or others that
+// also holds a plaintext password. Empty means there is nothing to report.
+func (c *Config) PlaintextPasswordWarning(path string) string {
+	if !c.hasPlaintextPassword() {
+		return ""
+	}
+	info, err := os.Stat(path)
+	// File info can be missing or meaningless (Windows ACLs, exotic mounts): stay quiet.
+	if err != nil || info.Mode().Perm()&0o077 == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s is group/world-readable and holds a plaintext password; "+
+		"chmod 600 it and prefer the keychain", path)
+}
+
+func (c *Config) hasPlaintextPassword() bool {
+	for _, account := range c.Accounts {
+		if account.Password != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Account returns the named account, or the default one when name is empty.
+func (c *Config) Account(name string) (*Account, error) {
+	if name == "" {
+		name = c.DefaultAccount
+	}
+	if name == "" {
+		return nil, errs.Config("no account given and default_account is empty")
+	}
+	account, ok := c.Accounts[name]
+	if !ok {
+		return nil, errs.Config("unknown account %q", name)
+	}
+	return account, nil
+}
+
+func (a *Account) applyDefaults() {
+	if a.Protocol == "" {
+		a.Protocol = DefaultProtocol
+	}
+	if a.KeychainService == "" {
+		a.KeychainService = DefaultKeychainService
+	}
+	if len(a.Folders) == 0 {
+		a.Folders = []string{"Inbox", "Sent"}
+	}
+	if a.BodyDays == 0 {
+		a.BodyDays = DefaultBodyDays
+	}
+	if a.SyncInterval == "" {
+		a.SyncInterval = DefaultSyncInterval
+	}
+	if a.MaxCachedMIME == "" {
+		a.MaxCachedMIME = DefaultMaxCachedMIME
+	}
+	if a.CacheBusyTimeout == "" {
+		a.CacheBusyTimeout = DefaultBusyTimeout
+	}
+}
+
+func (a *Account) validate() error {
+	if a.Email == "" {
+		return errs.Config("account %q: email is required", a.Name)
+	}
+	switch a.Protocol {
+	case "ews":
+		return a.validateEWS()
+	case "imap":
+		return a.validateIMAP()
+	default:
+		return errs.Config("account %q: unknown protocol %q", a.Name, a.Protocol)
+	}
+}
+
+func (a *Account) validateEWS() error {
+	if a.EWS == nil || a.EWS.URL == "" {
+		return errs.Config("account %q: ews.url is required (no default endpoint)", a.Name)
+	}
+	return nil
+}
+
+func (a *Account) validateIMAP() error {
+	if a.IMAP == nil || a.IMAP.Host == "" {
+		return errs.Config("account %q: imap.host is required", a.Name)
+	}
+	if a.IMAP.Port == 0 {
+		a.IMAP.Port = DefaultIMAPPort
+	}
+	if a.IMAP.Username == "" {
+		a.IMAP.Username = a.Email
+	}
+	if a.IMAP.TLS == "" {
+		a.IMAP.TLS = "implicit"
+	}
+	return nil
+}
+
+// EnvPasswordName is the environment variable holding this account's secret.
+func (a *Account) EnvPasswordName() string {
+	upper := strings.ToUpper(a.Name)
+	upper = strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(upper)
+	return "JMMMAIL_" + upper + "_PASSWORD"
+}
+
+// LoginCandidates lists EWS logins to try in order, with no hardcoded domain.
+func (a *Account) LoginCandidates() []string {
+	if a.EWS == nil {
+		return nil
+	}
+	local := a.Email
+	if at := strings.Index(local, "@"); at > 0 {
+		local = local[:at]
+	}
+	candidates := []string{a.Email, local}
+	if a.EWS.Domain != "" {
+		candidates = append(candidates, a.EWS.Domain+`\`+local)
+	}
+	return candidates
+}

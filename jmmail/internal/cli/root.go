@@ -1,0 +1,76 @@
+// Package cli wires the jmmail commands to config, cache and the backends.
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
+)
+
+// Version is set at build time with -ldflags.
+var Version = "dev"
+
+// Execute runs jmmail with the process streams and returns its exit code.
+func Execute() int {
+	return ExecuteArgs(os.Args[1:], os.Stdout, os.Stderr)
+}
+
+// ExecuteArgs runs one invocation; tests pass buffers to capture the output.
+func ExecuteArgs(args []string, stdout, stderr io.Writer) int {
+	root := newRoot(stdout)
+	root.SetErr(stderr)
+	root.SetArgs(args)
+	err := root.Execute()
+	if err == nil {
+		return errs.CodeOK
+	}
+	report(stderr, err)
+	return errs.Code(err)
+}
+
+func newRoot(stdout io.Writer) *cobra.Command {
+	var account, syncMode string
+	root := &cobra.Command{
+		Use:           "jmmail",
+		Short:         "jmmail — read-only mail CLI for AI agents (EWS + IMAP)",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Version:       Version,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cmd.Help(); err != nil {
+				return err
+			}
+			return errs.Config("no command")
+		},
+	}
+	root.SetOut(stdout)
+	root.PersistentFlags().StringVarP(&account, "account", "a", "", "account name from the config")
+	root.PersistentFlags().StringVar(&syncMode, "sync", syncAuto, "sync policy: auto|never|force")
+	cobrahelp.CompleteFlag(root, "account", completeAccounts)
+	cobrahelp.CompleteFlag(root, "sync", cobra.FixedCompletions(
+		[]string{syncAuto, syncNever, syncForce}, cobrahelp.NoFileComp))
+	root.AddCommand(
+		newStatusCmd(),
+		newListCmd(),
+		newReadCmd(),
+		newSearchCmd(),
+		newSyncCmd(),
+		newFoldersCmd(),
+		newAttachmentCmd(),
+		newCalendarCmd(),
+		newContactsCmd(),
+		newTasksCmd(),
+		newSnapCmd(),
+	)
+	return root
+}
+
+// report writes one line to stderr; a failing stderr has nowhere left to report.
+func report(w io.Writer, err error) {
+	_, _ = fmt.Fprintf(w, "jmmail: %s\n", errs.Scrub(err.Error()))
+}

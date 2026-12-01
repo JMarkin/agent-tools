@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "workflows": {
+    "speckit": {
+      "name": "Full SDD Cycle",
+      "version": "1.0.0",
+      "description": "Runs specify \u2192 plan \u2192 tasks \u2192 implement with review gates",
+      "source": "bundled",
+      "installed_at": "2026-06-25T14:26:49.714311+00:00",
+      "updated_at": "2026-06-25T14:26:49.714315+00:00"
+    },
+    "conflict-resolve": {
+      "name": "Conflict Fix",
+      "version": "1.0.0",
+      "description": "Fix merge conflicts in the current branch: detect \u2192 specify \u2192 plan \u2192 resolve \u2192 cleanup \u2192 artifacts",
+      "source": ".specify/workflows/conflict-resolve/workflow.yml",
+      "installed_at": "2026-08-14T14:45:33.608328+00:00",
+      "updated_at": "2026-08-14T14:45:33.608562+00:00"
+    },
+    "speckit-style": {
+      "name": "Full SDD Cycle + features",
+      "version": "1.0.0",
+      "description": "Runs specify \u2192 plan \u2192 tasks \u2192 implement -> artifacts with review gates",
+      "source": ".specify/workflows/speckit-style/workflow.yml",
+      "installed_at": "2026-08-14T14:46:40.035027+00:00",
+      "updated_at": "2026-08-14T14:46:40.035287+00:00"
+    }
+  }
+}

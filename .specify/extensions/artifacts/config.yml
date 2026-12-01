@@ -1,0 +1,25 @@
+# Artifacts Extension Configuration
+# Copy this file to artifacts-config.yml and customize as needed
+
+# Templates used to generate artifacts
+templates:
+  review: ".specify/templates/review-template.md"
+  testing: ".specify/templates/testing-template.md"
+
+# Output language for generated artifacts
+language: "ru"
+
+# Require feature flag name in artifact headers
+require_feature_flag: true
+
+# Format for code ranges in review.md
+code_range_format: "file:line_start-line_end"
+
+# Git diff scope for change detection
+# "feature_commits" = diff from first commit on this feature branch
+# "last_merge_base" = diff from merge-base with main
+diff_scope: "feature_commits"
+
+# Maximum changed files to list individually in review.md
+# Files beyond this limit are grouped by directory
+max_files_in_review: 30

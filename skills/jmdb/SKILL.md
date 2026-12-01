@@ -1,0 +1,219 @@
+---
+name: jmdb
+description: Access and operate any database via CLI. Use when exploring schemas, querying data, writing records, running migrations, diagnosing connection issues, or switching between multiple databases. Supports SQLite, PostgreSQL and ClickHouse.
+---
+
+# jmdb
+
+## Overview
+
+Database CLI for AI agents. Stateless, token-efficient, multi-database. Use shell commands instead of MCP tools — zero context cost. Single static binary, no runtime to install.
+
+## Quick Start
+
+```bash
+# Connect
+jmdb connect mydata.db
+jmdb connect "postgresql://user:pass@host:5432/db" --as prod
+jmdb connect "clickhouse://user:pass@host:9000/db" --as analytics
+
+# Explore
+jmdb tables
+jmdb schema
+jmdb describe users
+
+# Query
+jmdb q "SELECT * FROM users LIMIT 10"
+
+# Write
+jmdb exec "INSERT INTO users (name) VALUES ('Alice')"
+```
+
+## Workflows
+
+### 1. Explore an unknown database
+
+```bash
+jmdb connect <url> --as <alias>
+jmdb tables
+jmdb schema
+jmdb fks <table>
+jmdb sample <table> 5
+```
+
+Read the schema output first. Identify primary keys, foreign keys, and column types before writing any query.
+
+### 2. Query data
+
+```bash
+jmdb q "SELECT * FROM users WHERE active = 1"
+jmdb q "SELECT * FROM users" -f json
+jmdb q "SELECT * FROM users" -f jsonl
+jmdb q "SELECT * FROM users" -f tsv
+jmdb count users
+jmdb count users "age > 18"
+jmdb sample users 10
+jmdb q --file report.sql
+cat huge.sql | jmdb q --file -
+```
+
+`--file -` reads stdin; `--file` does not mix with SQL arguments. `explain` takes the same forms.
+`exec-file` still runs a whole SQL file and prints `affected:N`.
+
+Default LIMIT is 20. A truncated result prints `note:rows 20+ (limit)` on stderr, so check stderr before concluding a set is complete. Use `--limit 0` only when you need all rows and are sure the result set is bounded.
+
+### 3. Write data
+
+```bash
+jmdb exec "INSERT INTO users (name, email) VALUES ('Alice', 'alice@example.com')"
+jmdb exec "UPDATE users SET active = 0 WHERE last_login < '2024-01-01'"
+jmdb exec "DELETE FROM users WHERE id = 42"
+jmdb exec-file migrations/001_create_tables.sql
+```
+
+Every write command returns `affected:N`. Verify the count matches expectations before proceeding.
+
+### 4. Switch between databases
+
+```bash
+jmdb connect prod.db --as prod
+jmdb connect staging.db --as staging
+jmdb use prod
+jmdb status
+jmdb use staging
+```
+
+Always run `jmdb status` after switching to confirm the active connection.
+
+### 5. Diagnose and analyze
+
+```bash
+jmdb audit                     # find missing PKs, phantom FKs, empty tables
+jmdb explain "SELECT ..."      # compact query plan
+jmdb erd                       # entity-relationship map
+jmdb describe <table>          # row count, indexes, FKs
+jmdb profile <table>           # column-level data profiling
+jmdb snap                      # full DB context in one command
+```
+
+`audit` output example:
+```
+no_pk:orphan_table
+empty:orphan_table
+phantom_fk:reviews.user_id->users
+```
+
+`erd` output example:
+```
+orders(id, user_id, product, amount) [2]
+users(id, name, email, age) [5]
+---
+users -< orders.user_id
+```
+
+### 6. Compare schemas (migrations, staging vs prod)
+
+```bash
+jmdb connect prod.db --as prod
+jmdb connect staging.db --as staging
+jmdb diff --from prod --to staging
+```
+
+Output:
+```
++payments(id:INTEGER PK, order_id:INTEGER, method:TEXT)
+-old_table(val:TEXT)
+~users: +role:TEXT, -legacy_col
+```
+
+`+` = added, `-` = removed, `~` = changed.
+
+### 7. Profile data and get full context
+
+```bash
+# Profile a single table — shows per-column stats
+jmdb profile users
+# rows:5
+# name:TEXT distinct=4 nulls=0 sample=[Alice,Bob,Charlie]
+# age:INTEGER distinct=4 nulls=1 min=18 max=65 avg=35.5
+# role:TEXT distinct=2 nulls=0 values=[admin=2,user=3]
+
+# Full database snapshot — schema + ERD + profiles in one command
+jmdb snap
+# users(id:INTEGER PK, name:TEXT, age:INTEGER) [5]
+#   name:TEXT distinct=4 nulls=0 sample=[Alice,Bob,Charlie]
+#   age:INTEGER distinct=4 nulls=1 min=18 max=65 avg=35.5
+# orders(id:INTEGER PK, user_id:INTEGER FK->users.id, amount:REAL) [12]
+#   user_id:INTEGER distinct=3 nulls=0 values=[1=5,2=4,3=3]
+#   amount:REAL distinct=10 nulls=0 min=9.99 max=299.99 avg=87.50
+# ---
+# users -< orders.user_id
+```
+
+Use `jmdb snap` as the first command on any new database — it gives full context in one call instead of 5-10 separate commands.
+
+## Command Reference
+
+| Command | Output | Purpose |
+|---------|--------|---------|
+| `connect <url> [--as alias]` | `connected:<alias>` | Connect to database |
+| `use <alias>` | `active:<alias>` | Switch connection |
+| `status` | `alias\|driver\|url` | Show active connection |
+| `tables` | one per line | List tables |
+| `schema [table]` | compact notation | Show structure |
+| `describe <table>` | key:value lines | Rows, indexes, FKs |
+| `indexes <table>` | one per line | List indexes |
+| `fks <table>` | one per line | List foreign keys |
+| `q <sql> [-f fmt] [--pretty]` | csv/tsv/json/jsonl | Query data (default limit 20) |
+| `q --file <path>` | csv/tsv/json/jsonl | Query from a file, `-` reads stdin |
+| `sample <table> [N]` | like query | Random rows (default 5) |
+| `count <table> [where]` | number | Count rows |
+| `exec <sql>` | `affected:N` | Execute statement |
+| `exec-file <path>` | `affected:N` | Execute SQL file |
+| `explain <sql> [--file <path>]` | plan lines | Query execution plan |
+| `audit` | issue per line | Find structural problems |
+| `erd` | compact diagram | Entity-relationship map |
+| `diff --from a --to b` | `+/-/~` lines | Compare schemas |
+| `profile <table>` | per-column stats | Data profiling |
+| `snap` | schema+erd+profiles | Full DB context |
+
+## Supported Databases
+
+| Database | URL format |
+|----------|------------|
+| SQLite | `mydata.db`, `sqlite:///abs/path.db`, `C:\data\mydata.db` |
+| PostgreSQL | `postgresql://user:pass@host:5432/db` |
+| ClickHouse | `clickhouse://user:pass@host:9000/db` |
+
+Supabase, Neon, CockroachDB and other PostgreSQL-compatible databases work with the PostgreSQL URL format.
+
+ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=true`), not the HTTP port `8123` — a command on `8123` fails with a message pointing at the native port.
+
+## Output Rules
+
+- Errors go to stderr: `error:<type>|<message>` — stdout is always clean.
+- Truncation notes go to stderr too: `note:rows 20+ (limit)`, `note:rows 12/20 (budget)` — stdout stays parseable.
+- Exit codes: 0=ok, 1=sql_error, 2=conn_error, 3=no_conn, 4=not_found, 5=usage.
+- Schema is compact: `users(id:INTEGER PK, name:TEXT, email:TEXT FK->accounts.email)`.
+- CSV is the default query format, with `\N` for NULL and an empty cell for an empty string; midnight timestamps print as `2024-01-02`. Use `-f json` when structured parsing is needed, `--pretty` to indent it.
+- `JMDB_BUDGET` (bytes) caps rendered output: whole rows are dropped and the rest is reported on stderr. Unset or `-1` means unlimited.
+
+## Operating Rules
+
+- Use `jmdb snap` as the first command when exploring any new database — it replaces schema + erd + profile in one call.
+- Always run `jmdb schema` before writing queries against an unfamiliar database.
+- Always check `affected:N` after write operations.
+- Prefer `jmdb q` over `jmdb query` — shorter, same behavior.
+- Use `--limit 0` sparingly — large result sets waste context.
+- Check stderr for `note:` before assuming a query returned everything.
+- Use `-f json` when piping output to other tools.
+- Use `JMDB_URL` env var in CI/CD instead of `jmdb connect`.
+
+## Common Mistakes
+
+- Querying without connecting first — run `jmdb connect` or set `JMDB_URL`.
+- Forgetting that LIMIT 20 is applied by default — use `--limit 0` if you need all rows.
+- Treating `\N` as a literal value — it means NULL.
+- Using `exec` for SELECT — use `q` instead; `exec` returns only `affected:N`.
+- Splitting multi-word SQL without quotes — wrap SQL in double quotes: `jmdb q "SELECT * FROM users"`.
+- Passing ClickHouse the HTTP port `8123` instead of the native `9000`.

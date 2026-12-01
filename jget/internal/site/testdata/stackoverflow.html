@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>go - How do I extract text from HTML in Go? - Stack Overflow</title>
+</head>
+<body>
+  <div id="question-header">
+    <h1 class="fs-headline1"><a href="/questions/1" class="question-hyperlink">How do I extract text from HTML in Go?</a></h1>
+    <div class="question-hyperlink-meta">Asked 2 days ago</div>
+  </div>
+  <div id="mainbar">
+    <div class="question" data-questionid="1">
+      <div class="post-text js-post-body" itemprop="text">
+        <p>I need the readable text of a page, not the raw markup.</p>
+        <pre><code>body, _ := io.ReadAll(resp.Body)</code></pre>
+      </div>
+    </div>
+    <div id="answers">
+      <div class="answer" data-answerid="2">
+        <div class="post-text js-post-body" itemprop="text">
+          <p>Use <code>goquery</code> for the selection and a converter for the markdown.</p>
+        </div>
+      </div>
+      <div class="answer" data-answerid="3">
+        <div class="post-text js-post-body" itemprop="text">
+          <p>Readability first, then convert. It drops the navigation for you.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

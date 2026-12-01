@@ -1,0 +1,39 @@
+{
+  "_links": {
+    "base": "https://wiki.example.com",
+    "tinyui": "/x/AbCd",
+    "webui": "/spaces/DOC/pages/123456/Release+Runbook"
+  },
+  "body": {
+    "view": {
+      "representation": "view",
+      "value": "\u003cdiv class=\"wiki-content group\"\u003e\n\u003ch2 id=\"ReleaseRunbook-Overview\"\u003eOverview\u003c/h2\u003e\n\u003cp\u003eThis runbook covers one release. Read \u003ca href=\"/display/DOC/Rollback\"\u003eRollback\u003c/a\u003e first, download the \u003ca href=\"/download/attachments/123456/checklist.pdf?version=2\u0026amp;modificationDate=1700000000000\"\u003echecklist\u003c/a\u003e, and watch \u003ca href=\"https://status.example.com/\"\u003ethe status page\u003c/a\u003e.\u003c/p\u003e\n\u003cp\u003e\u003cimg class=\"confluence-embedded-image\" src=\"/download/attachments/123456/release.png\" alt=\"Release pipeline\"\u003e\u003c/p\u003e\n\n\u003cdiv class=\"toc-macro client-side-toc-macro conf-macro output-block\" data-macro-name=\"toc\"\u003e\n  \u003cul class=\"toc\"\u003e\n    \u003cli\u003e\u003ca href=\"#ReleaseRunbook-Overview\"\u003eOverview\u003c/a\u003e\u003c/li\u003e\n    \u003cli\u003e\u003ca href=\"#ReleaseRunbook-Steps\"\u003eSteps\u003c/a\u003e\u003c/li\u003e\n  \u003c/ul\u003e\n\u003c/div\u003e\n\n\u003cdiv class=\"confluence-information-macro confluence-information-macro-note conf-macro output-block\" data-macro-name=\"note\"\u003e\n  \u003cspan class=\"aui-icon aui-icon-small aui-iconfont-approve confluence-information-macro-icon\"\u003e\u003c/span\u003e\n  \u003cdiv class=\"confluence-information-macro-body\"\u003e\u003cp\u003eFreeze the branch before 18:00 UTC.\u003c/p\u003e\u003c/div\u003e\n\u003c/div\u003e\n\n\u003cdiv class=\"confluence-information-macro confluence-information-macro-warning conf-macro output-block\" data-macro-name=\"warning\"\u003e\n  \u003cspan class=\"aui-icon aui-icon-small aui-iconfont-warning confluence-information-macro-icon\"\u003e\u003c/span\u003e\n  \u003cp class=\"confluence-information-macro-title\"\u003eNever skip\u003c/p\u003e\n  \u003cdiv class=\"confluence-information-macro-body\"\u003e\u003cp\u003eRun the migration check twice.\u003c/p\u003e\u003c/div\u003e\n\u003c/div\u003e\n\n\u003ch2 id=\"ReleaseRunbook-Steps\"\u003eSteps\u003c/h2\u003e\n\u003cdiv class=\"code panel pdl conf-macro output-block\" data-macro-name=\"code\"\u003e\n  \u003cdiv class=\"codeContent panelContent pdl\"\u003e\n    \u003cpre class=\"syntaxhighlighter-pre\" data-syntaxhighlighter-params=\"brush: java; gutter: false; theme: Confluence\"\u003epublic final class Release {\n    static void main(String[] args) {\n        System.out.println(\u0026quot;go\u0026quot;);\n    }\n}\u003c/pre\u003e\n  \u003c/div\u003e\n\u003c/div\u003e\n\n\u003cdiv class=\"code-panel conf-macro output-block\" data-macro-name=\"code\"\u003e\n  \u003cpre\u003emake release\u003c/pre\u003e\n\u003c/div\u003e\n\n\u003cdiv class=\"panel conf-macro output-block\" data-macro-name=\"panel\"\u003e\n  \u003cdiv class=\"panelHeader\"\u003e\u003cb\u003eOwner\u003c/b\u003e\u003c/div\u003e\n  \u003cdiv class=\"panelContent\"\u003e\u003cp\u003eThe platform team owns this runbook.\u003c/p\u003e\u003c/div\u003e\n\u003c/div\u003e\n\n\u003cdiv class=\"expand-container conf-macro output-block\" data-macro-name=\"expand\"\u003e\n  \u003cdiv class=\"expand-control\"\u003e\n    \u003cspan class=\"expand-control-icon\"\u003e\u003c/span\u003e\n    \u003cspan class=\"expand-control-text\"\u003eRollback in detail\u003c/span\u003e\n  \u003c/div\u003e\n  \u003cdiv class=\"expand-content\"\u003e\u003cp\u003eRevert the tag, then redeploy the previous release.\u003c/p\u003e\u003c/div\u003e\n\u003c/div\u003e\n\n\u003ch2 id=\"ReleaseRunbook-Owners\"\u003eOwners\u003c/h2\u003e\n\u003ctable class=\"confluenceTable\"\u003e\n  \u003ctbody\u003e\n    \u003ctr\u003e\u003cth class=\"confluenceTh\"\u003eStep\u003c/th\u003e\u003cth class=\"confluenceTh\"\u003eOwner\u003c/th\u003e\u003cth class=\"confluenceTh\"\u003eNote\u003c/th\u003e\u003c/tr\u003e\n    \u003ctr\u003e\u003ctd class=\"confluenceTd\" rowspan=\"2\"\u003eRelease\u003c/td\u003e\u003ctd class=\"confluenceTd\"\u003eJane\u003c/td\u003e\u003ctd class=\"confluenceTd\"\u003eweekdays\u003c/td\u003e\u003c/tr\u003e\n    \u003ctr\u003e\u003ctd class=\"confluenceTd\"\u003eIvan\u003c/td\u003e\u003ctd class=\"confluenceTd\"\u003eweekends\u003c/td\u003e\u003c/tr\u003e\n  \u003c/tbody\u003e\n\u003c/table\u003e\n\n\u003cdiv class=\"children-macro conf-macro output-block\" data-macro-name=\"children\"\u003e\n  \u003cp class=\"children-macro-title\"\u003eChild pages\u003c/p\u003e\n  \u003cul\u003e\n    \u003cli\u003e\u003ca href=\"/display/DOC/Checklist\"\u003eChecklist\u003c/a\u003e\n      \u003cul\u003e\u003cli\u003e\u003ca href=\"/display/DOC/Checklist+archive\"\u003eChecklist archive\u003c/a\u003e\u003c/li\u003e\u003c/ul\u003e\n    \u003c/li\u003e\n    \u003cli\u003e\u003ca href=\"/spaces/DOC/pages/777777/Runbook+history\"\u003eRunbook history\u003c/a\u003e\u003c/li\u003e\n  \u003c/ul\u003e\n\u003c/div\u003e\n\n\u003cp\u003ePrepared from the \u003cspan class=\"unrendered-macro\" data-macro-name=\"roadmap\" data-macro-id=\"c0ffee\" data-macro-parameters=\"board=1\u0026amp;lane=2\"\u003eRoadmap\u003c/span\u003e and the \u003cspan class=\"placeholder\" data-macro-name=\"drawio\"\u003eDiagram placeholder\u003c/span\u003e.\u003c/p\u003e\n\n\u003cp\u003e\u003ca class=\"createlink\" href=\"/pages/createpage.action?spaceKey=DOC\u0026amp;title=New\"\u003eCreate a new page\u003c/a\u003e when the runbook is missing.\u003c/p\u003e\n\n\u003ch2 id=\"ReleaseRunbook-History\"\u003eHistory\u003c/h2\u003e\n\u003cp\u003eVersion 7, edited by the platform team.\u003c/p\u003e\n\u003c/div\u003e"
+    }
+  },
+  "history": {
+    "lastUpdated": {
+      "by": {
+        "displayName": "Jane Doe",
+        "type": "known"
+      },
+      "when": "2025-11-20T10:00:00.000Z"
+    },
+    "latest": true
+  },
+  "id": "123456",
+  "space": {
+    "id": 98765,
+    "key": "DOC",
+    "name": "Documentation"
+  },
+  "status": "current",
+  "title": "Release Runbook",
+  "type": "page",
+  "version": {
+    "by": {
+      "displayName": "Jane Doe"
+    },
+    "number": 7,
+    "when": "2025-11-20T10:00:00.000Z"
+  }
+}

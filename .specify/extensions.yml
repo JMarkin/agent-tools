@@ -1,0 +1,60 @@
+installed:
+- agent-context
+- artifacts
+- cleanup
+- wiki
+- gitlab-review
+settings:
+  auto_execute_hooks: true
+hooks:
+  after_specify:
+  - extension: agent-context
+    command: speckit.agent-context.update
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.agent-context.update?
+    description: Refresh agent context after specification
+    condition: null
+  after_plan:
+  - extension: wiki
+    command: speckit.wiki.ingest
+    enabled: true
+    optional: true
+    priority: 10
+    prompt: Ingest this feature's research and plan decisions into the project wiki?
+    description: Compound the feature's verified research into the wiki after planning
+    condition: null
+  after_implement:
+  - extension: cleanup
+    command: speckit.cleanup.run
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Run cleanup to review implementation changes and identify tech debt?
+    description: Post-implementation quality gate
+    condition: null
+  - extension: artifacts
+    command: speckit.artifacts.generate
+    enabled: true
+    optional: false
+    priority: 20
+    prompt: Generate review.md and testing.md feature completion artifacts?
+    description: Post-implementation artifact generation gate
+    condition: null
+  - extension: wiki
+    command: speckit.wiki.ingest
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Record what this implementation taught into the project wiki?
+    description: Capture implementation learnings into the wiki after implementation
+    condition: null
+  - extension: gitlab-review
+    command: speckit.gitlab-review.fetch
+    enabled: true
+    optional: true
+    priority: 30
+    prompt: Fetch unresolved review threads from this feature's GitLab MR?
+    description: Pull code review feedback after implementation completes
+    condition: null

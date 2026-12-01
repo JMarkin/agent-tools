@@ -1,0 +1,13 @@
+# Local configuration (user-specific overrides)
+gitlab-review-config.yml
+*-config.local.yml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

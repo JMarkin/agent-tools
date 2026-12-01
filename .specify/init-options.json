@@ -1,0 +1,7 @@
+{
+  "ai": "pi",
+  "here": true,
+  "integration": "pi",
+  "script": "sh",
+  "speckit_version": "0.13.0"
+}

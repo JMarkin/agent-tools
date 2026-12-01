@@ -1,0 +1,53 @@
+schema_version: "1.0"
+
+extension:
+  id: "artifacts"
+  name: "Feature Completion Artifacts"
+  version: "1.0.0"
+  description: "Generates review.md (technical review with code ranges) and testing.md (manual QA instructions) after feature implementation."
+  author: "formin"
+  repository: ""
+  homepage: ""
+
+requires:
+  speckit_version: ">=0.8.5"
+
+  commands:
+    - "speckit.implement"
+    - "speckit.tasks"
+
+provides:
+  commands:
+    - name: "speckit.artifacts.generate"
+      file: "commands/speckit.artifacts.generate.md"
+      description: "Generate review.md and testing.md feature completion artifacts"
+      aliases: ["speckit.artifacts"]
+
+  config:
+    - name: "artifacts-config.yml"
+      template: "config-template.yml"
+      description: "Artifacts extension configuration"
+      required: false
+
+hooks:
+  after_implement:
+    command: "speckit.artifacts.generate"
+    optional: false
+    prompt: "Generate review.md and testing.md feature completion artifacts?"
+    description: "Post-implementation artifact generation gate"
+
+tags:
+  - "quality"
+  - "artifacts"
+  - "review"
+  - "testing"
+  - "documentation"
+  - "qa"
+
+defaults:
+  templates:
+    review: ".specify/templates/review-template.md"
+    testing: ".specify/templates/testing-template.md"
+  language: "ru"
+  require_feature_flag: true
+  code_range_format: "file:line_start-line_end"

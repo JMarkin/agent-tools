@@ -1,0 +1,30 @@
+{
+  "name": "GitLab Review Fetch",
+  "id": "gitlab-review",
+  "description": "Fetches unresolved code review threads from the feature's GitLab merge request using glab CLI.",
+  "author": "formin",
+  "version": "1.0.0",
+  "download_url": "",
+  "repository": "",
+  "license": "",
+  "requires": {
+    "speckit_version": ">=0.8.5"
+  },
+  "provides": {
+    "commands": 1,
+    "hooks": 1
+  },
+  "tags": [
+    "review",
+    "gitlab",
+    "quality",
+    "feedback"
+  ],
+  "verified": false,
+  "created_at": "2026-07-16T00:00:00Z",
+  "updated_at": "2026-07-16T00:00:00Z",
+  "statistics": {
+    "downloads": 0,
+    "stars": 0
+  }
+}

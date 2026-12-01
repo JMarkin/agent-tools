@@ -1,0 +1,83 @@
+version: "2"
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - copyloopvar
+    - funlen
+    - gochecknoinits
+    - gocognit
+    - gocritic
+    - gocyclo
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - nakedret
+    - prealloc
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+  settings:
+    # thresholds are synced with .specify/memory/constitution.md (Quality Gates)
+    dupl:
+      threshold: 200
+    funlen:
+      lines: 100
+    goconst:
+      min-len: 2
+      min-occurrences: 2
+    gocognit:
+      min-complexity: 15
+    gocritic:
+      disabled-checks:
+        - wrapperFunc
+        - hugeParam
+        - rangeValCopy
+      enabled-tags:
+        - performance
+        - style
+        - experimental
+    gocyclo:
+      min-complexity: 10
+    lll:
+      line-length: 140
+    misspell:
+      locale: US
+  exclusions:
+    generated: lax
+    rules:
+      - linters:
+          - staticcheck
+        text: at least one file in a package should have a package comment
+      - linters:
+          - revive
+        text: 'package-comments: should have a package comment'
+      - linters:
+          - revive
+        text: 'unused-parameter: parameter ''ctx'' seems'
+      - linters:
+          - gosec
+        text: 'G104: Errors unhandled.'
+      # Table-driven tests are long by nature; complexity limits target production code.
+      - linters:
+          - funlen
+          - gocognit
+          - gocyclo
+        path: _test\.go
+      - linters:
+          - dupl
+          - gosec
+        path: _test\.go
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+formatters:
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

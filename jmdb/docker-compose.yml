@@ -1,0 +1,48 @@
+name: jmdb-it
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: jmdb
+      POSTGRES_PASSWORD: jmdb
+      POSTGRES_DB: shop
+    ports:
+      - "55432:5432"
+    volumes:
+      - ./testdata/seed/postgres.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jmdb -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_USER: jmdb
+      CLICKHOUSE_PASSWORD: jmdb
+      CLICKHOUSE_DB: shop
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "19000:9000"
+      - "18123:8123"
+    volumes:
+      - ./testdata/seed/clickhouse.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+      - ./testdata/ch-config/listen.xml:/etc/clickhouse-server/config.d/listen.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+
+  sqlite:
+    image: alpine:3.20
+    command:
+      - sh
+      - -c
+      - apk add --no-cache sqlite >/dev/null && mkdir -p /data && rm -f /data/shop.db && sqlite3 /data/shop.db < /seed/sqlite.sql
+    volumes:
+      - ./testdata/sqlite:/data
+      - ./testdata/seed/sqlite.sql:/seed/sqlite.sql:ro
+    restart: "no"

@@ -1,0 +1,318 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+)
+
+// Duration is a time.Duration that parses from a TOML string such as "30s".
+type Duration struct{ time.Duration }
+
+// UnmarshalText parses a duration string.
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := time.ParseDuration(string(b))
+	if err != nil {
+		return errs.Wrap(errs.Usage, err, "bad duration %q", string(b))
+	}
+	d.Duration = v
+	return nil
+}
+
+// MarshalText renders the duration in its Go syntax.
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
+// Config is the resolved configuration. Later sources win: defaults, then the
+// config file, then JGET_* environment variables, then command-line flags.
+type Config struct {
+	ArchiveDir       string   `toml:"archive_dir"`
+	StateDir         string   `toml:"state_dir"`
+	Format           string   `toml:"format"`
+	Meta             bool     `toml:"meta"`
+	MaxTokens        int      `toml:"max_tokens"`
+	MaxBodyBytes     int64    `toml:"max_body_bytes"`
+	Timeout          Duration `toml:"timeout"`
+	MaxStale         Duration `toml:"max_stale"`
+	Proxy            string   `toml:"proxy"`
+	Color            string   `toml:"color"`
+	Cookies          string   `toml:"cookies"`
+	FirefoxProfile   string   `toml:"firefox_profile"`
+	Session          string   `toml:"session"`
+	Focus            string   `toml:"focus"`
+	NoImpersonate    bool     `toml:"no_impersonate"`
+	HTTP3            bool     `toml:"http3"`
+	NoCache          bool     `toml:"no_cache"`
+	Refresh          bool     `toml:"refresh"`
+	Offline          bool     `toml:"offline"`
+	NoArchive        bool     `toml:"no_archive"`
+	NoRaw            bool     `toml:"no_raw"`
+	NoBrowser        bool     `toml:"no_browser"`
+	CDPURL           string   `toml:"cdp_url"`
+	BrowserPath      string   `toml:"browser_path"`
+	KitesurfArtifact string   `toml:"kitesurf_artifact"`
+	NoVMCookies      bool     `toml:"no_vm_cookies"`
+	// EngineIdle is how long the warm engine machine may sit unused; 0 never stops it.
+	EngineIdle       Duration         `toml:"engine_idle"`
+	NoWarmEngine     bool             `toml:"no_warm_engine"`
+	Archive          bool             `toml:"archive"`
+	ArchiveRaw       bool             `toml:"archive_raw"`
+	GuardAction      string           `toml:"guard_action"`
+	GuardBypass      bool             `toml:"guard_bypass"`
+	Verbose          bool             `toml:"verbose"`
+	SSRFAllowPrivate bool             `toml:"ssrf_allow_private"`
+	SSRFAllowlist    []string         `toml:"ssrf_allowlist"`
+	Confluence       ConfluenceConfig `toml:"confluence"`
+	PrintConfig      bool             `toml:"-"`
+	// maxStaleErr is a JGET_MAX_STALE that failed to parse; Validate reports it.
+	maxStaleErr error
+	// engineIdleErr is a JGET_ENGINE_IDLE that failed to parse; Validate reports it.
+	engineIdleErr error
+}
+
+// ConfluenceConfig is the [[confluence.instances]] array the user file and the
+// project file both decode; the loader keeps the two lists apart.
+type ConfluenceConfig struct {
+	Instances []InstanceEntry `toml:"instances"`
+}
+
+// InstanceEntry names one confluence instance and the credential it uses.
+// Token is a secret: it never reaches argv, stdout, stderr or a log line.
+type InstanceEntry struct {
+	URL   string `toml:"url"`
+	Name  string `toml:"name"`
+	User  string `toml:"user"`
+	Token string `toml:"token"`
+}
+
+// Default returns the built-in configuration.
+func Default() Config {
+	return Config{
+		ArchiveDir:   filepath.Join(dataHome(), "jget", "archive"),
+		StateDir:     filepath.Join(stateHome(), "jget"),
+		Format:       "md",
+		MaxBodyBytes: 8 << 20,
+		Timeout:      Duration{30 * time.Second},
+		Color:        "auto",
+		Cookies:      "auto",
+		Archive:      true,
+		ArchiveRaw:   true,
+		GuardAction:  "redact",
+		EngineIdle:   Duration{time.Hour},
+	}
+}
+
+// LoadConfig resolves the configuration from defaults, the config file and the
+// environment. Flags are applied afterwards by the flag binder. A broken config
+// file is returned as an error instead of being written: the caller owns the
+// diagnostic stream.
+func LoadConfig() (Config, error) {
+	c := Default()
+	err := c.loadFile(configPath())
+	c.applyEnv()
+	return c, err
+}
+
+// loadFile merges a TOML file into the config. A missing file is not an error.
+func (c *Config) loadFile(path string) error {
+	b, err := os.ReadFile(path) //nolint:gosec // path comes from the resolved config home
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return toml.Unmarshal(b, c)
+}
+
+// applyEnv applies the documented JGET_* variables.
+func (c *Config) applyEnv() {
+	setString("JGET_ARCHIVE_DIR", &c.ArchiveDir)
+	setString("JGET_STATE_DIR", &c.StateDir)
+	setString("JGET_GUARD_ACTION", &c.GuardAction)
+	setString("JGET_CDP_URL", &c.CDPURL)
+	setString("JGET_BROWSER_PATH", &c.BrowserPath)
+	setString("JGET_KITESURF_ARTIFACT", &c.KitesurfArtifact)
+	setBool("JGET_NO_VM_COOKIES", &c.NoVMCookies)
+	setBool("JGET_NO_WARM_ENGINE", &c.NoWarmEngine)
+	if err := setDuration("JGET_ENGINE_IDLE", &c.EngineIdle); err != nil {
+		c.engineIdleErr = err
+	}
+	setString("JGET_FIREFOX_PROFILE", &c.FirefoxProfile)
+	setBool("JGET_ARCHIVE", &c.Archive)
+	setBool("JGET_ARCHIVE_RAW", &c.ArchiveRaw)
+	setBool("JGET_GUARD_BYPASS", &c.GuardBypass)
+	setBool("JGET_VERBOSE", &c.Verbose)
+	setBool("JGET_SSRF_ALLOW_PRIVATE", &c.SSRFAllowPrivate)
+	if err := setDuration("JGET_MAX_STALE", &c.MaxStale); err != nil {
+		c.maxStaleErr = err
+	}
+	if v, ok := os.LookupEnv("JGET_SSRF_ALLOWLIST"); ok {
+		c.SSRFAllowlist = splitList(v)
+	}
+}
+
+// Validate rejects values the contract does not allow.
+func (c *Config) Validate() error {
+	if c.maxStaleErr != nil {
+		return c.maxStaleErr
+	}
+	if c.engineIdleErr != nil {
+		return c.engineIdleErr
+	}
+	if !oneOf(c.Format, "md", "json", "jsonl") {
+		return errs.New(errs.Usage, "bad --format %q, want md, json or jsonl", c.Format)
+	}
+	if !oneOf(c.Color, "auto", "always", "never") {
+		return errs.New(errs.Usage, "bad --color %q, want auto, always or never", c.Color)
+	}
+	if !oneOf(c.GuardAction, "redact", "refuse") {
+		return errs.New(errs.Usage, "bad guard action %q, want redact or refuse", c.GuardAction)
+	}
+	if c.MaxTokens < 0 {
+		return errs.New(errs.Usage, "bad --max-tokens %d, want 0 or more", c.MaxTokens)
+	}
+	if c.MaxBodyBytes <= 0 {
+		return errs.New(errs.Usage, "bad --max-body-bytes %d, want a positive number", c.MaxBodyBytes)
+	}
+	if c.Timeout.Duration <= 0 {
+		return errs.New(errs.Usage, "bad --timeout %s, want a positive duration", c.Timeout)
+	}
+	if c.EngineIdle.Duration < 0 {
+		return errs.New(errs.Usage, "bad --engine-idle %s, want 0 or more", c.EngineIdle)
+	}
+	return nil
+}
+
+// Render prints the configuration with a note about the secrets it omits.
+func (c Config) Render() (string, error) {
+	c.Proxy = redactProxy(c.Proxy)
+	c.Confluence.Instances = c.Confluence.redacted()
+	b, err := toml.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	return "# secrets are read from environment variables and never printed\n" + string(b), nil
+}
+
+// redacted copies the entries with their tokens replaced, so --print-config
+// cannot print a secret.
+func (c ConfluenceConfig) redacted() []InstanceEntry {
+	if len(c.Instances) == 0 {
+		return nil
+	}
+	out := make([]InstanceEntry, 0, len(c.Instances))
+	for _, entry := range c.Instances {
+		if entry.Token != "" {
+			entry.Token = "REDACTED"
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// setString writes an environment value into dst when it is set.
+func setString(key string, dst *string) {
+	if v, ok := os.LookupEnv(key); ok {
+		*dst = v
+	}
+}
+
+// setBool writes an environment flag into dst; "0", "false" and "no" are false.
+func setBool(key string, dst *bool) {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return
+	}
+	*dst = v != "0" && !strings.EqualFold(v, "false") && !strings.EqualFold(v, "no")
+}
+
+// setDuration parses an environment duration into dst, or returns the usage error.
+func setDuration(key string, dst *Duration) error {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return nil
+	}
+	return dst.UnmarshalText([]byte(v))
+}
+
+// firstEnv returns the first non-empty environment value.
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// splitList splits a comma-separated value and drops empty items.
+func splitList(v string) []string {
+	out := make([]string, 0, 4)
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// oneOf reports whether v is in the allowed set.
+func oneOf(v string, allowed ...string) bool {
+	for _, a := range allowed {
+		if v == a {
+			return true
+		}
+	}
+	return false
+}
+
+// dataHome returns $XDG_DATA_HOME or the macOS/Linux default.
+func dataHome() string {
+	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
+		return v
+	}
+	return filepath.Join(homeDir(), ".local", "share")
+}
+
+// stateHome returns $XDG_STATE_HOME or the macOS/Linux default.
+func stateHome() string {
+	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
+		return v
+	}
+	return filepath.Join(homeDir(), ".local", "state")
+}
+
+// configHome returns $XDG_CONFIG_HOME or the macOS/Linux default.
+// configPath is the machine-wide configuration file.
+func configPath() string {
+	return filepath.Join(configHome(), "jget", "config.toml")
+}
+
+func configHome() string {
+	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" {
+		return v
+	}
+	return filepath.Join(homeDir(), ".config")
+}
+
+// cacheHome returns $XDG_CACHE_HOME or the macOS/Linux default.
+func cacheHome() string {
+	if v := os.Getenv("XDG_CACHE_HOME"); v != "" {
+		return v
+	}
+	return filepath.Join(homeDir(), ".cache")
+}
+
+// homeDir returns the user home directory, or "." when unknown.
+func homeDir() string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return h
+}

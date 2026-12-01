@@ -1,0 +1,132 @@
+schema_version: "1.0"
+workflow:
+  id: "conflict-resolve"
+  name: "Conflict Fix"
+  version: "1.0.0"
+  author: "Yury Markin"
+  description: >-
+    Fix merge conflicts in the current branch: detect → specify → plan →
+    resolve → cleanup → artifacts
+
+requires:
+  # 0.8.5 is the first release with engine-side resolution of the
+  # ``integration: "auto"`` default. Older versions would treat "auto"
+  # as a literal integration key and fail at dispatch.
+  speckit_version: ">=0.8.5"
+  integrations:
+    any:
+      - "claude"
+      - "copilot"
+      - "gemini"
+      - "opencode"
+      - "pi"
+
+inputs:
+  spec:
+    type: string
+    required: false
+    default: "Resolve merge conflicts in the current branch"
+    prompt: >-
+      Describe the conflict situation (optional; files are auto-detected)
+  integration:
+    type: string
+    default: "auto"
+    prompt: >-
+      Integration to use (e.g. claude, copilot, gemini; 'auto' = project
+      default)
+
+steps:
+  # Detect conflicted files in the current branch. No conflicts → the
+  # workflow completes immediately (CI-green, nothing to fix).
+  - id: detect
+    type: shell
+    run: "bash .specify/scripts/bash/detect-conflicts.sh"
+    output_format: json
+
+  # Conflict-fix pipeline runs only when the branch actually has conflicts.
+  - id: conflict-fix
+    type: if
+    condition: "{{ steps.detect.output.data.has_conflicts }}"
+    then:
+      # Create the feature dir + conflict-resolution.md template. The user
+      # fills in the resolution intent there — the only human input in the
+      # whole flow, file-based instead of interactive.
+      - id: scaffold
+        type: shell
+        run: >-
+          bash .specify/scripts/bash/create-conflict-resolution.sh
+          '{{ steps.detect.output.data.branch }}'
+
+      # Gate: stop (fail) until the user fills conflict-resolution.md.
+      # In CI this halts the job; locally resume with:
+      #   specify workflow resume <run_id>
+      - id: checkpoint
+        type: shell
+        run: >-
+          bash .specify/scripts/bash/check-conflict-resolution.sh
+          '{{ steps.scaffold.output.stdout }}'
+
+      - id: specify
+        command: speckit.specify
+        integration: "{{ inputs.integration }}"
+        input:
+          args: >-
+            {{ inputs.spec }}. Branch:
+            {{ steps.detect.output.data.branch }}. Conflicted files:
+            {{ steps.detect.output.data.conflicts }}. Run FULLY
+            non-interactively: do not ask the user anything, do not ask
+            to confirm the directory name, do not emit [NEEDS
+            CLARIFICATION] markers. Use
+            SPECIFY_FEATURE_DIRECTORY={{ steps.scaffold.output.stdout }}
+            (directory already exists and contains
+            conflict-resolution.md — read it and treat it as the source of
+            requirements). The spec must describe the conflict resolution.
+
+      - id: plan
+        command: speckit.plan
+        integration: "{{ inputs.integration }}"
+        input:
+          args: >-
+            Plan the conflict resolution from spec.md and
+            {{ steps.scaffold.output.stdout }}/conflict-resolution.md.
+            Run non-interactively, no questions.
+
+      - id: implement
+        type: prompt
+        integration: "{{ inputs.integration }}"
+        prompt: |
+          Resolve the merge conflicts in the current branch per plan.md and
+          conflict-resolution.md (feature dir:
+          {{ steps.scaffold.output.stdout }}).
+
+          1. git status — check the conflicted files.
+          2. Merge the default branch (main or master — detect) into the
+             current branch: git merge origin/<default>.
+          3. Resolve each conflicted file preserving BOTH sides' intent per
+             plan.md / conflict-resolution.md. Never blindly take one side —
+             decide per file.
+          4. After resolution: git add the resolved files, then run the
+             quality gates from .specify/memory/constitution.md.
+          5. Commit per the Commit Convention (ticket prefix from the branch
+             name; Russian commit message). Do NOT push.
+          6. Verify: git diff --name-only --diff-filter=U is empty, tests
+             pass.
+
+          Work fully autonomously — do NOT ask the user questions; decide
+          per plan.md.
+
+      - id: cleanup
+        command: speckit.cleanup.run
+        integration: "{{ inputs.integration }}"
+        input:
+          args: >-
+            Review the conflict resolution changes (feature dir:
+            {{ steps.scaffold.output.stdout }}).
+
+      - id: artifacts
+        command: speckit.artifacts.generate
+        integration: "{{ inputs.integration }}"
+        input:
+          args: >-
+            Generate review.md and testing.md for the conflict resolution
+            (feature dir: {{ steps.scaffold.output.stdout }}).

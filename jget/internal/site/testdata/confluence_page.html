@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Release Runbook - Documentation - Wiki</title>
+<meta name="confluence-base-url" content="https://wiki.example.com">
+<meta name="confluence-space-key" content="DOC">
+<meta name="confluence-space-name" content="Documentation">
+<meta name="author" content="Jane Doe">
+</head>
+<body class="viewpage aui-theme-default">
+<div id="full-height-container">
+  <header id="header"><nav class="aui-header"><a href="/dashboard.action">Dashboard</a><a href="/spaces/list">Spaces</a></nav></header>
+  <div id="breadcrumb-section"><ol class="aui-nav"><li><a href="/display/DOC">Documentation</a></li><li>Release Runbook</li></ol></div>
+  <div id="main-content" class="wiki-content-page">
+    <div id="title-heading"><h1 id="title-text">Release Runbook</h1></div>
+    <div id="content" class="page view">
+      <div class="wiki-content group">
+<h2 id="ReleaseRunbook-Overview">Overview</h2>
+<p>This runbook covers one release. Read <a href="/display/DOC/Rollback">Rollback</a> first, download the <a href="/download/attachments/123456/checklist.pdf?version=2&amp;modificationDate=1700000000000">checklist</a>, and watch <a href="https://status.example.com/">the status page</a>.</p>
+<p><img class="confluence-embedded-image" src="/download/attachments/123456/release.png" alt="Release pipeline"></p>
+
+<div class="toc-macro client-side-toc-macro conf-macro output-block" data-macro-name="toc">
+  <ul class="toc">
+    <li><a href="#ReleaseRunbook-Overview">Overview</a></li>
+    <li><a href="#ReleaseRunbook-Steps">Steps</a></li>
+  </ul>
+</div>
+
+<div class="confluence-information-macro confluence-information-macro-note conf-macro output-block" data-macro-name="note">
+  <span class="aui-icon aui-icon-small aui-iconfont-approve confluence-information-macro-icon"></span>
+  <div class="confluence-information-macro-body"><p>Freeze the branch before 18:00 UTC.</p></div>
+</div>
+
+<div class="confluence-information-macro confluence-information-macro-warning conf-macro output-block" data-macro-name="warning">
+  <span class="aui-icon aui-icon-small aui-iconfont-warning confluence-information-macro-icon"></span>
+  <p class="confluence-information-macro-title">Never skip</p>
+  <div class="confluence-information-macro-body"><p>Run the migration check twice.</p></div>
+</div>
+
+<h2 id="ReleaseRunbook-Steps">Steps</h2>
+<div class="code panel pdl conf-macro output-block" data-macro-name="code">
+  <div class="codeContent panelContent pdl">
+    <pre class="syntaxhighlighter-pre" data-syntaxhighlighter-params="brush: java; gutter: false; theme: Confluence">public final class Release {
+    static void main(String[] args) {
+        System.out.println(&quot;go&quot;);
+    }
+}</pre>
+  </div>
+</div>
+
+<div class="code-panel conf-macro output-block" data-macro-name="code">
+  <pre>make release</pre>
+</div>
+
+<div class="panel conf-macro output-block" data-macro-name="panel">
+  <div class="panelHeader"><b>Owner</b></div>
+  <div class="panelContent"><p>The platform team owns this runbook.</p></div>
+</div>
+
+<div class="expand-container conf-macro output-block" data-macro-name="expand">
+  <div class="expand-control">
+    <span class="expand-control-icon"></span>
+    <span class="expand-control-text">Rollback in detail</span>
+  </div>
+  <div class="expand-content"><p>Revert the tag, then redeploy the previous release.</p></div>
+</div>
+
+<h2 id="ReleaseRunbook-Owners">Owners</h2>
+<table class="confluenceTable">
+  <tbody>
+    <tr><th class="confluenceTh">Step</th><th class="confluenceTh">Owner</th><th class="confluenceTh">Note</th></tr>
+    <tr><td class="confluenceTd" rowspan="2">Release</td><td class="confluenceTd">Jane</td><td class="confluenceTd">weekdays</td></tr>
+    <tr><td class="confluenceTd">Ivan</td><td class="confluenceTd">weekends</td></tr>
+  </tbody>
+</table>
+
+<div class="children-macro conf-macro output-block" data-macro-name="children">
+  <p class="children-macro-title">Child pages</p>
+  <ul>
+    <li><a href="/display/DOC/Checklist">Checklist</a>
+      <ul><li><a href="/display/DOC/Checklist+archive">Checklist archive</a></li></ul>
+    </li>
+    <li><a href="/spaces/DOC/pages/777777/Runbook+history">Runbook history</a></li>
+  </ul>
+</div>
+
+<p>Prepared from the <span class="unrendered-macro" data-macro-name="roadmap" data-macro-id="c0ffee" data-macro-parameters="board=1&amp;lane=2">Roadmap</span> and the <span class="placeholder" data-macro-name="drawio">Diagram placeholder</span>.</p>
+
+<p><a class="createlink" href="/pages/createpage.action?spaceKey=DOC&amp;title=New">Create a new page</a> when the runbook is missing.</p>
+
+<h2 id="ReleaseRunbook-History">History</h2>
+<p>Version 7, edited by the platform team.</p>
+</div>
+    </div>
+  </div>
+  <aside class="page-sidebar"><a href="/display/DOC/Other">Other page</a></aside>
+  <div id="comments-section"><h2>Comments</h2><p>Nobody commented yet.</p></div>
+  <footer id="footer"><p>Powered by Atlassian Confluence 7.19.6</p></footer>
+</div>
+</body>
+</html>

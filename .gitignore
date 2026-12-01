@@ -1,0 +1,53 @@
+# Nix
+.direnv/
+result
+result-*
+
+# Shared packages; a global core.excludesFile rule for vendored lib/ must not hide them
+!/lib/
+
+# Build output
+bin/
+*.test
+*.out
+coverage.out
+
+# Secrets — NEVER commit
+.env
+.env.*
+!.env.example
+*.env
+envs/*.env
+*.key
+*.pem
+credentials.json
+secrets/
+
+# Per-tool local state (credentials and caches)
+.jmdb/
+.jget/
+.jmmail/
+.jconf/
+
+# Generated test database
+jmdb/testdata/sqlite/
+
+# Spec Kit runtime cache (regenerated)
+.specify/extensions/.cache/
+.specify/workflows/runs
+.specify/extensions/**/*-config.local.yml
+.specify/extensions/**/*.local.yml
+
+# pi runtime cache
+.pi/git/
+.pi/npm/
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+.vscode/
+*.swp
+*.swo

@@ -1,0 +1,11 @@
+# GitLab Review Extension Configuration
+# Copy this file to gitlab-review-config.yml and customize as needed
+
+# Auto-detect MR from current git branch via glab mr list
+auto_detect_mr: true
+
+# Override GitLab host (defaults to authenticated host from glab auth status)
+# host: "scm.x5.ru"
+
+# Default MR URL (if auto-detection fails and user provides no input)
+# default_mr_url: null

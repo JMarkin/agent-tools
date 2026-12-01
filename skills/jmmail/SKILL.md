@@ -1,0 +1,149 @@
+---
+name: jmmail
+description: "Read a mailbox as compact text via the `jmmail` CLI (EWS + IMAP) — local SQLite cache, full-text search, offline answers. Use when reading email, searching messages, listing folders, checking unread counts, syncing an account, or pulling an attachment. Read-only — never marks mail read, never moves, deletes or sends."
+---
+
+# jmmail — read-only mail for agents (EWS + IMAP)
+
+Read a mailbox as compact text for LLM agents: local SQLite cache, full-text
+search, offline answers. Everything is **read-only**: jmmail never marks mail
+read, never moves, deletes or sends.
+
+Output is plain text by default (cheapest for tokens), `-f json`/`-f jsonl`
+when a script needs structure. Errors are one line on stderr.
+
+## Requirements
+
+- A config file: `~/.config/jmmail/config.toml`, or `JMMMAIL_CONFIG=<path>`.
+- A password, resolved in this order:
+  1. env `JMMMAIL_<ACCOUNT>_PASSWORD` (account name upper-cased, `-` → `_`)
+  2. macOS keychain: `security add-generic-password -s jmmail -a user@example.com -w`
+  3. `password` in the account section (discouraged)
+
+Example config (`example.com` only, no real hosts):
+
+```toml
+default_account = "work"
+
+[accounts.work]
+protocol = "ews"
+email = "user@example.com"
+folders = ["Inbox", "Sent"]
+
+[accounts.work.ews]
+url = "https://mail.example.com/EWS/Exchange.asmx"
+domain = "EXAMPLE"
+auth = ["ntlm", "basic"]
+```
+
+```toml
+[accounts.personal]
+protocol = "imap"
+email = "user@example.com"
+
+[accounts.personal.imap]
+host = "imap.example.com"
+port = 993
+tls = "implicit"
+username = "user@example.com"
+```
+
+## Commands
+
+### Headers: `list` and `search`
+
+```
+jmmail list [--folder Inbox] [--unread] [--from STR] [--since ISO] [--until ISO] [--limit 20]
+jmmail search QUERY [--field any|subject|sender|body] [--folder F] [--limit 20]
+```
+
+One line per message, columns in fixed order:
+
+```
+9f3c2a1 2026-11-12T09:14 [u] Ivan Petrov <ip@example.com>  Re: доступ к стенду
+```
+
+`shortId date [u|r] sender subject`. The id is 7 hex characters: pass it back to
+`read` and `attachment` (any unique prefix works).
+
+Both commands sync first when the cache is older than `sync_interval` and the
+server answers; when it does not, they serve the cache and print
+`sync: skipped: unreachable <endpoint>` on stderr, exit 0.
+
+`--sync auto|never|force` (a persistent flag) decides whether a command syncs:
+`auto` syncs a stale cache, `never` answers from the cache only, `force`
+fails with exit 4 when the server is unreachable.
+
+### One message: `read`
+
+```
+jmmail read 9f3c2a1 [--body-bytes 4000] [--no-attachments]
+```
+
+Header block plus plain-text body. HTML bodies are converted; a body longer than
+`--body-bytes` is cut with `note:body truncated` on stderr. Attachment names and
+sizes are listed, not downloaded.
+
+### One attachment: `attachment`
+
+```
+jmmail attachment 9f3c2a1 report.pdf [--to /tmp/report.pdf]
+```
+
+Text/HTML, `pandoc` documents and `pdftotext` PDFs come back as text. Without a
+converter, or for binary types, the answer is `convertible: false` with a
+reason. `--to` writes the raw bytes instead.
+
+### Cache: `sync`, `folders`, `status`
+
+```
+jmmail sync [--resync] [--since ISO] [--sync auto|never|force]
+jmmail folders        # folder names with total/unread counts, no network
+jmmail status         # account, protocol, endpoint, cache path, password source
+```
+
+### Live Exchange-only commands
+
+```
+jmmail calendar --start ISO --end ISO
+jmmail contacts QUERY [--limit 20]
+jmmail tasks
+```
+
+These need an `ews` account and never use the cache. On an `imap` account they
+exit 6 (`unsupported`).
+
+### One-call context: `snap`
+
+```
+jmmail snap [--limit 10]
+```
+
+Unread counts per folder, the latest messages and (on EWS) upcoming events in
+one answer.
+
+## Exit codes
+
+| code | meaning |
+|------|---------|
+| 0 | ok, including an offline answer from the cache |
+| 2 | missing or invalid config, account or password |
+| 3 | credentials rejected |
+| 4 | server unreachable (live commands, `--sync force`) |
+| 5 | not found (message, attachment, folder, ambiguous id prefix) |
+| 6 | command not supported by the account's protocol |
+| 7 | cache busy: another sync holds the write lock |
+
+stdout carries data only; every error is `jmmail: <message>` on stderr with
+secrets scrubbed. A held cache lock waits `cache_busy_timeout` (default 10 s)
+and then exits 7 with `jmmail: cache busy: pid <pid>`.
+
+## Notes
+
+- Cache: `${XDG_CACHE_HOME:-~/.cache}/jmmail/<account>.db`, attachments under
+  `attachments/`. Delete the file to force a full resync.
+- `JMMMAIL_BUDGET` caps rendered bytes (`-1` or empty = unlimited); a cut
+  prints `note:body truncated` or `note:rows cut (budget)` on stderr.
+- `-a/--account NAME` selects an account; otherwise `default_account` applies.
+- Bodies are cached for `body_days` (default 30). Older messages fetch their body
+  on `read` when the server is reachable.
