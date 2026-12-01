@@ -17,7 +17,7 @@ func newExecCmd() *cobra.Command {
 		Short: "Execute a non-SELECT SQL statement",
 		Args:  usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				affected, err := d.Exec(strings.Join(args, " "))
 				if err != nil {
 					return err
@@ -38,7 +38,7 @@ func newExecFileCmd() *cobra.Command {
 			if err != nil {
 				return dberr.Usage(err.Error())
 			}
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				var total int64
 				for _, statement := range splitSQL(string(text)) {
 					affected, err := d.Exec(statement)

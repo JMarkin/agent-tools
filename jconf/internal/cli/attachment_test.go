@@ -242,7 +242,7 @@ func TestAttachmentImages(t *testing.T) {
 	}
 }
 
-// TestAttachmentDownloadCap covers D19: a download over the cap exits 5 and writes nothing.
+// TestAttachmentDownloadCap covers D19: a download over the cap exits 13 and writes nothing.
 func TestAttachmentDownloadCap(t *testing.T) {
 	isolateCap(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -566,7 +566,7 @@ func TestAttachmentDeleteDryRun(t *testing.T) {
 	}
 }
 
-// TestAttachmentDeleteForbidden covers the exit table: 403 is an auth failure, code 7.
+// TestAttachmentDeleteForbidden covers the exit table: 403 is an auth failure, code 5.
 func TestAttachmentDeleteForbidden(t *testing.T) {
 	attachmentServer(t, http.StatusForbidden)
 	code, _, stderr := run(t, "attachment", "delete", "1", "700", "--force")

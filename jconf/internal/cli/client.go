@@ -6,6 +6,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/confluence"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // loadTarget resolves the config, bootstraps it when it is absent, and picks the
@@ -15,7 +16,7 @@ func loadTarget(cmd *cobra.Command) (*config.Target, error) {
 	if err != nil {
 		return nil, err
 	}
-	if loc.Missing && !loc.Explicit && promptable() {
+	if loc.Missing && !loc.Explicit && libconfig.Promptable() {
 		if err := bootstrap(cmd, loc.Path); err != nil {
 			return nil, err
 		}
@@ -32,20 +33,20 @@ func locateFor(cmd *cobra.Command) (config.Location, error) {
 	return config.Locate(opts.config)
 }
 
-// pickTarget loads the config and refuses an env token for a discovered one.
+// pickTarget loads the config, picks the target and resolves its token from the
+// sources its location allows.
 func pickTarget(cmd *cobra.Command, loc config.Location) (*config.Target, error) {
 	cfg, err := config.Load(loc.Path)
 	if err != nil {
 		return nil, err
 	}
-	target, err := cfg.Pick(optionsOf(cmd).target)
+	opts := optionsOf(cmd)
+	target, err := cfg.Pick(opts.target)
 	if err != nil {
 		return nil, err
 	}
-	// A discovered config is repository content, so its URL never gets an env token.
-	if !loc.Explicit && target.EnvOnly() {
-		return nil, errs.New(errs.Config, "target %q takes its token from the environment", target.Name).
-			WithHint("name the config with --config or %s to allow %s", config.EnvPath, config.TokenEnv(target.Name))
+	if err := target.ResolveToken(opts.token, loc.Trusted); err != nil {
+		return nil, err
 	}
 	return target, nil
 }

@@ -10,14 +10,20 @@ import (
 	"testing"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/cli"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // setup isolates one test: a fresh cwd with a local store, so the real ~/.jmdb
-// and a leaked JMDB_URL cannot reach in.
+// and a leaked JMDB_URL cannot reach in. No controlling terminal is available, so
+// a missing store never starts a prompt.
 func setup(t *testing.T) {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	t.Setenv("JMDB_URL", "")
+	t.Setenv("JMDB_CONFIG", "")
+	prev := libconfig.Promptable
+	libconfig.Promptable = func() bool { return false }
+	t.Cleanup(func() { libconfig.Promptable = prev })
 	if err := os.Mkdir(".jmdb", 0o755); err != nil {
 		t.Fatalf("mkdir .jmdb: %v", err)
 	}
@@ -86,8 +92,8 @@ func runSteps(t *testing.T, steps []step) {
 func TestNoArgs(t *testing.T) {
 	setup(t)
 	stdout, stderr, code := run(t)
-	if code != 5 {
-		t.Errorf("exit code = %d, want 5", code)
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
 	}
 	if want := "error:usage|no command\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
@@ -103,8 +109,8 @@ func TestNoArgs(t *testing.T) {
 func TestUnknownCommand(t *testing.T) {
 	setup(t)
 	stdout, stderr, code := run(t, "bogus")
-	if code != 5 {
-		t.Errorf("exit code = %d, want 5", code)
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
 	}
 	if want := "error:usage|unknown command \"bogus\" for \"jmdb\"\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
@@ -120,11 +126,19 @@ func TestStatusWithoutConnection(t *testing.T) {
 	if code != 3 {
 		t.Errorf("exit code = %d, want 3", code)
 	}
-	if want := "error:no_conn|no active connection\n"; stderr != want {
+	if want := "error:no_conn|no config at .jmdb/connections.json\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	// Without a terminal nothing is created and nothing may be added to the directory.
+	entries, err := os.ReadDir(".jmdb")
+	if err != nil {
+		t.Fatalf("read .jmdb: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf(".jmdb holds %v, want it empty", entries)
 	}
 }
 
@@ -188,7 +202,7 @@ func TestCommands(t *testing.T) {
 			name:     "query-pretty-needs-json",
 			args:     []string{"q", "SELECT id FROM users", "--pretty"},
 			wantErr:  "error:usage|--pretty requires -f json or -f jsonl\n",
-			wantCode: 5,
+			wantCode: 2,
 		},
 		{
 			name:    "query-limit",
@@ -225,7 +239,7 @@ func TestCommands(t *testing.T) {
 			name:            "exec-file-missing",
 			args:            []string{"exec-file", "nope.sql"},
 			wantErrContains: "error:usage|",
-			wantCode:        5,
+			wantCode:        2,
 		},
 		{name: "explain", args: []string{"explain", "SELECT * FROM users"}, wantOut: "SCAN users\n"},
 		{
@@ -238,19 +252,19 @@ func TestCommands(t *testing.T) {
 			name:     "unsupported-driver",
 			args:     []string{"connect", "mysql://localhost/db"},
 			wantErr:  "error:conn_error|unsupported database url: \"mysql://localhost/db\"\n",
-			wantCode: 2,
+			wantCode: 13,
 		},
 		{
 			name:     "query-without-sql",
 			args:     []string{"q"},
 			wantErr:  "error:usage|requires SQL or --file\n",
-			wantCode: 5,
+			wantCode: 2,
 		},
 		{
 			name:     "connect-without-url",
 			args:     []string{"connect"},
 			wantErr:  "error:usage|accepts 1 arg(s), received 0\n",
-			wantCode: 5,
+			wantCode: 2,
 		},
 	})
 }
@@ -309,7 +323,7 @@ func TestQueryFromFile(t *testing.T) {
 	}
 }
 
-// TestQueryFileErrors: exit 5 and no connection, so no_conn (3) would reveal a leak.
+// TestQueryFileErrors: exit 2 and no connection, so no_conn (3) would reveal a leak.
 func TestQueryFileErrors(t *testing.T) {
 	setup(t)
 	empty := writeSQL(t, "empty.sql", "  \n-- nothing\n")
@@ -318,11 +332,11 @@ func TestQueryFileErrors(t *testing.T) {
 			name:     "file-and-args",
 			args:     []string{"q", "--file", empty, "SELECT 1"},
 			wantErr:  "error:usage|--file and SQL arguments are exclusive\n",
-			wantCode: 5,
+			wantCode: 2,
 		},
-		{name: "missing", args: []string{"q", "--file", "nope.sql"}, wantErrContains: "error:usage|", wantCode: 5},
-		{name: "directory", args: []string{"q", "--file", t.TempDir()}, wantErrContains: "error:usage|", wantCode: 5},
-		{name: "empty", args: []string{"q", "--file", empty}, wantErr: "error:usage|empty SQL input\n", wantCode: 5},
+		{name: "missing", args: []string{"q", "--file", "nope.sql"}, wantErrContains: "error:usage|", wantCode: 2},
+		{name: "directory", args: []string{"q", "--file", t.TempDir()}, wantErrContains: "error:usage|", wantCode: 2},
+		{name: "empty", args: []string{"q", "--file", empty}, wantErr: "error:usage|empty SQL input\n", wantCode: 2},
 	})
 }
 
@@ -356,7 +370,7 @@ func TestQueryFromStdin(t *testing.T) {
 		t.Errorf("--file - = (%q, %q, %d), file = (%q, %q, %d)", stdout, stderr, code, wantOut, wantErr, wantCode)
 	}
 	stdout, stderr, code = runIn(t, "", "q", "--file", "-")
-	if stdout != "" || stderr != "error:usage|empty SQL input\n" || code != 5 {
+	if stdout != "" || stderr != "error:usage|empty SQL input\n" || code != 2 {
 		t.Errorf("empty stdin = (%q, %q, %d), want a usage error", stdout, stderr, code)
 	}
 }
@@ -367,8 +381,8 @@ func TestQueryWithoutSourceSkipsStdin(t *testing.T) {
 	stdin := &countingReader{}
 	var out, errOut bytes.Buffer
 	code := cli.ExecuteArgs([]string{"q"}, stdin, &out, &errOut)
-	if want := "error:usage|requires SQL or --file\n"; code != 5 || errOut.String() != want || stdin.read {
-		t.Errorf("code %d, stderr %q, stdin read %v; want 5, %q, false", code, errOut.String(), stdin.read, want)
+	if want := "error:usage|requires SQL or --file\n"; code != 2 || errOut.String() != want || stdin.read {
+		t.Errorf("code %d, stderr %q, stdin read %v; want 2, %q, false", code, errOut.String(), stdin.read, want)
 	}
 }
 
@@ -421,8 +435,8 @@ func TestQueryMultiStatement(t *testing.T) {
 	}
 	broken := writeSQL(t, "broken.sql", "SELECT id FROM users ORDER BY id;\nSELECT * FROM users WHERE (;\n")
 	stdout, stderr, code = run(t, "q", "--file", broken)
-	if want := "id\n1\n2\n"; code != 1 || stdout != want || !strings.HasPrefix(stderr, "error:sql_error|") {
-		t.Errorf("invalid second statement = (%q, %q, %d), want the first block and sql_error 1", stdout, stderr, code)
+	if want := "id\n1\n2\n"; code != 12 || stdout != want || !strings.HasPrefix(stderr, "error:sql_error|") {
+		t.Errorf("invalid second statement = (%q, %q, %d), want the first block and sql_error 12", stdout, stderr, code)
 	}
 }
 
@@ -432,8 +446,8 @@ func TestQueryMultiStatementFormats(t *testing.T) {
 	connectSeed(t)
 	two := writeSQL(t, "multi.sql", "SELECT id FROM users ORDER BY id;\nSELECT id FROM users ORDER BY id;\n")
 	stdout, stderr, code := run(t, "q", "--file", two, "-f", "json")
-	if want := "error:usage|-f json supports one statement, use -f jsonl\n"; code != 5 || stderr != want || stdout != "" {
-		t.Errorf("json = (%q, %q, %d), want (%q, 5)", stdout, stderr, code, want)
+	if want := "error:usage|-f json supports one statement, use -f jsonl\n"; code != 2 || stderr != want || stdout != "" {
+		t.Errorf("json = (%q, %q, %d), want (%q, 2)", stdout, stderr, code, want)
 	}
 	stdout, stderr, code = run(t, "q", "--file", two, "-f", "jsonl")
 	if want := "{\"id\":1}\n{\"id\":2}\n{\"id\":1}\n{\"id\":2}\n"; code != 0 || stdout != want || stderr != "" {
@@ -565,7 +579,7 @@ func TestBudgetEnvInvalid(t *testing.T) {
 	t.Setenv("JMDB_BUDGET", "lots")
 
 	stdout, stderr, code := run(t, "q", "SELECT 1")
-	if code != 5 || stderr != "error:usage|invalid JMDB_BUDGET: lots\n" || stdout != "" {
+	if code != 2 || stderr != "error:usage|invalid JMDB_BUDGET: lots\n" || stdout != "" {
 		t.Errorf("code %d, stdout %q, stderr %q, want a usage error and no output", code, stdout, stderr)
 	}
 }

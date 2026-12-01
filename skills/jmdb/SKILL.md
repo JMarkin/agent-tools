@@ -9,6 +9,38 @@ description: Access and operate any database via CLI. Use when exploring schemas
 
 Database CLI for AI agents. Stateless, token-efficient, multi-database. Use shell commands instead of MCP tools — zero context cost. Single static binary, no runtime to install.
 
+## Connections
+
+Saved connections live in a `connections.json` file, found in this order:
+
+1. `--config <path>`
+2. env `JMDB_CONFIG=<path>`
+3. `./.jmdb/connections.json` (project file, **untrusted**)
+4. `$XDG_CONFIG_HOME/jmdb/connections.json`
+5. `~/.config/jmdb/connections.json`
+6. `~/.jmdb/connections.json` (legacy)
+
+An explicit path never falls through: a `--config` that does not exist is reported, not
+traded for a discovered file. `JMDB_URL` names a database directly and beats the stored
+active connection.
+
+A password comes from the first source that has one:
+
+1. a password inside the saved connection's URL (the explicit source),
+2. env `JMDB_<ALIAS>_PASSWORD` (alias upper-cased, anything outside `A-Z0-9` → `_`),
+3. the OS keychain: `security add-generic-password -s jmdb -a <alias> -w`.
+
+Sources 2 and 3 apply only to a trusted file (`--config`, `JMDB_CONFIG`, XDG or home). A
+file discovered in `./.jmdb/` can arrive with a cloned repository, so it gets no env or
+keychain password: put `password` in the URL of that file, or name it with `--config`.
+
+With no file anywhere and a terminal attached, the first command that needs a connection
+asks `Connection URL:` and `Connection alias:`, writes `./.jmdb/connections.json` and
+continues with that alias active. A URL whose password git would publish is written
+without it, and the hint names `JMDB_<ALIAS>_PASSWORD` and the keychain. Without a
+terminal the command fails with exit code 3 (`error:no_conn|no config at <path>`) and
+creates nothing.
+
 ## Quick Start
 
 ```bash
@@ -193,7 +225,7 @@ ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=tru
 
 - Errors go to stderr: `error:<type>|<message>` — stdout is always clean.
 - Truncation notes go to stderr too: `note:rows 20+ (limit)`, `note:rows 12/20 (budget)` — stdout stays parseable.
-- Exit codes: 0=ok, 1=sql_error, 2=conn_error, 3=no_conn, 4=not_found, 5=usage.
+- Exit codes: 0=ok, 12=sql_error, 13=conn_error, 3=no_conn, 4=not_found, 2=usage.
 - Schema is compact: `users(id:INTEGER PK, name:TEXT, email:TEXT FK->accounts.email)`.
 - CSV is the default query format, with `\N` for NULL and an empty cell for an empty string; midnight timestamps print as `2024-01-02`. Use `-f json` when structured parsing is needed, `--pretty` to indent it.
 - `JMDB_BUDGET` (bytes) caps rendered output: whole rows are dropped and the rest is reported on stderr. Unset or `-1` means unlimited.
@@ -207,11 +239,11 @@ ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=tru
 - Use `--limit 0` sparingly — large result sets waste context.
 - Check stderr for `note:` before assuming a query returned everything.
 - Use `-f json` when piping output to other tools.
-- Use `JMDB_URL` env var in CI/CD instead of `jmdb connect`.
+- Use `JMDB_URL` env var in CI/CD instead of `jmdb connect`; a store kept outside the working directory takes `--config` or `JMDB_CONFIG`.
 
 ## Common Mistakes
 
-- Querying without connecting first — run `jmdb connect` or set `JMDB_URL`.
+- Querying without connecting first — run `jmdb connect`, set `JMDB_URL`, or answer the setup prompt once.
 - Forgetting that LIMIT 20 is applied by default — use `--limit 0` if you need all rows.
 - Treating `\N` as a literal value — it means NULL.
 - Using `exec` for SELECT — use `q` instead; `exec` returns only `affected:N`.

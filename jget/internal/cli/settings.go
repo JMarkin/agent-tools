@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -14,13 +13,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
 )
 
-// The project settings layer: one file per working tree, found by walking up.
-const (
-	settingsDir  = ".jget"
-	settingsFile = "settings.toml"
-)
-
-// ProjectSettings is what a run may take from .jget/settings.toml. Instance
+// ProjectSettings is what a run took from the project settings file. Instance
 // entries stay in their own list, so a project credential can never be mistaken
 // for a user-configuration one.
 type ProjectSettings struct {
@@ -32,13 +25,9 @@ type ProjectSettings struct {
 	Refusal string
 }
 
-// LoadSettings discovers .jget/settings.toml from dir upward, overlays it onto c
-// and returns the project instance entries. An untrusted file changes nothing.
-func LoadSettings(c *Config, dir string) ProjectSettings {
-	path := findSettings(dir)
-	if path == "" {
-		return ProjectSettings{}
-	}
+// LoadSettings overlays the located project file, path, onto c and returns its
+// instance entries. An untrusted file changes nothing.
+func LoadSettings(c *Config, path string) ProjectSettings {
 	if reason := settingsTrust(path); reason != "" {
 		return ProjectSettings{Path: path, Refusal: reason}
 	}
@@ -51,21 +40,6 @@ func LoadSettings(c *Config, dir string) ProjectSettings {
 		return ProjectSettings{Path: path, Refusal: fmt.Sprintf("ignoring %s: %v", path, err)}
 	}
 	return ProjectSettings{Path: path, Instances: instances}
-}
-
-// findSettings walks from dir to the filesystem root; the first file wins.
-func findSettings(dir string) string {
-	for {
-		candidate := filepath.Join(dir, settingsDir, settingsFile)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return ""
-		}
-		dir = parent
-	}
 }
 
 // settingsTrust reports why a settings file may not be used, empty when it may.

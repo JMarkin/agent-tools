@@ -17,7 +17,7 @@ func newExplainCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				for _, statement := range statements {
 					lines, err := d.Explain(statement)
 					if err != nil {

@@ -32,13 +32,13 @@ func TestCode(t *testing.T) {
 		want int
 	}{
 		{"nil", nil, 0},
-		{"sql", dberr.SQL(errors.New("x")), 1},
-		{"conn", dberr.Conn(errors.New("x")), 2},
+		{"sql", dberr.SQL(errors.New("x")), 12},
+		{"conn", dberr.Conn(errors.New("x")), 13},
 		{"no_conn", dberr.NoConn(), 3},
 		{"not_found", dberr.NotFound("no such table: t"), 4},
-		{"usage", dberr.Usage("bad"), 5},
-		{"plain sql", errors.New("syntax error"), 1},
-		{"plain conn", errors.New("dial tcp 127.0.0.1"), 2},
+		{"usage", dberr.Usage("bad"), 2},
+		{"plain sql", errors.New("syntax error"), 12},
+		{"plain conn", errors.New("dial tcp 127.0.0.1"), 13},
 	}
 	for _, tc := range tests {
 		if got := dberr.Code(tc.err); got != tc.want {
@@ -53,17 +53,17 @@ func TestClassify(t *testing.T) {
 		wantType string
 		wantCode int
 	}{
-		{"failed to connect to server", "conn_error", 2},
-		{"connection refused", "conn_error", 2},
-		{"dial tcp 127.0.0.1:5432", "conn_error", 2},
-		{"lookup db.local: no such host", "conn_error", 2},
-		{"authentication failed for user", "conn_error", 2},
-		{"i/o timeout", "conn_error", 2},
+		{"failed to connect to server", "conn_error", 13},
+		{"connection refused", "conn_error", 13},
+		{"dial tcp 127.0.0.1:5432", "conn_error", 13},
+		{"lookup db.local: no such host", "conn_error", 13},
+		{"authentication failed for user", "conn_error", 13},
+		{"i/o timeout", "conn_error", 13},
 		{"no such table: users", "not_found", 4},
 		{`relation "users" does not exist`, "not_found", 4},
 		{"unknown table users", "not_found", 4},
 		{"unknown database shop", "not_found", 4},
-		{"syntax error near FROM", "sql_error", 1},
+		{"syntax error near FROM", "sql_error", 12},
 	}
 	for _, tc := range tests {
 		err := dberr.Classify(errors.New(tc.msg))

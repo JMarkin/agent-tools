@@ -12,8 +12,8 @@ import (
 )
 
 // completeAccounts offers the account names from the config file.
-func completeAccounts(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	cfg, err := config.Load(config.Path())
+func completeAccounts(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	cfg, err := loadForCompletion(cmd)
 	if err != nil {
 		return nil, cobrahelp.NoFileComp
 	}
@@ -25,11 +25,20 @@ func completeAccounts(*cobra.Command, []string, string) ([]string, cobra.ShellCo
 	return names, cobrahelp.NoFileComp
 }
 
+// loadForCompletion reads the config Tab completion needs, honoring --config.
+func loadForCompletion(cmd *cobra.Command) (*config.Config, error) {
+	location, err := locate(cmd)
+	if err != nil {
+		return nil, err
+	}
+	return config.Load(location.Path)
+}
+
 // completeFolders offers the folders already cached for the account; it must
 // stay offline, so a missing, locked or unknown cache completes nothing.
 func completeFolders(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	accountName, _ := cmd.Flags().GetString("account")
-	cfg, err := config.Load(config.Path())
+	cfg, err := loadForCompletion(cmd)
 	if err != nil {
 		return nil, cobrahelp.NoFileComp
 	}

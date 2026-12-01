@@ -14,11 +14,21 @@ when a script needs structure. Errors are one line on stderr.
 
 ## Requirements
 
-- A config file: `~/.config/jmmail/config.toml`, or `JMMMAIL_CONFIG=<path>`.
+- A config file, found in this order:
+  1. `--config <path>`
+  2. env `JMMMAIL_CONFIG=<path>`
+  3. `./.jmmail/config.toml` (project file, **untrusted**)
+  4. `$XDG_CONFIG_HOME/jmmail/config.toml`
+  5. `~/.config/jmmail/config.toml`
 - A password, resolved in this order:
   1. env `JMMMAIL_<ACCOUNT>_PASSWORD` (account name upper-cased, `-` → `_`)
   2. macOS keychain: `security add-generic-password -s jmmail -a user@example.com -w`
   3. `password` in the account section (discouraged)
+
+  Steps 1 and 2 apply only to a trusted config (`--config`, `JMMMAIL_CONFIG`,
+  XDG or home). A file discovered in `./.jmmail/` can arrive with a cloned
+  repository, so it gets no env or keychain secret: put `password` in that
+  file, or move it and pass `--config`.
 
 Example config (`example.com` only, no real hosts):
 
@@ -72,7 +82,7 @@ server answers; when it does not, they serve the cache and print
 
 `--sync auto|never|force` (a persistent flag) decides whether a command syncs:
 `auto` syncs a stale cache, `never` answers from the cache only, `force`
-fails with exit 4 when the server is unreachable.
+fails with exit 13 when the server is unreachable.
 
 ### One message: `read`
 
@@ -111,7 +121,7 @@ jmmail tasks
 ```
 
 These need an `ews` account and never use the cache. On an `imap` account they
-exit 6 (`unsupported`).
+exit 14 (`unsupported`).
 
 ### One-call context: `snap`
 
@@ -127,16 +137,16 @@ one answer.
 | code | meaning |
 |------|---------|
 | 0 | ok, including an offline answer from the cache |
-| 2 | missing or invalid config, account or password |
-| 3 | credentials rejected |
-| 4 | server unreachable (live commands, `--sync force`) |
-| 5 | not found (message, attachment, folder, ambiguous id prefix) |
-| 6 | command not supported by the account's protocol |
-| 7 | cache busy: another sync holds the write lock |
+| 3 | missing or invalid config, account or password |
+| 4 | not found (message, attachment, folder, ambiguous id prefix) |
+| 5 | credentials rejected |
+| 6 | cache busy: another sync holds the write lock |
+| 13 | server unreachable (live commands, `--sync force`) |
+| 14 | command not supported by the account's protocol |
 
 stdout carries data only; every error is `jmmail: <message>` on stderr with
 secrets scrubbed. A held cache lock waits `cache_busy_timeout` (default 10 s)
-and then exits 7 with `jmmail: cache busy: pid <pid>`.
+and then exits 6 with `jmmail: cache busy: pid <pid>`.
 
 ## Notes
 
@@ -145,5 +155,6 @@ and then exits 7 with `jmmail: cache busy: pid <pid>`.
 - `JMMMAIL_BUDGET` caps rendered bytes (`-1` or empty = unlimited); a cut
   prints `note:body truncated` or `note:rows cut (budget)` on stderr.
 - `-a/--account NAME` selects an account; otherwise `default_account` applies.
+- `--config PATH` pins the config file (an explicit path counts as trusted).
 - Bodies are cached for `body_days` (default 30). Older messages fetch their body
   on `read` when the server is reachable.

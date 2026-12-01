@@ -13,19 +13,20 @@ import (
 type Error = liberrs.Error
 
 // Exit codes are the CLI contract: agents branch on them, so they only move with a spec change.
+// The numbers live in lib/errs; int keeps them comparable with Code and ExecuteArgs.
 const (
-	CodeOK          = 0
-	CodeFail        = 1
-	CodeConfig      = 2
-	CodeAuth        = 3
-	CodeUnreachable = 4
-	CodeNotFound    = 5
-	CodeUnsupported = 6
-	CodeBusy        = 7
+	CodeOK          = int(liberrs.OK)
+	CodeFail        = int(liberrs.Failure)
+	CodeConfig      = int(liberrs.Config)
+	CodeAuth        = int(liberrs.Auth)
+	CodeUnreachable = int(liberrs.Upstream)
+	CodeNotFound    = int(liberrs.NotFound)
+	CodeUnsupported = int(liberrs.Unsupported)
+	CodeBusy        = int(liberrs.Busy)
 )
 
-func newf(code liberrs.Code, format string, args ...any) error {
-	return liberrs.New(code, format, args...)
+func newf(code int, format string, args ...any) error {
+	return liberrs.New(liberrs.Code(code), format, args...)
 }
 
 // Config reports a missing or invalid configuration.

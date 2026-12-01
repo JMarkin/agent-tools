@@ -3,7 +3,6 @@ package sync
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -197,8 +196,7 @@ func fetchBodies(ctx context.Context, store *cache.Writer, backend mailbox.Backe
 func fetchOne(ctx context.Context, store *cache.Writer, backend mailbox.Backend, msg cache.Message) error {
 	raw, err := backend.FetchMIME(ctx, msg.Folder, msg.ServerID)
 	if err != nil {
-		var typed *errs.Error
-		if errors.As(err, &typed) && typed.Code == errs.CodeNotFound {
+		if errs.Code(err) == errs.CodeNotFound {
 			return nil // gone from the server; the next full pass drops it
 		}
 		return fmt.Errorf("fetch body %s: %w", msg.ShortID, err)

@@ -16,7 +16,7 @@ func newSchemaCmd() *cobra.Command {
 		Args:              usageArgs(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeTables,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				return runSchema(cmd, d, args)
 			})
 		},
@@ -50,7 +50,7 @@ func newDescribeCmd() *cobra.Command {
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: completeTables,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				return runDescribe(cmd, d, args[0])
 			})
 		},
@@ -102,7 +102,7 @@ func newIndexesCmd() *cobra.Command {
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: completeTables,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				indexes, err := d.Indexes(args[0])
 				if err != nil {
 					return err
@@ -124,7 +124,7 @@ func newFKsCmd() *cobra.Command {
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: completeTables,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				fks, err := d.ForeignKeys(args[0])
 				if err != nil {
 					return err

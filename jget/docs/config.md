@@ -3,9 +3,16 @@
 `jget` is configured from four sources. Later sources win:
 
 1. built-in defaults,
-2. `$XDG_CONFIG_HOME/jget/config.toml` (usually `~/.config/jget/config.toml`),
+2. one config file, the first candidate that exists: `--config <path>`, then
+   `$JGET_CONFIG`, then `./.jget/settings.toml`, then
+   `$XDG_CONFIG_HOME/jget/settings.toml` (usually `~/.config/jget/settings.toml`), then
+   `~/.config/jget/settings.toml`,
 3. `JGET_*` environment variables,
 4. command-line flags.
+
+A run needs no config file at all, and nothing is ever created. An explicit `--config` or
+`$JGET_CONFIG` path that does not exist is reported as `config file ignored: ...` and does
+not fall back to a discovered file.
 
 `jget --print-config` prints the resolved values and never prints a secret;
 `jget doctor` reports the same configuration with a check per subsystem.
@@ -18,7 +25,7 @@ as true; an unset variable leaves the earlier value alone. Durations
 
 | Variable | Type | Default | Flag / TOML | Effect |
 | --- | --- | --- | --- | --- |
-| `XDG_CONFIG_HOME` | path | `~/.config` | — | base for `jget/config.toml` and `jget/plugins.toml` |
+| `XDG_CONFIG_HOME` | path | `~/.config` | — | base for `jget/settings.toml` and `jget/plugins.toml` |
 | `XDG_DATA_HOME` | path | `~/.local/share` | — | base for the archive when `JGET_ARCHIVE_DIR` is unset |
 | `XDG_STATE_HOME` | path | `~/.local/state` | — | base for the state dir when `JGET_STATE_DIR` is unset |
 | `JGET_ARCHIVE_DIR` | path | `$XDG_DATA_HOME/jget/archive` | `--archive-dir`, `archive_dir` | archive root: one directory per URL, one directory per version |
@@ -26,14 +33,14 @@ as true; an unset variable leaves the earlier value alone. Durations
 
 ## Project settings
 
-A `.jget/settings.toml` in a project overrides the user configuration for work in that
-project. `jget` looks for it from the working directory upward and uses the first one it
-finds; nothing is cached between runs.
+A `./.jget/settings.toml` in the working directory is the third candidate of the search
+order: when it exists, `jget` reads it instead of the XDG or home file. It is not searched
+upward from subdirectories, and nothing is cached between runs.
 
 | Property | Rule |
 | --- | --- |
-| keys | the same keys as `config.toml`, plus `[[confluence.instances]]`; a project value wins over the user value |
-| precedence | flags → project settings → user configuration → defaults |
+| keys | the same keys as the user file, plus `[[confluence.instances]]` |
+| precedence | flags → `JGET_*` variables → project settings → XDG file → home file → defaults |
 | trust | the file must be owned by you with no group or other permission bit (`0600`); otherwise it is ignored with one warning naming the path and the permission |
 | secrets | allowed in an instance entry; the example file is safe to commit |
 
@@ -58,7 +65,7 @@ is inert until you `chmod 600` it.
 | `JGET_VERBOSE` | bool | false | `--verbose`, `verbose` | adds the `info` level to stderr diagnostics; stdout and the envelope do not change |
 
 `--color=auto\|always\|never` and `--format=md\|json\|jsonl` have no environment
-variable; set them in `config.toml` (`color`, `format`) or per call.
+variable; set them in the config file (`color`, `format`) or per call.
 
 ## Cache and archive
 
@@ -216,7 +223,7 @@ different credential set never reads another identity's body.
 ### Confluence instances
 
 A Confluence credential lives in a `[[confluence.instances]]` entry, in the project settings
-file or in `config.toml`. There is no environment variable for it.
+file or in the user config file. There is no environment variable for it.
 
 | Field | Type | Effect |
 | --- | --- | --- |

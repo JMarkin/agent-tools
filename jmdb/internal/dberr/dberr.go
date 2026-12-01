@@ -3,17 +3,20 @@ package dberr
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
-// Exit codes; see README.
+// Exit codes; the canonical table is lib/errs, the meanings are in skills/jmdb/SKILL.md.
 const (
-	CodeOK       = 0
-	CodeSQL      = 1
-	CodeConn     = 2
-	CodeNoConn   = 3
-	CodeNotFound = 4
-	CodeUsage    = 5
+	CodeOK       = int(errs.OK)
+	CodeSQL      = int(errs.SQL)
+	CodeConn     = int(errs.Upstream)
+	CodeNoConn   = int(errs.Config)
+	CodeNotFound = int(errs.NotFound)
+	CodeUsage    = int(errs.Usage)
 )
 
 var codes = map[string]int{
@@ -39,6 +42,12 @@ func SQL(err error) error { return &Error{Type: "sql_error", Msg: err.Error()} }
 func Conn(err error) error { return &Error{Type: "conn_error", Msg: err.Error()} }
 
 func NoConn() error { return &Error{Type: "no_conn", Msg: "no active connection"} }
+
+// Config reports a missing or unreadable connections file; it exits with the same
+// code as NoConn, because the config is what is missing.
+func Config(format string, args ...any) error {
+	return &Error{Type: "no_conn", Msg: fmt.Sprintf(format, args...)}
+}
 
 func NotFound(msg string) error { return &Error{Type: "not_found", Msg: msg} }
 

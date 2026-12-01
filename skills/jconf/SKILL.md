@@ -12,14 +12,15 @@ Read stderr before trusting output: it names truncation, dropped elements and a 
 
 ## Config
 
-`$JCONF_CONFIG`, else `$XDG_CONFIG_HOME/jconf/config.toml` (default `~/.config/jconf/config.toml`).
+`$JCONF_CONFIG`, else `./.jconf/config.toml`, else `$XDG_CONFIG_HOME/jconf/config.toml`
+(default `~/.config/jconf/config.toml`).
 
 ```toml
 default = "prod"
 
 [targets.prod]
 url = "https://confluence.internal"   # http(s), no /rest/api suffix
-token = "..."                         # keep it out: see the env override
+token = "..."                         # keep it out: see the token sources below
 timeout = "30s"                       # per request; default 30s
 max_download = "52428800"             # bytes per attachment; default 50 MiB
 ```
@@ -27,9 +28,21 @@ max_download = "52428800"             # bytes per attachment; default 50 MiB
 | env | effect |
 |---|---|
 | `JCONF_CONFIG` | config file path |
-| `JCONF_<TARGET>_TOKEN` | that target's token, wins over `token` |
+| `JCONF_<TARGET>_TOKEN` | that target's token, wins over `token`; trusted configs only |
 
 `<TARGET>` is upper-cased, with `-` and `.` turned into `_`: target `prod-eu` → `JCONF_PROD_EU_TOKEN`.
+
+The token comes from the first source that has one:
+
+1. `--token`, which is never stored anywhere,
+2. `JCONF_<TARGET>_TOKEN`,
+3. the OS keychain, service `jconf`, account `<TARGET>`,
+4. `token` in the file.
+
+Sources 2 and 3 apply only to a trusted config: one named by `--config` or `JCONF_CONFIG`, or
+found under the XDG directory or `$HOME`. A config discovered in `./.jconf/` arrives with a
+clone, so it never reaches outside its own file; put the token in the file, or name it with
+`--config`. A token-less discovered config fails with exit code 3 and names the alternatives.
 
 ## Global flags
 
@@ -41,6 +54,7 @@ Every command takes these.
 | `--max-bytes` | `20000` | cap on stdout bytes; `0` disables it |
 | `--config` | from `JCONF_CONFIG` | config file |
 | `--target` | the file's `default` | which instance to talk to |
+| `--token` | from the env, keychain or file | access token; wins over every other source |
 | `--timeout` | the target's `timeout` | per-request HTTP timeout |
 | `-v`, `--version` | | binary version |
 
@@ -88,7 +102,7 @@ Flags shared across the commands that read or write:
 | `page restrictions get <ref>` | who may read and update |
 | `page restrictions set <ref> [--read-users a,b] ...` | replace both operations |
 
-`page update` extras: `--version N` aborts with exit 8 when the pin is stale, `--minor`,
+`page update` extras: `--version N` aborts with exit 7 when the pin is stale, `--minor`,
 `--version-comment S`, `--parent ID`. `--section` needs a real write: it rejects `--dry-run`.
 
 `page restrictions set` is a full replacement: a flag you leave out removes that operation's
@@ -122,7 +136,7 @@ An existing local file is never overwritten: remove it or pass another `-o`. A f
 already carries becomes a new version, which the report shows as `new_version=true`.
 
 The `-o` directory of `download --all` and `images` must already exist; the tool creates files,
-not directories. A download stops at the target's `max_download` cap with exit 5.
+not directories. A download stops at the target's `max_download` cap with exit 13.
 
 ### label — read and add page labels
 
@@ -218,10 +232,10 @@ Numbers are append-only: branch on them, not on stderr text.
 | 2 | usage | bad flag or args, unparseable reference, `--space` without `--title`, unknown or unset target, body conflict or empty body, missing `--force`, unmatched section heading, inline anchor text not found |
 | 3 | config | unreadable or malformed config, URL that is not http(s), target with no token |
 | 4 | not found | page, attachment or comment 404, title lookup with zero results |
-| 5 | upstream | 400, 409 on create, 429, 5xx, network, timeout, off-host redirect, non-JSON body, oversized response or download |
+| 5 | auth | 401, 403 |
 | 6 | busy | state lock contention (unused: no command takes the lock) |
-| 7 | auth | 401, 403 |
-| 8 | conflict | 409 on update, `--version` mismatch |
+| 7 | conflict | 409 on update, `--version` mismatch |
+| 13 | upstream | 400, 409 on create, 429, 5xx, network, timeout, off-host redirect, non-JSON body, oversized response or download |
 
 Every failure is exactly one stderr line: `jconf: <message>` with an optional `(hint: ...)`.
 Nothing goes to stdout on a failure.

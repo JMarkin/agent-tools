@@ -39,10 +39,10 @@ func TestDocumentedCodeTable(t *testing.T) {
 		{"Usage", Usage, 2},
 		{"Config", Config, 3},
 		{"NotFound", NotFound, 4},
-		{"Upstream", Upstream, 5},
+		{"Upstream", Upstream, 13},
 		{"Busy", Busy, 6},
-		{"Auth", Auth, 7},
-		{"Conflict", Conflict, 8},
+		{"Auth", Auth, 5},
+		{"Conflict", Conflict, 7},
 	}
 	for _, tc := range table {
 		t.Run(tc.name, func(t *testing.T) {

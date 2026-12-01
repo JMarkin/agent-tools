@@ -70,7 +70,7 @@ The second call answers from the archive when the server's cache headers allow
 it, and revalidates when they do not.
 
 ```sh
-jget fetch <url> --offline      # archive only, exit 6 on a miss
+jget fetch <url> --offline      # archive only, exit 11 on a miss
 jget fetch <url> --refresh      # force revalidation
 jget fetch <url> --max-stale 1h # serve the stored version, skip the check, cache: "stale"
 jget fetch <url> --at 2026-11-01T00:00:00Z
@@ -135,6 +135,29 @@ jget session list
 jget session show work
 ```
 
+## Configuration
+
+A run needs no config file and never writes one. It reads the first of these
+that exists:
+
+1. `--config <path>`
+2. `$JGET_CONFIG`
+3. `./.jget/settings.toml`
+4. `$XDG_CONFIG_HOME/jget/settings.toml`
+5. `~/.config/jget/settings.toml`
+
+A named path that does not exist prints `config file ignored: ...` on stderr and
+does not fall back to a discovered file. A project file must belong to you and be
+mode `600`, otherwise the run ignores it with a warning.
+
+```sh
+jget --config ./ci/jget.toml fetch <url>
+jget --print-config             # the resolved configuration
+```
+
+`JGET_*` variables beat the file (`JGET_MAX_STALE`, `JGET_VERBOSE`,
+`JGET_KITESURF_ARTIFACT`, ...); flags beat both.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -142,12 +165,12 @@ jget session show work
 | 0 | success |
 | 1 | generic failure, or a failed task in a batch |
 | 2 | usage error |
-| 3 | network failure, including a non-2xx status |
-| 4 | blocked: SSRF guard, challenge, or guard refusal |
-| 5 | unreadable: below the quality threshold, unsupported type |
-| 6 | cache miss under `--offline` |
+| 8 | network failure, including a non-2xx status |
+| 9 | blocked: SSRF guard, challenge, or guard refusal |
+| 10 | unreadable: below the quality threshold, unsupported type |
+| 11 | cache miss under `--offline` |
 
-The code is 6 either way, but the two refusals read differently: `no usable stored version
+The code is 11 either way, but the two refusals read differently: `no usable stored version
 of <url>` when nothing is stored (or the entry is unusable for this identity), and `stored
 version of <url> is older than --max-stale (<window>)` when the entry is merely too old —
 the hint then names `--max-stale` / `JGET_MAX_STALE`.

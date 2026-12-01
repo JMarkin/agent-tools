@@ -5,13 +5,14 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // fakeConsole answers from fixed queues; an exhausted queue answers EOF.
 func fakeConsole(lines, secrets []string) *console {
-	out := &bytes.Buffer{}
-	c := &console{out: out}
-	c.line = func() (string, error) {
+	c := &console{Console: &libconfig.Console{}, out: &bytes.Buffer{}}
+	c.Line = func() (string, error) {
 		if len(lines) == 0 {
 			return "", io.EOF
 		}
@@ -19,7 +20,7 @@ func fakeConsole(lines, secrets []string) *console {
 		lines = lines[1:]
 		return next, nil
 	}
-	c.hide = func() (string, error) {
+	c.Hide = func() (string, error) {
 		if len(secrets) == 0 {
 			return "", io.EOF
 		}
@@ -54,7 +55,7 @@ func TestAskURL(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("url = %q, want %q", got, tc.want)
 			}
-			if tc.wantErr && err != errCancelled {
+			if tc.wantErr && err != libconfig.ErrCancelled {
 				t.Fatalf("err = %v, want the canceled error", err)
 			}
 		})
@@ -87,7 +88,7 @@ func TestAskTokenCancels(t *testing.T) {
 		{"eof", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := askToken(fakeConsole(nil, tc.secrets)); err != errCancelled {
+			if _, err := askToken(fakeConsole(nil, tc.secrets)); err != libconfig.ErrCancelled {
 				t.Fatalf("err = %v, want the canceled error", err)
 			}
 		})

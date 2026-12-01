@@ -54,6 +54,31 @@ func TestNewClientPicksTarget(t *testing.T) {
 	}
 }
 
+// TestTokenFlagBeatsTheEnv covers the explicit source: --token wins over the environment.
+func TestTokenFlagBeatsTheEnv(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	page := pageFixture("1", "Runbook", storageBody)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Authorization"))
+		mu.Unlock()
+		writeJSON(w, page)
+	}))
+	t.Cleanup(srv.Close)
+	writeConfig(t, fmt.Sprintf("default = \"unit\"\n\n[targets.unit]\nurl = %q\ntoken = \"from-file\"\n", srv.URL))
+	t.Setenv("JCONF_UNIT_TOKEN", "from-env")
+
+	if code, _, stderr := run(t, "page", "get", "1", "--token", "from-flag"); code != int(errs.OK) {
+		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != "Bearer from-flag" {
+		t.Fatalf("tokens = %v, want the --token one", seen)
+	}
+}
+
 // TestNewClientTimeout covers the target timeout and the --timeout override.
 func TestNewClientTimeout(t *testing.T) {
 	page := pageFixture("1", "Runbook", storageBody)

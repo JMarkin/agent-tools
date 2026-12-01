@@ -95,7 +95,7 @@ func tableNames() []string {
 
 // urlDigest keeps passwords out of the cache file while still detecting a changed URL.
 func urlDigest(url string) string {
-	sum := sha256.Sum256([]byte(url))
+	sum := sha256.Sum256([]byte(store.Redact(url)))
 	return hex.EncodeToString(sum[:])
 }
 

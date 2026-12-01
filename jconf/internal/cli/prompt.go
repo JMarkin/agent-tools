@@ -1,97 +1,38 @@
 package cli
 
 import (
-	"bufio"
-	"errors"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
-
-// errCancelled ends setup without writing anything.
-var errCancelled = errs.New(errs.Usage, "setup canceled; nothing written")
 
 // validName keeps a target name usable as a TOML key and an env-var stem.
 var validName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// console reads answers from the controlling terminal, never from stdin: the
-// command may be reading its body there.
+// console pairs the shared terminal handle with jconf's own prompt stream, so
+// the labels land on stderr with the rest of the diagnostics.
 type console struct {
-	in   *os.File
-	out  io.Writer
-	rd   *bufio.Reader
-	line func() (string, error)
-	hide func() (string, error)
-}
-
-// promptable reports whether a controlling terminal is available.
-var promptable = func() bool {
-	tty, err := openTTY()
-	if err != nil {
-		return false
-	}
-	_ = tty.Close()
-	return true
-}
-
-// openConsole is swappable so tests never need a real terminal.
-var openConsole = func(out io.Writer) (*console, error) {
-	tty, err := openTTY()
-	if err != nil {
-		return nil, err
-	}
-	return newConsole(tty, out), nil
-}
-
-// newConsole wires a terminal handle: visible lines through a buffered reader,
-// the secret straight from the fd, because echo-off reads are its own business.
-func newConsole(tty *os.File, out io.Writer) *console {
-	c := &console{in: tty, out: out, rd: bufio.NewReader(tty)}
-	c.line = func() (string, error) {
-		raw, err := c.rd.ReadString('\n')
-		if raw == "" && err != nil {
-			return "", err
-		}
-		return strings.TrimRight(raw, "\r\n"), nil
-	}
-	c.hide = func() (string, error) {
-		raw, err := term.ReadPassword(int(tty.Fd()))
-		return string(raw), err
-	}
-	return c
-}
-
-// openTTY opens the controlling terminal and refuses a non-terminal fd.
-func openTTY() (*os.File, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return nil, err
-	}
-	if !term.IsTerminal(int(tty.Fd())) {
-		_ = tty.Close()
-		return nil, errors.New("/dev/tty is not a terminal")
-	}
-	return tty, nil
+	*libconfig.Console
+	out io.Writer
 }
 
 // askLine writes the label and reads one visible line.
 func (c *console) askLine(label string) (string, error) {
 	fmt.Fprint(c.out, label)
-	return c.line()
+	return c.Line()
 }
 
 // askSecret writes the label and reads one line with echo off.
 func (c *console) askSecret(label string) (string, error) {
 	fmt.Fprint(c.out, label)
-	raw, err := c.hide()
+	raw, err := c.Hide()
 	fmt.Fprintln(c.out)
 	return raw, err
 }
@@ -99,11 +40,12 @@ func (c *console) askSecret(label string) (string, error) {
 // bootstrap asks for the required fields and writes a project config.
 func bootstrap(cmd *cobra.Command, path string) error {
 	out := cmd.ErrOrStderr()
-	c, err := openConsole(out)
+	term, err := libconfig.OpenConsole(out)
 	if err != nil {
 		return errs.Wrap(errs.Config, err, "open terminal")
 	}
-	defer func() { _ = c.in.Close() }()
+	defer func() { _ = term.Close() }()
+	c := &console{Console: term, out: out}
 	fmt.Fprintf(out, "\nNo config found, creating %s\n\n", path)
 	target, err := askTarget(c, optionsOf(cmd).target)
 	if err != nil {
@@ -147,27 +89,27 @@ func askURL(c *console) (string, error) {
 	for range 2 {
 		raw, err := c.askLine(label)
 		if err != nil {
-			return "", errCancelled
+			return "", libconfig.ErrCancelled
 		}
 		if raw = strings.TrimSpace(raw); raw == "" {
-			return "", errCancelled
+			return "", libconfig.ErrCancelled
 		}
 		if config.CheckURL(raw) {
 			return raw, nil
 		}
 		label = "URL must be http(s) with a host: "
 	}
-	return "", errCancelled
+	return "", libconfig.ErrCancelled
 }
 
 // askToken reads the hidden token; an empty answer cancels setup.
 func askToken(c *console) (string, error) {
 	raw, err := c.askSecret("Access token (input hidden): ")
 	if err != nil {
-		return "", errCancelled
+		return "", libconfig.ErrCancelled
 	}
 	if raw = strings.TrimSpace(raw); raw == "" {
-		return "", errCancelled
+		return "", libconfig.ErrCancelled
 	}
 	return raw, nil
 }
@@ -178,7 +120,7 @@ func askName(c *console) (string, error) {
 	for range 2 {
 		raw, err := c.askLine(label)
 		if err != nil {
-			return "", errCancelled
+			return "", libconfig.ErrCancelled
 		}
 		if raw = strings.TrimSpace(raw); raw == "" {
 			return "default", nil
@@ -188,5 +130,5 @@ func askName(c *console) (string, error) {
 		}
 		label = "Name must match [A-Za-z0-9_.-]: "
 	}
-	return "", errCancelled
+	return "", libconfig.ErrCancelled
 }

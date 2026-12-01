@@ -23,7 +23,7 @@ func newProfileCmd() *cobra.Command {
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: completeTables,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				return runProfile(cmd, d, args[0])
 			})
 		},
@@ -63,7 +63,7 @@ func newSnapCmd() *cobra.Command {
 		Short: "Full database snapshot: schema + ERD + column profiles. One command, full context.",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				return runSnap(cmd, d)
 			})
 		},
@@ -129,7 +129,7 @@ func newERDCmd() *cobra.Command {
 		Short: "Show entity-relationship diagram in compact text",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				return runERD(cmd, d)
 			})
 		},
@@ -187,7 +187,7 @@ func newAuditCmd() *cobra.Command {
 				return dberr.Usage(fmt.Sprintf("invalid --connections %d: want %d-%d",
 					connections, minAuditConnections, maxAuditConnections))
 			}
-			return activeDriverLimited(connections, func(d driver.Driver) error {
+			return activeDriverLimited(cmd, connections, func(d driver.Driver) error {
 				return runAudit(cmd, d, connections)
 			})
 		},
@@ -343,26 +343,14 @@ func newDiffCmd() *cobra.Command {
 			if toAlias == "" {
 				return dberr.Usage(`required flag(s) "to" not set`)
 			}
-			conns, err := store.List()
+			from, err := openSaved(fromAlias)
 			if err != nil {
 				return err
 			}
-			fromConn, ok := conns[fromAlias]
-			if !ok {
-				return dberr.NotFound(fmt.Sprintf("connection '%s' not found", fromAlias))
-			}
-			toConn, ok := conns[toAlias]
-			if !ok {
-				return dberr.NotFound(fmt.Sprintf("connection '%s' not found", toAlias))
-			}
-			from, err := driver.Open(fromConn.URL)
-			if err != nil {
-				return dberr.Conn(err)
-			}
 			defer func() { err = closeInto(err, from) }()
-			to, err := driver.Open(toConn.URL)
+			to, err := openSaved(toAlias)
 			if err != nil {
-				return dberr.Conn(err)
+				return err
 			}
 			defer func() { err = closeInto(err, to) }()
 			return diffSchemas(cmd, from, to)
@@ -371,6 +359,22 @@ func newDiffCmd() *cobra.Command {
 	cmd.Flags().StringVar(&fromAlias, "from", "", "Source connection alias")
 	cmd.Flags().StringVar(&toAlias, "to", "", "Target connection alias")
 	return cmd
+}
+
+// openSaved opens one saved connection, reporting an unknown alias.
+func openSaved(alias string) (driver.Driver, error) {
+	conn, ok, err := store.Lookup(alias)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, dberr.NotFound(fmt.Sprintf("connection '%s' not found", alias))
+	}
+	d, err := driver.Open(conn.URL)
+	if err != nil {
+		return nil, dberr.Conn(err)
+	}
+	return d, nil
 }
 
 // closeInto keeps the first failure: a close error must not hide a real one.

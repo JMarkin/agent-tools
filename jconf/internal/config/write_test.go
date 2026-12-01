@@ -5,15 +5,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // stubGit fakes the ignore probe: ignored is whether git covers the path, repo
 // whether the directory is a work tree at all.
 func stubGit(t *testing.T, ignored, repo bool) {
 	t.Helper()
-	prev := gitIgnoreState
-	gitIgnoreState = func(string, string) (bool, bool) { return ignored, repo }
-	t.Cleanup(func() { gitIgnoreState = prev })
+	prev := libconfig.IgnoreState
+	libconfig.IgnoreState = func(string, string) libconfig.GitState {
+		return libconfig.GitState{Ignored: ignored, InRepo: repo}
+	}
+	t.Cleanup(func() { libconfig.IgnoreState = prev })
 }
 
 // sample is a one-target config the writer accepts.
@@ -71,8 +75,8 @@ func TestWriteNewCreatesPrivateFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read .gitignore: %v", err)
 	}
-	if string(ignore) != ignoreBody {
-		t.Fatalf(".gitignore = %q, want %q", ignore, ignoreBody)
+	if string(ignore) != ProjectFile+"*\n" {
+		t.Fatalf(".gitignore = %q, want the config glob", ignore)
 	}
 	assertNoTemp(t, filepath.Dir(path))
 }

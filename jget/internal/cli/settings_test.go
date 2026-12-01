@@ -14,7 +14,7 @@ import (
 // settingsFixture writes a settings file and returns its path.
 func settingsFixture(t *testing.T, dir, body string, mode os.FileMode) string {
 	t.Helper()
-	path := filepath.Join(dir, settingsDir, settingsFile)
+	path := filepath.Join(dir, Tool.Project, Tool.File)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -27,16 +27,12 @@ func settingsFixture(t *testing.T, dir, body string, mode os.FileMode) string {
 	return path
 }
 
-func TestSettingsDiscoveryWalksUp(t *testing.T) {
+func TestSettingsFileIsTheConfig(t *testing.T) {
 	root := t.TempDir()
-	instances := "[[confluence.instances]]\nurl = \"https://wiki.example.com\"\ntoken = \"secret\"\n"
-	path := settingsFixture(t, root, instances, 0o600)
-	deep := filepath.Join(root, "project", "sub")
-	if err := os.MkdirAll(deep, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	body := "format = \"json\"\n[[confluence.instances]]\nurl = \"https://wiki.example.com\"\ntoken = \"secret\"\n"
+	path := settingsFixture(t, root, body, 0o600)
 	cfg := Default()
-	got := LoadSettings(&cfg, deep)
+	got := LoadSettings(&cfg, path)
 	if got.Path != path {
 		t.Fatalf("path = %q, want %q", got.Path, path)
 	}
@@ -46,23 +42,8 @@ func TestSettingsDiscoveryWalksUp(t *testing.T) {
 	if len(got.Instances) != 1 || got.Instances[0].URL != "https://wiki.example.com" {
 		t.Fatalf("instances = %+v", got.Instances)
 	}
-}
-
-func TestSettingsFirstFileWins(t *testing.T) {
-	root := t.TempDir()
-	settingsFixture(t, root, "format = \"json\"\n", 0o600)
-	inner := filepath.Join(root, "project")
-	innerPath := settingsFixture(t, inner, "max_tokens = 100\n", 0o600)
-	cfg := Default()
-	got := LoadSettings(&cfg, filepath.Join(inner, "sub"))
-	if got.Path != innerPath {
-		t.Fatalf("path = %q, want the nearest file %q", got.Path, innerPath)
-	}
-	if cfg.MaxTokens != 100 {
-		t.Fatalf("max_tokens = %d, want 100", cfg.MaxTokens)
-	}
-	if cfg.Format != "md" {
-		t.Fatalf("format = %q, want the unchanged default: only the first file counts", cfg.Format)
+	if cfg.Format != "json" {
+		t.Fatalf("format = %q, want the file value", cfg.Format)
 	}
 }
 
@@ -82,7 +63,7 @@ func TestSettingsRefusalChangesNothing(t *testing.T) {
 			body := "format = \"json\"\n[[confluence.instances]]\nurl = \"https://wiki.example.com\"\ntoken = \"secret\"\n"
 			path := settingsFixture(t, root, body, tc.mode)
 			cfg := Default()
-			got := LoadSettings(&cfg, root)
+			got := LoadSettings(&cfg, path)
 			if got.Refusal == "" {
 				t.Fatal("an open settings file was accepted")
 			}
@@ -116,13 +97,13 @@ func TestTrustRefusalNamesTheWrongProperty(t *testing.T) {
 	}
 }
 
-func TestSettingsOverlayBeatsTheUserConfig(t *testing.T) {
+func TestSettingsFileKeepsValuesItDoesNotName(t *testing.T) {
 	root := t.TempDir()
-	settingsFixture(t, root, "format = \"json\"\nmax_tokens = 100\n", 0o600)
+	path := settingsFixture(t, root, "format = \"json\"\nmax_tokens = 100\n", 0o600)
 	cfg := Default()
 	cfg.MaxTokens = 7
 	cfg.Timeout = Duration{5 * time.Second}
-	got := LoadSettings(&cfg, root)
+	got := LoadSettings(&cfg, path)
 	if got.Refusal != "" {
 		t.Fatalf("refusal = %q, want none", got.Refusal)
 	}
@@ -137,10 +118,10 @@ func TestSettingsOverlayBeatsTheUserConfig(t *testing.T) {
 func TestSettingsKeepsProjectInstancesApart(t *testing.T) {
 	root := t.TempDir()
 	body := "[[confluence.instances]]\nurl = \"https://project.example\"\ntoken = \"project-token\"\n"
-	settingsFixture(t, root, body, 0o600)
+	path := settingsFixture(t, root, body, 0o600)
 	cfg := Default()
 	cfg.Confluence.Instances = []InstanceEntry{{URL: "https://user.example", Token: "user-token"}}
-	got := LoadSettings(&cfg, root)
+	got := LoadSettings(&cfg, path)
 	if len(got.Instances) != 1 || got.Instances[0].URL != "https://project.example" {
 		t.Fatalf("project instances = %+v", got.Instances)
 	}
@@ -153,7 +134,7 @@ func TestSettingsBrokenTomlIsRefused(t *testing.T) {
 	root := t.TempDir()
 	path := settingsFixture(t, root, "format = [\n", 0o600)
 	cfg := Default()
-	got := LoadSettings(&cfg, root)
+	got := LoadSettings(&cfg, path)
 	if !strings.Contains(got.Refusal, path) {
 		t.Fatalf("refusal = %q, want the path", got.Refusal)
 	}

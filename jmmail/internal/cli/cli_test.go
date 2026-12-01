@@ -134,7 +134,7 @@ func TestUnknownCommandIsAConfigError(t *testing.T) {
 	}
 }
 
-func TestBusyMapsToExitSeven(t *testing.T) {
+func TestBusyMapsToExitSix(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	body := `

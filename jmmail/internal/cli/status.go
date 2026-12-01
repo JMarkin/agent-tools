@@ -35,7 +35,7 @@ func (a *app) status(ctx context.Context) error {
 		"protocol: " + a.account.Protocol,
 		"endpoint: " + endpoint(a.account),
 		"cache: " + cache.DefaultPath(a.account.Name),
-		"password: " + passwordSource(a.account),
+		"password: " + passwordSource(a.account, a.trusted),
 		lastLine,
 	}
 	for _, line := range lines {
@@ -45,12 +45,15 @@ func (a *app) status(ctx context.Context) error {
 }
 
 // passwordSource names the store to look in, never the value it holds.
-func passwordSource(acc *config.Account) string {
-	if os.Getenv(acc.EnvPasswordName()) != "" {
+func passwordSource(acc *config.Account, trusted bool) string {
+	if trusted && os.Getenv(acc.EnvPasswordName()) != "" {
 		return acc.EnvPasswordName()
 	}
 	if acc.Password != "" {
 		return "config password"
+	}
+	if !trusted {
+		return "none: add password or pass --config"
 	}
 	return acc.EnvPasswordName() + " or keychain:" + acc.KeychainService
 }

@@ -6,11 +6,12 @@ import (
 	"testing"
 )
 
-// scratch moves the process into a temp dir and clears every home candidate.
+// scratch moves the process into a temp dir and clears every config candidate.
 func scratch(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
+	t.Setenv(EnvPath, "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg"))
 	t.Setenv("HOME", filepath.Join(dir, "home"))
 	return dir
@@ -35,8 +36,8 @@ func TestLocateExplicit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Locate: %v", err)
 	}
-	if loc.Path != path || !loc.Explicit || loc.Missing {
-		t.Fatalf("Locate = %+v, want the explicit path", loc)
+	if loc.Path != path || !loc.Explicit || loc.Missing || !loc.Trusted {
+		t.Fatalf("Locate = %+v, want the explicit, trusted path", loc)
 	}
 }
 
@@ -62,8 +63,8 @@ func TestLocateProjectBeatsHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Locate: %v", err)
 	}
-	if want := filepath.Join(ProjectDir, ProjectFile); loc.Path != want || loc.Explicit || loc.Missing {
-		t.Fatalf("Locate = %+v, want %q", loc, want)
+	if want := filepath.Join(ProjectDir, ProjectFile); loc.Path != want || loc.Explicit || loc.Missing || loc.Trusted {
+		t.Fatalf("Locate = %+v, want the untrusted %q", loc, want)
 	}
 }
 
@@ -76,8 +77,8 @@ func TestLocateXDG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Locate: %v", err)
 	}
-	if loc.Path != xdg || loc.Missing {
-		t.Fatalf("Locate = %+v, want %q", loc, xdg)
+	if loc.Path != xdg || loc.Missing || !loc.Trusted {
+		t.Fatalf("Locate = %+v, want the trusted %q", loc, xdg)
 	}
 }
 
@@ -89,8 +90,8 @@ func TestLocateHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Locate: %v", err)
 	}
-	if loc.Path != home || loc.Missing {
-		t.Fatalf("Locate = %+v, want %q", loc, home)
+	if loc.Path != home || loc.Missing || !loc.Trusted {
+		t.Fatalf("Locate = %+v, want the trusted %q", loc, home)
 	}
 }
 

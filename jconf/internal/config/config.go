@@ -13,14 +13,21 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // EnvPath overrides the config file location.
 const EnvPath = "JCONF_CONFIG"
 
-// EnvTokenPrefix + upper-cased target name + "_TOKEN" wins over the file, so
-// secrets need not sit in it.
+// EnvTokenPrefix is the stem of the per-target token variable; see TokenEnv.
 const EnvTokenPrefix = "JCONF_"
+
+// keychainService is the keychain service name holding jconf's tokens.
+const keychainService = "jconf"
+
+// keychain reads one token from the OS keychain; tests swap the seam.
+var keychain secret.Lookup = secret.Keychain
 
 // DefaultTimeout applies when a target sets none.
 const DefaultTimeout = 30 * time.Second
@@ -41,6 +48,9 @@ type Target struct {
 	Token       string `toml:"token,omitempty"`
 	Timeout     string `toml:"timeout,omitempty"`
 	MaxDownload string `toml:"max_download,omitempty"`
+	// resolved is the token chosen from the flag, the environment, the keychain
+	// or the file; ResolveToken sets it and Secret never falls back past it.
+	resolved string
 }
 
 // Load reads and validates the file at path.
@@ -151,22 +161,43 @@ func (c *Config) names() string {
 	return strings.Join(names, ", ")
 }
 
-// tokenEnv builds the env variable that overrides a target token.
-func TokenEnv(name string) string {
-	return EnvTokenPrefix + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(name)) + "_TOKEN"
-}
+// TokenEnv builds the env variable that overrides a target token.
+func TokenEnv(name string) string { return libconfig.EnvName(Tool, name, "TOKEN") }
 
-// Secret returns the target token: the environment first, then the file value.
+// Secret returns the target token: the resolved source when ResolveToken ran,
+// otherwise the environment, then the file value.
 func (t *Target) Secret() string {
+	if t.resolved != "" {
+		return t.resolved
+	}
 	if value := os.Getenv(TokenEnv(t.Name)); value != "" {
 		return value
 	}
 	return t.Token
 }
 
-// EnvOnly reports whether the token would come from the environment alone.
-func (t *Target) EnvOnly() bool {
-	return t.Token == "" && os.Getenv(TokenEnv(t.Name)) != ""
+// ResolveToken picks the token from the first allowed source: the explicit flag,
+// then the environment, then the keychain, then the file. A location that is not
+// trusted never reaches outside the file, so a config cloned with a repository
+// cannot redirect a token that was meant for somewhere else.
+func (t *Target) ResolveToken(explicit string, trusted bool) error {
+	switch {
+	case explicit != "":
+		t.resolved = explicit
+	case trusted:
+		t.resolved = secret.Resolve(TokenEnv(t.Name), keychainService, t.Name, t.Token, keychain)
+	default:
+		t.resolved = t.Token
+	}
+	if t.resolved != "" {
+		return nil
+	}
+	if !trusted && os.Getenv(TokenEnv(t.Name)) != "" {
+		return errs.New(errs.Config, "target %q takes its token from the environment, which a discovered config cannot", t.Name).
+			WithHint("pass --token, or name a trusted config with --config or %s, where %s applies", EnvPath, TokenEnv(t.Name))
+	}
+	return errs.New(errs.Config, "target %q has no token", t.Name).
+		WithHint("add token to the config, pass --token, or set %s for a trusted config (--config or %s)", TokenEnv(t.Name), EnvPath)
 }
 
 // CheckURL reports whether raw is an http(s) URL with a host.

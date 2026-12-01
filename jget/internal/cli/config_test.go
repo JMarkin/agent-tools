@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,123 @@ func inTempHome(t *testing.T) string {
 	return dir
 }
 
+// workDir points the run at an empty working directory under the temp home, so
+// no project settings file can be discovered by accident.
+func workDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	return dir
+}
+
+// settingsFile writes max_tokens = tokens at path and returns the path.
+func settingsFile(t *testing.T, path string, tokens int) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(fmt.Sprintf("max_tokens = %d\n", tokens)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// printConfig runs --print-config and returns the configuration and stderr.
+func printConfig(t *testing.T, args ...string) (cfg Config, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := Main(append([]string{"--print-config"}, args...), &out, &errOut); code != int(errs.OK) {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	var c Config
+	if err := toml.Unmarshal(out.Bytes(), &c); err != nil {
+		t.Fatalf("print-config is not TOML: %v\n%s", err, out.String())
+	}
+	return c, errOut.String()
+}
+
+func TestConfigSearchOrder(t *testing.T) {
+	house := inTempHome(t)
+	work := workDir(t)
+	t.Setenv(Tool.Env, "")
+	named := settingsFile(t, filepath.Join(house, "named.toml"), 5)
+	envPath := settingsFile(t, filepath.Join(house, "env.toml"), 4)
+	project := settingsFile(t, filepath.Join(work, Tool.Project, Tool.File), 3)
+	xdg := settingsFile(t, filepath.Join(house, "config", Tool.Dir, Tool.File), 2)
+	home := settingsFile(t, filepath.Join(house, ".config", Tool.Dir, Tool.File), 1)
+
+	if c, _ := printConfig(t, "--config", named); c.MaxTokens != 5 {
+		t.Fatalf("max_tokens = %d, want 5 from --config", c.MaxTokens)
+	}
+	t.Setenv(Tool.Env, envPath)
+	if c, _ := printConfig(t, "--config", named); c.MaxTokens != 5 {
+		t.Fatalf("max_tokens = %d, want 5: the flag beats %s", c.MaxTokens, Tool.Env)
+	}
+	if c, _ := printConfig(t); c.MaxTokens != 4 {
+		t.Fatalf("max_tokens = %d, want 4 from %s", c.MaxTokens, Tool.Env)
+	}
+	t.Setenv(Tool.Env, "")
+	if c, _ := printConfig(t); c.MaxTokens != 3 {
+		t.Fatalf("max_tokens = %d, want 3 from %s", c.MaxTokens, project)
+	}
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := printConfig(t); c.MaxTokens != 2 {
+		t.Fatalf("max_tokens = %d, want 2 from %s", c.MaxTokens, xdg)
+	}
+	if err := os.Remove(xdg); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := printConfig(t); c.MaxTokens != 1 {
+		t.Fatalf("max_tokens = %d, want 1 from %s", c.MaxTokens, home)
+	}
+}
+
+func TestExplicitMissingConfigDoesNotFallThrough(t *testing.T) {
+	house := inTempHome(t)
+	workDir(t)
+	t.Setenv(Tool.Env, "")
+	settingsFile(t, filepath.Join(house, "config", Tool.Dir, Tool.File), 7)
+	missing := filepath.Join(house, "absent", Tool.File)
+	var out, errOut bytes.Buffer
+	code := Main([]string{"--print-config", "--config", missing}, &out, &errOut)
+	if code != int(errs.Config) {
+		t.Fatalf("exit = %d, want the config code: an explicit path must not fall through", code)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("stdout = %q, want nothing printed", out.String())
+	}
+	if !strings.Contains(errOut.String(), "no config at "+missing) {
+		t.Fatalf("stderr = %q, want it to name %s", errOut.String(), missing)
+	}
+}
+
+func TestNoConfigIsNotAnError(t *testing.T) {
+	house := inTempHome(t)
+	workDir(t)
+	t.Setenv(Tool.Env, "")
+	var out, errOut bytes.Buffer
+	if code := Main([]string{"version"}, &out, &errOut); code != int(errs.OK) {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("stderr = %q, want nothing without a config", errOut.String())
+	}
+	c := configOrFail(t)
+	if c.Format != Default().Format || c.MaxTokens != Default().MaxTokens {
+		t.Fatalf("resolved config = %+v, want the defaults", c)
+	}
+	for _, dir := range []string{filepath.Join(house, "config", Tool.Dir), filepath.Join(house, ".config", Tool.Dir)} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("%s exists: a run must never create a config", dir)
+		}
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	dir := inTempHome(t)
 	c := Default()
@@ -45,7 +163,7 @@ func TestDefaultConfig(t *testing.T) {
 
 func TestConfigFileThenEnvThenFlag(t *testing.T) {
 	dir := inTempHome(t)
-	cfgPath := filepath.Join(dir, "config", "jget", "config.toml")
+	cfgPath := filepath.Join(dir, "config", "jget", "settings.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -54,10 +172,7 @@ func TestConfigFileThenEnvThenFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("JGET_ARCHIVE_DIR", filepath.Join(dir, "archive"))
-	c, err := LoadConfig()
-	if err != nil {
-		t.Fatalf("load config: %v", err)
-	}
+	c := configOrFail(t)
 	if c.Format != "json" || c.MaxTokens != 100 {
 		t.Fatalf("config file not applied: %+v", c)
 	}
@@ -83,10 +198,7 @@ func TestEnvironmentFlags(t *testing.T) {
 	t.Setenv("JGET_ARCHIVE_RAW", "0")
 	t.Setenv("JGET_GUARD_BYPASS", "1")
 	t.Setenv("JGET_SSRF_ALLOWLIST", "10.0.0.0/8, 192.168.0.0/16 ,")
-	c, err := LoadConfig()
-	if err != nil {
-		t.Fatalf("load config: %v", err)
-	}
+	c := configOrFail(t)
 	if c.Archive || c.ArchiveRaw {
 		t.Fatalf("JGET_ARCHIVE* not honored: %+v", c)
 	}
@@ -100,7 +212,7 @@ func TestEnvironmentFlags(t *testing.T) {
 
 func TestBrokenConfigWarnsOnTheDiagnosticStream(t *testing.T) {
 	dir := inTempHome(t)
-	cfgPath := filepath.Join(dir, "config", "jget", "config.toml")
+	cfgPath := filepath.Join(dir, "config", "jget", "settings.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -118,19 +230,19 @@ func TestBrokenConfigWarnsOnTheDiagnosticStream(t *testing.T) {
 
 func TestVerboseResolvesFileThenEnvThenFlag(t *testing.T) {
 	dir := inTempHome(t)
-	cfgPath := filepath.Join(dir, "config", "jget", "config.toml")
+	cfgPath := filepath.Join(dir, "config", "jget", "settings.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(cfgPath, []byte("verbose = true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := LoadConfig(); err != nil || !c.Verbose {
-		t.Fatalf("config file verbose = %t (err %v), want true", c.Verbose, err)
+	if c := configOrFail(t); !c.Verbose {
+		t.Fatalf("config file verbose = %t, want true", c.Verbose)
 	}
 	t.Setenv("JGET_VERBOSE", "0")
-	if c, err := LoadConfig(); err != nil || c.Verbose {
-		t.Fatalf("JGET_VERBOSE=0 verbose = %t (err %v), want false", c.Verbose, err)
+	if c := configOrFail(t); c.Verbose {
+		t.Fatalf("JGET_VERBOSE=0 verbose = %t, want false", c.Verbose)
 	}
 	var out, errOut bytes.Buffer
 	if code := Main([]string{"--print-config", "--verbose"}, &out, &errOut); code != int(errs.OK) {
@@ -143,20 +255,20 @@ func TestVerboseResolvesFileThenEnvThenFlag(t *testing.T) {
 
 func TestMaxStaleResolvesFromFileEnvAndFlag(t *testing.T) {
 	dir := inTempHome(t)
-	cfgPath := filepath.Join(dir, "config", "jget", "config.toml")
+	cfgPath := filepath.Join(dir, "config", "jget", "settings.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(cfgPath, []byte("max_stale = \"5m\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := LoadConfig()
-	if err != nil || c.MaxStale.Duration != 5*time.Minute {
-		t.Fatalf("config file max_stale = %s (err %v), want 5m", c.MaxStale, err)
+	c := configOrFail(t)
+	if c.MaxStale.Duration != 5*time.Minute {
+		t.Fatalf("config file max_stale = %s, want 5m", c.MaxStale)
 	}
 	t.Setenv("JGET_MAX_STALE", "1h")
-	if c, err := LoadConfig(); err != nil || c.MaxStale.Duration != time.Hour {
-		t.Fatalf("JGET_MAX_STALE max_stale = %s (err %v), want 1h", c.MaxStale, err)
+	if c := configOrFail(t); c.MaxStale.Duration != time.Hour {
+		t.Fatalf("JGET_MAX_STALE max_stale = %s, want 1h", c.MaxStale)
 	}
 	var out, errOut bytes.Buffer
 	if code := Main([]string{"--print-config", "--max-stale", "90s"}, &out, &errOut); code != int(errs.OK) {
@@ -169,19 +281,19 @@ func TestMaxStaleResolvesFromFileEnvAndFlag(t *testing.T) {
 
 func TestFirefoxProfileResolvesFromFileEnvAndFlag(t *testing.T) {
 	dir := inTempHome(t)
-	cfgPath := filepath.Join(dir, "config", "jget", "config.toml")
+	cfgPath := filepath.Join(dir, "config", "jget", "settings.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(cfgPath, []byte("firefox_profile = '/tmp/from-file'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := LoadConfig(); err != nil || c.FirefoxProfile != "/tmp/from-file" {
-		t.Fatalf("config file firefox_profile = %q (err %v), want /tmp/from-file", c.FirefoxProfile, err)
+	if c := configOrFail(t); c.FirefoxProfile != "/tmp/from-file" {
+		t.Fatalf("config file firefox_profile = %q, want /tmp/from-file", c.FirefoxProfile)
 	}
 	t.Setenv("JGET_FIREFOX_PROFILE", "/tmp/from-env")
-	if c, err := LoadConfig(); err != nil || c.FirefoxProfile != "/tmp/from-env" {
-		t.Fatalf("JGET_FIREFOX_PROFILE firefox_profile = %q (err %v), want /tmp/from-env", c.FirefoxProfile, err)
+	if c := configOrFail(t); c.FirefoxProfile != "/tmp/from-env" {
+		t.Fatalf("JGET_FIREFOX_PROFILE firefox_profile = %q, want /tmp/from-env", c.FirefoxProfile)
 	}
 	var out, errOut bytes.Buffer
 	if code := Main([]string{"--print-config", "--firefox-profile", "/tmp/from-flag"}, &out, &errOut); code != int(errs.OK) {
@@ -342,10 +454,10 @@ func TestNoVMCookiesResolvesFromFileEnvAndFlag(t *testing.T) {
 	}
 }
 
-// writeConfig writes body as config.toml under the temp config home.
+// writeConfig writes body as the located XDG config file under the temp home.
 func writeConfig(t *testing.T, body string) {
 	t.Helper()
-	path := filepath.Join(configHome(), "jget", "config.toml")
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), Tool.Dir, Tool.File)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -354,32 +466,37 @@ func writeConfig(t *testing.T, body string) {
 	}
 }
 
-// configOrFail loads the config and fails the test on a broken file.
+// configOrFail resolves the configuration the search order picks.
 func configOrFail(t *testing.T) Config {
 	t.Helper()
-	c, err := LoadConfig()
+	loc, err := locate("")
 	if err != nil {
+		t.Fatalf("locate config: %v", err)
+	}
+	c := Default()
+	if err := c.loadFile(loc.Path); err != nil {
 		t.Fatalf("load config: %v", err)
 	}
+	c.applyEnv()
 	return c
 }
 
 func TestEngineIdleResolvesFromFileEnvAndFlag(t *testing.T) {
 	dir := inTempHome(t)
-	cfgPath := filepath.Join(dir, "config", "jget", "config.toml")
+	cfgPath := filepath.Join(dir, "config", "jget", "settings.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(cfgPath, []byte("engine_idle = \"2h\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := LoadConfig()
-	if err != nil || c.EngineIdle.Duration != 2*time.Hour {
-		t.Fatalf("config file engine_idle = %s (err %v), want 2h", c.EngineIdle, err)
+	c := configOrFail(t)
+	if c.EngineIdle.Duration != 2*time.Hour {
+		t.Fatalf("config file engine_idle = %s, want 2h", c.EngineIdle)
 	}
 	t.Setenv("JGET_ENGINE_IDLE", "90m")
-	if c, err := LoadConfig(); err != nil || c.EngineIdle.Duration != 90*time.Minute {
-		t.Fatalf("JGET_ENGINE_IDLE = %s (err %v), want 90m", c.EngineIdle, err)
+	if c := configOrFail(t); c.EngineIdle.Duration != 90*time.Minute {
+		t.Fatalf("JGET_ENGINE_IDLE = %s, want 90m", c.EngineIdle)
 	}
 	var out, errOut bytes.Buffer
 	if code := Main([]string{"--print-config", "--engine-idle", "45m"}, &out, &errOut); code != int(errs.OK) {
@@ -434,7 +551,7 @@ func TestValidateRejectsNegativeEngineIdle(t *testing.T) {
 
 func TestNoWarmEngineResolvesFromFileEnvAndFlag(t *testing.T) {
 	dir := inTempHome(t)
-	cfgPath := filepath.Join(dir, "config", "jget", "config.toml")
+	cfgPath := filepath.Join(dir, "config", "jget", "settings.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
 	}

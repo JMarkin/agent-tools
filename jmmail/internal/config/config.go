@@ -11,10 +11,22 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // EnvPath overrides the config file location.
 const EnvPath = "JMMMAIL_CONFIG"
+
+// Tool puts jmmail on the shared search order: --config, JMMMAIL_CONFIG,
+// ./.jmmail/config.toml, XDG, then ~/.config. Prefix keeps the historical
+// JMMMAIL_... secret variable names.
+var Tool = libconfig.Tool{
+	Project: ".jmmail",
+	Dir:     "jmmail",
+	File:    "config.toml",
+	Env:     EnvPath,
+	Prefix:  "JMMMAIL",
+}
 
 // Defaults apply when the account leaves a field empty.
 const (
@@ -66,20 +78,19 @@ type IMAP struct {
 	TLSSkipVerify bool   `toml:"tls_skip_verify"`
 }
 
-// Path returns the config path: JMMMAIL_CONFIG, else the XDG config directory.
+// Path returns the config file when no --config flag was given.
 func Path() string {
-	if env := os.Getenv(EnvPath); env != "" {
-		return env
+	location, err := Locate("")
+	if err != nil {
+		return filepath.Join(Tool.Project, Tool.File)
 	}
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return filepath.Join(".config", "jmmail", "config.toml")
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "jmmail", "config.toml")
+	return location.Path
+}
+
+// Locate resolves the config file without reading it. Only an explicit path or
+// one in XDG or home is trusted to receive env and keychain secrets.
+func Locate(explicit string) (libconfig.Location, error) {
+	return libconfig.Locate(Tool, explicit)
 }
 
 // Load reads and validates the file at path.
@@ -210,9 +221,7 @@ func (a *Account) validateIMAP() error {
 
 // EnvPasswordName is the environment variable holding this account's secret.
 func (a *Account) EnvPasswordName() string {
-	upper := strings.ToUpper(a.Name)
-	upper = strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(upper)
-	return "JMMMAIL_" + upper + "_PASSWORD"
+	return libconfig.EnvName(Tool, a.Name, "PASSWORD")
 }
 
 // LoginCandidates lists EWS logins to try in order, with no hardcoded domain.

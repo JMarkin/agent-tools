@@ -9,17 +9,17 @@ type Code = liberrs.Code
 // Error is the shared typed error; jconf renders its hint inline.
 type Error = liberrs.Error
 
-// The documented exit codes.
+// The documented exit codes; the numbers live in lib/errs.
 const (
-	OK       Code = 0
-	Failure  Code = 1
-	Usage    Code = 2
-	Config   Code = 3
-	NotFound Code = 4
-	Upstream Code = 5
-	Busy     Code = 6
-	Auth     Code = 7
-	Conflict Code = 8
+	OK       Code = liberrs.OK
+	Failure  Code = liberrs.Failure
+	Usage    Code = liberrs.Usage
+	Config   Code = liberrs.Config
+	NotFound Code = liberrs.NotFound
+	Upstream Code = liberrs.Upstream
+	Busy     Code = liberrs.Busy
+	Auth     Code = liberrs.Auth
+	Conflict Code = liberrs.Conflict
 )
 
 // New builds an error with a formatted message.

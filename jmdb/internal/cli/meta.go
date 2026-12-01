@@ -76,14 +76,14 @@ func newStatusCmd() *cobra.Command {
 		Short: "Show active connection status",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			info, ok, err := store.Active()
+			info, ok, err := active(cmd)
 			if err != nil {
 				return err
 			}
 			if !ok {
 				return dberr.NoConn()
 			}
-			return emit(cmd, info.Alias+"|"+info.Driver+"|"+info.URL)
+			return emit(cmd, info.Alias+"|"+info.Driver+"|"+store.Redact(info.URL))
 		},
 	}
 }
@@ -94,7 +94,7 @@ func newTablesCmd() *cobra.Command {
 		Short: "List all tables",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				tables, err := d.Tables()
 				if err != nil {
 					return err

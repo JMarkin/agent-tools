@@ -34,7 +34,7 @@ func ExecuteArgs(args []string, stdout, stderr io.Writer) int {
 }
 
 func newRoot(stdout io.Writer) *cobra.Command {
-	var account, syncMode string
+	var account, syncMode, configPath string
 	root := &cobra.Command{
 		Use:           "jmmail",
 		Short:         "jmmail — read-only mail CLI for AI agents (EWS + IMAP)",
@@ -51,6 +51,8 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	root.SetOut(stdout)
 	root.PersistentFlags().StringVarP(&account, "account", "a", "", "account name from the config")
 	root.PersistentFlags().StringVar(&syncMode, "sync", syncAuto, "sync policy: auto|never|force")
+	root.PersistentFlags().StringVar(&configPath, "config", "",
+		"config file (default ./.jmmail/config.toml, XDG, ~/.config/jmmail)")
 	cobrahelp.CompleteFlag(root, "account", completeAccounts)
 	cobrahelp.CompleteFlag(root, "sync", cobra.FixedCompletions(
 		[]string{syncAuto, syncNever, syncForce}, cobrahelp.NoFileComp))

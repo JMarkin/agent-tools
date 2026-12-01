@@ -13,14 +13,14 @@ func TestCodesMapToDocumentedExitValues(t *testing.T) {
 		want int
 	}{
 		{"nil", nil, CodeOK},
-		{"config", Config("x"), 2},
-		{"auth", Auth("x"), 3},
-		{"unreachable", Unreachable("x"), 4},
-		{"not found", NotFound("x"), 5},
-		{"unsupported", Unsupported("x"), 6},
-		{"busy", Busy("x"), 7},
+		{"config", Config("x"), 3},
+		{"auth", Auth("x"), 5},
+		{"unreachable", Unreachable("x"), 13},
+		{"not found", NotFound("x"), 4},
+		{"unsupported", Unsupported("x"), 14},
+		{"busy", Busy("x"), 6},
 		{"plain", errors.New("x"), CodeFail},
-		{"wrapped", errors.Join(Config("x")), 2},
+		{"wrapped", errors.Join(Config("x")), 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

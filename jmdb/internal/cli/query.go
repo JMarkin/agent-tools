@@ -43,7 +43,7 @@ func newQueryCmd(use, short string) *cobra.Command {
 			if opts.Format == "json" && len(statements) > 1 {
 				return dberr.Usage("-f json supports one statement, use -f jsonl")
 			}
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				return runStatements(cmd, d, statements, opts)
 			})
 		},
@@ -156,7 +156,7 @@ func newSampleCmd() *cobra.Command {
 				}
 				count = parsed
 			}
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				columns, rows, err := d.Sample(args[0], count)
 				if err != nil {
 					return err
@@ -179,7 +179,7 @@ func newCountCmd() *cobra.Command {
 		Args:              usageArgs(cobra.RangeArgs(1, 2)),
 		ValidArgsFunction: completeTables,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return activeDriver(func(d driver.Driver) error {
+			return activeDriver(cmd, func(d driver.Driver) error {
 				if len(args) == 1 {
 					rows, err := d.RowCount(args[0])
 					if err != nil {

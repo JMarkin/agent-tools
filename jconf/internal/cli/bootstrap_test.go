@@ -12,6 +12,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // clearConfig moves into a fresh directory with every config source empty.
@@ -20,6 +21,7 @@ func clearConfig(t *testing.T) string {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv(config.EnvPath, "")
+	t.Setenv(config.TokenEnv("unit"), "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg"))
 	t.Setenv("HOME", filepath.Join(dir, "home"))
 	return dir
@@ -30,24 +32,22 @@ func clearConfig(t *testing.T) string {
 func fakeTerminal(t *testing.T, lines, secrets []string) *int {
 	t.Helper()
 	calls := 0
-	prevPromptable, prevOpen := promptable, openConsole
-	promptable = func() bool { return true }
-	openConsole = func(out io.Writer) (*console, error) {
+	prevPromptable, prevOpen := libconfig.Promptable, libconfig.OpenConsole
+	libconfig.Promptable = func() bool { return true }
+	libconfig.OpenConsole = func(io.Writer) (*libconfig.Console, error) {
 		calls++
-		c := fakeConsole(lines, secrets)
-		c.out = out
-		return c, nil
+		return fakeConsole(lines, secrets).Console, nil
 	}
-	t.Cleanup(func() { promptable, openConsole = prevPromptable, prevOpen })
+	t.Cleanup(func() { libconfig.Promptable, libconfig.OpenConsole = prevPromptable, prevOpen })
 	return &calls
 }
 
 // noTerminal removes the controlling terminal, as CI and cron have none.
 func noTerminal(t *testing.T) {
 	t.Helper()
-	prev := promptable
-	promptable = func() bool { return false }
-	t.Cleanup(func() { promptable = prev })
+	prev := libconfig.Promptable
+	libconfig.Promptable = func() bool { return false }
+	t.Cleanup(func() { libconfig.Promptable = prev })
 }
 
 // pageServer answers every page read with one page.

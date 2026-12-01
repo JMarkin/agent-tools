@@ -9,7 +9,11 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
+
+// Tool names the directories, the file and the path override jget searches.
+var Tool = libconfig.Tool{Project: ".jget", Dir: "jget", File: "settings.toml", Env: "JGET_CONFIG"}
 
 // Duration is a time.Duration that parses from a TOML string such as "30s".
 type Duration struct{ time.Duration }
@@ -106,15 +110,11 @@ func Default() Config {
 	}
 }
 
-// LoadConfig resolves the configuration from defaults, the config file and the
-// environment. Flags are applied afterwards by the flag binder. A broken config
-// file is returned as an error instead of being written: the caller owns the
-// diagnostic stream.
-func LoadConfig() (Config, error) {
-	c := Default()
-	err := c.loadFile(configPath())
-	c.applyEnv()
-	return c, err
+// locate resolves the config file: --config, then JGET_CONFIG, then the project
+// settings, the XDG config directory and finally home. A missing file is not an
+// error; an explicit path never falls through to a lower candidate.
+func locate(explicit string) (libconfig.Location, error) {
+	return libconfig.Locate(Tool, explicit)
 }
 
 // loadFile merges a TOML file into the config. A missing file is not an error.
@@ -285,19 +285,6 @@ func stateHome() string {
 		return v
 	}
 	return filepath.Join(homeDir(), ".local", "state")
-}
-
-// configHome returns $XDG_CONFIG_HOME or the macOS/Linux default.
-// configPath is the machine-wide configuration file.
-func configPath() string {
-	return filepath.Join(configHome(), "jget", "config.toml")
-}
-
-func configHome() string {
-	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" {
-		return v
-	}
-	return filepath.Join(homeDir(), ".config")
 }
 
 // cacheHome returns $XDG_CACHE_HOME or the macOS/Linux default.

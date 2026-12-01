@@ -1,0 +1,99 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+)
+
+// useKeychain answers vault lookups from memory, so no test reads the OS keychain.
+func useKeychain(t *testing.T) {
+	t.Helper()
+	previous := keychainLookup
+	keychainLookup = func(_, _ string) (string, error) { return "keychain-secret", nil }
+	t.Cleanup(func() { keychainLookup = previous })
+}
+
+// imapAccount is a minimal account with no password of its own.
+func imapAccount() *config.Account {
+	return &config.Account{
+		Name:            "work",
+		Protocol:        "imap",
+		Email:           "user@example.com",
+		KeychainService: config.DefaultKeychainService,
+		IMAP:            &config.IMAP{Host: "imap.example.com"},
+	}
+}
+
+func TestUntrustedConfigGetsNoEnvOrKeychainSecret(t *testing.T) {
+	useKeychain(t)
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
+
+	if got := accountPassword(imapAccount(), false); got != "" {
+		t.Fatalf("password = %q, want none from an untrusted config", got)
+	}
+}
+
+func TestUntrustedConfigKeepsItsOwnPassword(t *testing.T) {
+	useKeychain(t)
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
+	acc := imapAccount()
+	acc.Password = "file-secret"
+
+	if got := accountPassword(acc, false); got != "file-secret" {
+		t.Fatalf("password = %q, want the file value", got)
+	}
+}
+
+func TestTrustedConfigFallsBackToTheKeychain(t *testing.T) {
+	useKeychain(t)
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
+
+	if got := accountPassword(imapAccount(), true); got != "keychain-secret" {
+		t.Fatalf("password = %q, want the keychain value", got)
+	}
+}
+
+func TestTrustedConfigPrefersTheEnvironment(t *testing.T) {
+	useKeychain(t)
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
+
+	if got := accountPassword(imapAccount(), true); got != "env-secret" {
+		t.Fatalf("password = %q, want the env value", got)
+	}
+}
+
+// The untrusted case must fail loud, name the variable and the flag, and create
+// nothing, so a cloned repository never gets a password.
+func TestUntrustedConfigWithoutPasswordHintsTheFlag(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, ".jmmail")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	body := "default_account = \"work\"\n\n[accounts.work]\nprotocol = \"imap\"\n" +
+		"email = \"user@example.com\"\n\n[accounts.work.imap]\nhost = \"imap.example.com\"\n"
+	if err := os.WriteFile(filepath.Join(project, "config.toml"), []byte(body), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Chdir(dir)
+	t.Setenv("JMMMAIL_CONFIG", "")
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
+
+	var stdout, stderr bytes.Buffer
+	if code := ExecuteArgs([]string{"sync"}, &stdout, &stderr); code != errs.CodeConfig {
+		t.Fatalf("code = %d, want %d (stderr %s)", code, errs.CodeConfig, stderr.String())
+	}
+	requireContains(t, stderr.String(), "JMMMAIL_WORK_PASSWORD")
+	requireContains(t, stderr.String(), "--config")
+	if _, err := os.Stat(filepath.Join(dir, "xdg")); !os.IsNotExist(err) {
+		t.Errorf("a failed run must create nothing, xdg dir = %v", err)
+	}
+}

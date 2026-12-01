@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"io"
 	"os"
 	"testing"
 	"time"
@@ -106,22 +105,5 @@ func TestSecretReadIsNotEchoed(t *testing.T) {
 	}
 	if echoOff(t, slave) {
 		t.Fatal("echo was not restored after the hidden read")
-	}
-}
-
-// TestConsoleReadsOneLine covers the visible path on a real terminal too.
-func TestConsoleReadsOneLine(t *testing.T) {
-	master, slave := openPTY(t)
-	console := newConsole(slave, io.Discard)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		_, _ = master.WriteString("https://wiki.example.com\n")
-	}()
-	line, err := console.askLine("Confluence URL: ")
-	if err != nil {
-		t.Fatalf("askLine: %v", err)
-	}
-	if line != "https://wiki.example.com" {
-		t.Fatalf("line = %q", line)
 	}
 }

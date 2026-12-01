@@ -183,7 +183,7 @@ no_pk:notes
 			name:            "not-a-number",
 			args:            []string{"audit", "--connections", "many"},
 			wantErrContains: "error:usage|invalid argument \"many\" for \"--connections\" flag",
-			wantCode:        5,
+			wantCode:        2,
 		},
 	})
 }
@@ -257,13 +257,13 @@ func TestDiff(t *testing.T) {
 			name:     "missing-from",
 			args:     []string{"diff", "--to", "a"},
 			wantErr:  "error:usage|required flag(s) \"from\" not set\n",
-			wantCode: 5,
+			wantCode: 2,
 		},
 		{
 			name:     "missing-to",
 			args:     []string{"diff", "--from", "a"},
 			wantErr:  "error:usage|required flag(s) \"to\" not set\n",
-			wantCode: 5,
+			wantCode: 2,
 		},
 	})
 }

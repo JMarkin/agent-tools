@@ -13,13 +13,15 @@ var (
 	CodeOf = liberrs.CodeOf
 )
 
-// The documented exit codes. A batch returns 0 only when every task passed.
+// The documented exit codes; the numbers live in lib/errs. A batch returns 0
+// only when every task passed.
 const (
-	OK         Code = 0
-	Failure    Code = 1
-	Usage      Code = 2
-	Network    Code = 3
-	Blocked    Code = 4
-	Unreadable Code = 5
-	CacheMiss  Code = 6
+	OK         Code = liberrs.OK
+	Failure    Code = liberrs.Failure
+	Usage      Code = liberrs.Usage
+	Config     Code = liberrs.Config
+	Network    Code = liberrs.Network
+	Blocked    Code = liberrs.Blocked
+	Unreadable Code = liberrs.Unreadable
+	CacheMiss  Code = liberrs.CacheMiss
 )

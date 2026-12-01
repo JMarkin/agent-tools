@@ -1,6 +1,10 @@
 package errs
 
-import "testing"
+import (
+	"testing"
+
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+)
 
 func TestEveryCodeIsDistinct(t *testing.T) {
 	t.Parallel()
@@ -11,8 +15,8 @@ func TestEveryCodeIsDistinct(t *testing.T) {
 			t.Fatalf("duplicate code %d", c)
 		}
 		seen[c] = true
-		if int(c) < 0 || int(c) > 6 {
-			t.Fatalf("code %d outside the documented range 0..6", c)
+		if int(c) < 0 || int(c) > int(liberrs.Unsupported) {
+			t.Fatalf("code %d outside the canonical table", c)
 		}
 	}
 }

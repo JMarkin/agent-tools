@@ -184,6 +184,98 @@ func TestAccountUnknownName(t *testing.T) {
 	}
 }
 
+// isolateConfig empties the search: no env override, no XDG file, no home file.
+func isolateConfig(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv(EnvPath, "")
+	return home
+}
+
+func TestLocatePrefersTheProjectDirectory(t *testing.T) {
+	home := isolateConfig(t)
+	work := filepath.Join(home, "repo")
+	project := filepath.Join(work, ".jmmail")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "config.toml"), []byte("[accounts.work]\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Chdir(work)
+
+	location, err := Locate("")
+	if err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if want := filepath.Join(".jmmail", "config.toml"); location.Path != want {
+		t.Errorf("path = %q, want %q", location.Path, want)
+	}
+	if location.Trusted {
+		t.Error("a config discovered in the project directory must stay untrusted")
+	}
+}
+
+func TestLocateTrustsExplicitAndEnvironmentPaths(t *testing.T) {
+	home := isolateConfig(t)
+	path := filepath.Join(home, "explicit.toml")
+	if err := os.WriteFile(path, []byte("[accounts.work]\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	fromFlag, err := Locate(path)
+	if err != nil {
+		t.Fatalf("locate flag: %v", err)
+	}
+	if !fromFlag.Explicit || !fromFlag.Trusted || fromFlag.Path != path {
+		t.Errorf("flag location = %+v, want an explicit trusted %q", fromFlag, path)
+	}
+
+	t.Setenv(EnvPath, path)
+	fromEnv, err := Locate("")
+	if err != nil {
+		t.Fatalf("locate env: %v", err)
+	}
+	if !fromEnv.Explicit || !fromEnv.Trusted || fromEnv.Path != path {
+		t.Errorf("env location = %+v, want an explicit trusted %q", fromEnv, path)
+	}
+}
+
+func TestLocateFallsBackToXDG(t *testing.T) {
+	home := isolateConfig(t)
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "jmmail", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("[accounts.work]\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Chdir(home)
+
+	location, err := Locate("")
+	if err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if location.Path != path || !location.Trusted {
+		t.Errorf("location = %+v, want a trusted %q", location, path)
+	}
+}
+
+func TestLocateReportsAMissingConfig(t *testing.T) {
+	home := isolateConfig(t)
+	t.Chdir(home)
+
+	location, err := Locate("")
+	if err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if !location.Missing || location.Trusted {
+		t.Errorf("location = %+v, want missing and untrusted", location)
+	}
+}
+
 func assertStrings(t *testing.T, got, want []string) {
 	t.Helper()
 	if len(got) != len(want) {

@@ -1,29 +1,33 @@
 package secret
 
 import (
-	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// fakeSecurity answers like the macOS `security` binary, recording the lookup.
-func fakeSecurity(t *testing.T, password string, record *[]string) {
+// fakeSecurity puts a stub `security` first on PATH and returns the file that
+// records the arguments: the shared resolver reaches the binary through PATH.
+func fakeSecurity(t *testing.T, password string) string {
 	t.Helper()
-	original := runSecurity
-	runSecurity = func(args ...string) ([]byte, error) {
-		if record != nil {
-			*record = append(*record, strings.Join(args, " "))
-		}
-		if password == "" {
-			return nil, errors.New("security: item not found")
-		}
-		return []byte(password + "\n"), nil
+	dir := t.TempDir()
+	record := filepath.Join(dir, "calls")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + record + "\n"
+	if password == "" {
+		script += "echo 'security: item not found' >&2\nexit 44\n"
+	} else {
+		script += "printf '%s\\n' '" + password + "'\n"
 	}
-	t.Cleanup(func() { runSecurity = original })
+	if err := os.WriteFile(filepath.Join(dir, "security"), []byte(script), 0o700); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return record
 }
 
 func TestKeychainTrimsTheTrailingNewline(t *testing.T) {
-	fakeSecurity(t, "pa55word", nil)
+	fakeSecurity(t, "pa55word")
 	got, err := Keychain("jmmail", "user@example.com")
 	if err != nil {
 		t.Fatalf("keychain: %v", err)
@@ -34,63 +38,26 @@ func TestKeychainTrimsTheTrailingNewline(t *testing.T) {
 }
 
 func TestKeychainQueriesServiceAndAccount(t *testing.T) {
-	var record []string
-	fakeSecurity(t, "pa55word", &record)
+	record := fakeSecurity(t, "pa55word")
 
 	if _, err := Keychain("jmmail", "user@example.com"); err != nil {
 		t.Fatalf("keychain: %v", err)
 	}
-	if len(record) != 1 {
-		t.Fatalf("lookups = %v", record)
+	raw, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatalf("read calls: %v", err)
 	}
+	called := string(raw)
 	for _, want := range []string{"find-generic-password", "-s jmmail", "-a user@example.com", "-w"} {
-		if !strings.Contains(record[0], want) {
-			t.Errorf("lookup misses %q: %s", want, record[0])
+		if !strings.Contains(called, want) {
+			t.Errorf("lookup misses %q: %s", want, called)
 		}
 	}
 }
 
 func TestKeychainReportsAMissingItem(t *testing.T) {
-	fakeSecurity(t, "", nil)
+	fakeSecurity(t, "")
 	if _, err := Keychain("jmmail", "user@example.com"); err == nil {
 		t.Fatal("a missing item must fail")
-	}
-}
-
-func TestResolvePrefersTheEnvironment(t *testing.T) {
-	fakeSecurity(t, "keychain-secret", nil)
-	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
-
-	got := Resolve("JMMMAIL_WORK_PASSWORD", "jmmail", "user@example.com", "config-secret", Keychain)
-	if got != "env-secret" {
-		t.Fatalf("resolved = %q", got)
-	}
-}
-
-func TestResolveFallsBackToTheKeychain(t *testing.T) {
-	fakeSecurity(t, "keychain-secret", nil)
-	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
-
-	got := Resolve("JMMMAIL_WORK_PASSWORD", "jmmail", "user@example.com", "config-secret", Keychain)
-	if got != "keychain-secret" {
-		t.Fatalf("resolved = %q", got)
-	}
-}
-
-func TestResolveFallsBackToTheConfig(t *testing.T) {
-	fakeSecurity(t, "", nil)
-	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
-
-	got := Resolve("JMMMAIL_WORK_PASSWORD", "jmmail", "user@example.com", "config-secret", Keychain)
-	if got != "config-secret" {
-		t.Fatalf("resolved = %q", got)
-	}
-}
-
-func TestResolveWithoutAnySource(t *testing.T) {
-	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
-
-	if got := Resolve("JMMMAIL_WORK_PASSWORD", "", "", "", nil); got != "" {
-		t.Fatalf("resolved = %q", got)
 	}
 }

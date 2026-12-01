@@ -13,6 +13,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/dberr"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // Execute runs jmdb with the process streams and returns its exit code.
@@ -50,6 +51,17 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 	root.SetOut(stdout)
 	root.SetIn(stdin)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return dberr.Usage(err.Error()) })
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		flags := cmd.Root().PersistentFlags()
+		path, _ := flags.GetString("config")
+		if flags.Changed("config") && path == "" {
+			return dberr.Usage("--config needs a path")
+		}
+		store.SetPath(path)
+		return nil
+	}
+	root.PersistentFlags().String("config", "",
+		"connections file; default: ./.jmdb/connections.json, then the XDG config dir")
 	root.AddCommand(
 		newConnectCmd(), newUseCmd(), newStatusCmd(), newTablesCmd(),
 		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(),
@@ -80,9 +92,27 @@ func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	}
 }
 
+// active resolves the active connection and bootstraps a missing store when a
+// terminal can answer the questions. Nothing is created without one.
+func active(cmd *cobra.Command) (store.Info, bool, error) {
+	location, err := store.Locate()
+	if err != nil {
+		return store.Info{}, false, dberr.Config("%v", err)
+	}
+	if location.Missing && os.Getenv("JMDB_URL") == "" {
+		if location.Explicit || !libconfig.Promptable() {
+			return store.Info{}, false, dberr.Config("no config at %s", location.Path)
+		}
+		if err := bootstrap(cmd, location.Path); err != nil {
+			return store.Info{}, false, err
+		}
+	}
+	return store.Active()
+}
+
 // activeDriver opens the active connection, runs fn and always closes the driver.
-func activeDriver(fn func(driver.Driver) error) (err error) {
-	info, ok, err := store.Active()
+func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) {
+	info, ok, err := active(cmd)
 	if err != nil {
 		return err
 	}
@@ -102,8 +132,8 @@ func activeDriver(fn func(driver.Driver) error) (err error) {
 }
 
 // activeDriverLimited is activeDriver with this invocation's pool capped at limit.
-func activeDriverLimited(limit int, fn func(driver.Driver) error) (err error) {
-	info, ok, err := store.Active()
+func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) error) (err error) {
+	info, ok, err := active(cmd)
 	if err != nil {
 		return err
 	}

@@ -185,3 +185,96 @@ func TestSecretPrefersEnv(t *testing.T) {
 		t.Fatalf("Secret = %q, want from-env", got)
 	}
 }
+
+// stubKeychain fakes the OS keychain and records who was asked.
+func stubKeychain(t *testing.T, value string) *[]string {
+	t.Helper()
+	asked := &[]string{}
+	prev := keychain
+	keychain = func(service, account string) (string, error) {
+		*asked = append(*asked, service+"/"+account)
+		return value, nil
+	}
+	t.Cleanup(func() { keychain = prev })
+	return asked
+}
+
+func TestResolveTokenPrefersTheFlag(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "from-env")
+	target := &Target{Name: "unit", Token: "from-file"}
+	if err := target.ResolveToken("from-flag", true); err != nil {
+		t.Fatalf("ResolveToken: %v", err)
+	}
+	if got := target.Secret(); got != "from-flag" {
+		t.Fatalf("Secret = %q, want the flag", got)
+	}
+}
+
+func TestResolveTokenIgnoresEnvForADiscoveredConfig(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "from-env")
+	target := &Target{Name: "unit", URL: "https://example.com", Token: "from-file"}
+	if err := target.ResolveToken("", false); err != nil {
+		t.Fatalf("ResolveToken: %v", err)
+	}
+	if got := target.Secret(); got != "from-file" {
+		t.Fatalf("Secret = %q, want the file token", got)
+	}
+}
+
+func TestResolveTokenRefusesEnvForADiscoveredConfig(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "from-env")
+	target := &Target{Name: "unit", URL: "https://example.com"}
+	err := target.ResolveToken("", false)
+	if errs.CodeOf(err) != errs.Config {
+		t.Fatalf("code = %d, want %d (%v)", errs.CodeOf(err), errs.Config, err)
+	}
+	for _, fragment := range []string{"environment", TokenEnv("unit"), EnvPath, "--token"} {
+		if !strings.Contains(err.Error(), fragment) {
+			t.Fatalf("error %q does not name %q", err, fragment)
+		}
+	}
+}
+
+func TestResolveTokenUsesTheKeychain(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "")
+	asked := stubKeychain(t, "from-keychain")
+	target := &Target{Name: "unit"}
+	if err := target.ResolveToken("", true); err != nil {
+		t.Fatalf("ResolveToken: %v", err)
+	}
+	if got := target.Secret(); got != "from-keychain" {
+		t.Fatalf("Secret = %q, want the keychain value", got)
+	}
+	if len(*asked) != 1 || (*asked)[0] != keychainService+"/unit" {
+		t.Fatalf("keychain asked %v, want one lookup for the target", *asked)
+	}
+}
+
+func TestResolveTokenFailsADiscoveredConfigWithoutAToken(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "")
+	target := &Target{Name: "unit", URL: "https://example.com"}
+	err := target.ResolveToken("", false)
+	if errs.CodeOf(err) != errs.Config {
+		t.Fatalf("code = %d, want %d (%v)", errs.CodeOf(err), errs.Config, err)
+	}
+	for _, fragment := range []string{"has no token", TokenEnv("unit"), EnvPath} {
+		if !strings.Contains(err.Error(), fragment) {
+			t.Fatalf("error %q does not name %q", err, fragment)
+		}
+	}
+}
+
+func TestResolveTokenKeepsTheFileTokenOutsideTheKeychain(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "")
+	asked := stubKeychain(t, "")
+	target := &Target{Name: "unit", Token: "from-file"}
+	if err := target.ResolveToken("", true); err != nil {
+		t.Fatalf("ResolveToken: %v", err)
+	}
+	if got := target.Secret(); got != "from-file" {
+		t.Fatalf("Secret = %q, want the file token", got)
+	}
+	if len(*asked) != 1 {
+		t.Fatalf("keychain asked %d times, want it as the second source", len(*asked))
+	}
+}

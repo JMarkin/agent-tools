@@ -598,14 +598,14 @@ func exitCases() []exitCase {
 			code, _, stderr := run(t, "page", "get", "1")
 			return code, stderr
 		}},
-		{"5 upstream error", errs.Upstream, 5, func(t *testing.T) (int, string) {
+		{"13 upstream error", errs.Upstream, 13, func(t *testing.T) (int, string) {
 			newCanned(t, func(w http.ResponseWriter, _ *http.Request) {
 				failJSON(w, http.StatusInternalServerError, "boom")
 			})
 			code, _, stderr := run(t, "page", "get", "1")
 			return code, stderr
 		}},
-		{"5 html answer", errs.Upstream, 5, func(t *testing.T) (int, string) {
+		{"13 html answer", errs.Upstream, 13, func(t *testing.T) (int, string) {
 			newCanned(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/html")
 				_, _ = io.WriteString(w, "<html><body>login</body></html>")
@@ -614,21 +614,21 @@ func exitCases() []exitCase {
 			return code, stderr
 		}},
 		{"6 busy", errs.Busy, 6, nil},
-		{"7 unauthorized", errs.Auth, 7, func(t *testing.T) (int, string) {
+		{"5 unauthorized", errs.Auth, 5, func(t *testing.T) (int, string) {
 			newCanned(t, func(w http.ResponseWriter, _ *http.Request) {
 				failJSON(w, http.StatusUnauthorized, "token rejected")
 			})
 			code, _, stderr := run(t, "page", "get", "1")
 			return code, stderr
 		}},
-		{"7 forbidden", errs.Auth, 7, func(t *testing.T) (int, string) {
+		{"5 forbidden", errs.Auth, 5, func(t *testing.T) (int, string) {
 			newCanned(t, func(w http.ResponseWriter, _ *http.Request) {
 				failJSON(w, http.StatusForbidden, "not permitted")
 			})
 			code, _, stderr := run(t, "page", "get", "1")
 			return code, stderr
 		}},
-		{"8 update conflict", errs.Conflict, 8, func(t *testing.T) (int, string) {
+		{"7 update conflict", errs.Conflict, 7, func(t *testing.T) (int, string) {
 			newCanned(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPut {
 					failJSON(w, http.StatusConflict, "Version mismatch")

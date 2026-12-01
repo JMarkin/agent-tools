@@ -16,6 +16,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/format"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // Output formats an agent can ask for; text is the token-cheap default.
@@ -42,6 +43,7 @@ type app struct {
 	format   string
 	syncMode string
 	syncNote string // "done" or "skipped: unreachable ...", quoted in the json envelope
+	trusted  bool   // env and keychain secrets may be attached to the file
 }
 
 // openApp loads config, opens the account cache and connects only when asked.
@@ -49,8 +51,11 @@ func openApp(cmd *cobra.Command, needBackend bool) (*app, error) {
 	name, _ := cmd.Flags().GetString("account")
 	formatName, _ := cmd.Flags().GetString("format")
 	syncMode, _ := cmd.Flags().GetString("sync")
-	path := config.Path()
-	cfg, err := config.Load(path)
+	location, err := locate(cmd)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(location.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +69,9 @@ func openApp(cmd *cobra.Command, needBackend bool) (*app, error) {
 		account:  acc,
 		format:   normaliseFormat(formatName),
 		syncMode: normaliseSync(syncMode),
+		trusted:  location.Trusted,
 	}
-	if warning := cfg.PlaintextPasswordWarning(path); warning != "" {
+	if warning := cfg.PlaintextPasswordWarning(location.Path); warning != "" {
 		a.note("%s", warning)
 	}
 	// A missing cache is not an error here: read commands report it, sync builds it.
@@ -126,7 +132,13 @@ func (a *app) reopenRead() error {
 	return nil
 }
 
-func (a *app) connect() (mailbox.Backend, error) { return connectHook(a.account) }
+func (a *app) connect() (mailbox.Backend, error) { return connectHook(a.account, a.trusted) }
+
+// locate resolves the config file, honoring --config before the environment.
+func locate(cmd *cobra.Command) (libconfig.Location, error) {
+	explicit, _ := cmd.Flags().GetString("config")
+	return config.Locate(explicit)
+}
 
 func normaliseFormat(name string) string {
 	switch name {

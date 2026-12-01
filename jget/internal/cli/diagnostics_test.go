@@ -49,7 +49,7 @@ func TestDoctorFailsOnUnwritableArchive(t *testing.T) {
 	}
 	code, out, errOut := runAgain(t, "doctor", "--archive-dir", filepath.Join(blocker, "archive"))
 	if code != int(errs.Unreadable) {
-		t.Fatalf("exit = %d, want 5", code)
+		t.Fatalf("exit = %d, want 10", code)
 	}
 	if !strings.Contains(out, "| archive | fail |") {
 		t.Fatalf("archive should fail:\n%s", out)

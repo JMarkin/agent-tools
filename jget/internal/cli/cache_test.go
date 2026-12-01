@@ -151,13 +151,13 @@ func TestCacheForgetRequiresATarget(t *testing.T) {
 	}
 }
 
-func TestFetchOfflineMissExitsSix(t *testing.T) {
+func TestFetchOfflineMissExitsCacheMiss(t *testing.T) {
 	inTempHome(t)
 	srv := httptest.NewServer(cacheable(pageHTML))
 	defer srv.Close()
 	code, _, errOut := runAgain(t, "fetch", srv.URL, "--offline")
 	if code != int(errs.CacheMiss) {
-		t.Fatalf("exit = %d, want 6, stderr = %s", code, errOut)
+		t.Fatalf("exit = %d, want 11, stderr = %s", code, errOut)
 	}
 	if !strings.Contains(errOut, "no usable stored version of "+srv.URL) {
 		t.Fatalf("stderr = %q, want the miss message for %s", errOut, srv.URL)
@@ -180,7 +180,7 @@ func TestFetchOfflineDistinguishesStaleFromMiss(t *testing.T) {
 	}
 	code, _, errOut := runAgain(t, "fetch", srv.URL, "--offline")
 	if code != int(errs.CacheMiss) {
-		t.Fatalf("exit = %d, want 6, stderr = %s", code, errOut)
+		t.Fatalf("exit = %d, want 11, stderr = %s", code, errOut)
 	}
 	for _, want := range []string{"stored version of " + srv.URL, "older than --max-stale", "JGET_MAX_STALE"} {
 		if !strings.Contains(errOut, want) {
@@ -193,7 +193,7 @@ func TestFetchOfflineDistinguishesStaleFromMiss(t *testing.T) {
 
 	code, _, errOut = runAgain(t, "fetch", srv.URL+"/never-fetched", "--offline")
 	if code != int(errs.CacheMiss) {
-		t.Fatalf("exit = %d, want 6, stderr = %s", code, errOut)
+		t.Fatalf("exit = %d, want 11, stderr = %s", code, errOut)
 	}
 	if !strings.Contains(errOut, "no usable stored version of") || !strings.Contains(errOut, "drop --offline") {
 		t.Fatalf("stderr = %q, want the unchanged miss message", errOut)
@@ -295,7 +295,7 @@ func TestFetchMaxStaleOfflineWindow(t *testing.T) {
 	}
 	code, _, errOut := runAgain(t, "fetch", srv.URL, "--offline", "--max-stale=1ns")
 	if code != int(errs.CacheMiss) {
-		t.Fatalf("exit = %d, want 6, stderr = %s", code, errOut)
+		t.Fatalf("exit = %d, want 11, stderr = %s", code, errOut)
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("offline touched the network: hits = %d", hits.Load())
@@ -484,12 +484,12 @@ func TestCacheShowSeesCredentialedEntry(t *testing.T) {
 	}
 }
 
-func TestCacheShowMissExitsSix(t *testing.T) {
+func TestCacheShowMissExitsCacheMiss(t *testing.T) {
 	inTempHome(t)
 	t.Setenv("JGET_ARCHIVE_DIR", t.TempDir())
 	code, _, errOut := runAgain(t, "cache", "show", "https://example.com/never-fetched")
 	if code != int(errs.CacheMiss) {
-		t.Fatalf("exit = %d, want 6, stderr = %s", code, errOut)
+		t.Fatalf("exit = %d, want 11, stderr = %s", code, errOut)
 	}
 	if !strings.Contains(errOut, "nothing stored for") {
 		t.Fatalf("stderr = %q", errOut)

@@ -186,9 +186,9 @@ func (a *app) entryHint(target *url.URL) (string, bool) {
 		return fmt.Sprintf("the [[confluence.instances]] entry %q in %s", name, a.project.Path), true
 	}
 	if name, ok := entryName(key, a.cfg.Confluence.Instances); ok {
-		return fmt.Sprintf("the [[confluence.instances]] entry %q in %s", name, configPath()), true
+		return fmt.Sprintf("the [[confluence.instances]] entry %q in %s", name, a.cfgPath), true
 	}
-	return fmt.Sprintf("the [[confluence.instances]] entry for %s in .jget/settings.toml", key), false
+	return fmt.Sprintf("the [[confluence.instances]] entry for %s in %s", key, filepath.Join(Tool.Project, Tool.File)), false
 }
 
 // localPath resolves an argument to a local body. It accepts "-" for stdin, a

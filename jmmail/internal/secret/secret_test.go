@@ -36,3 +36,10 @@ func TestResolveSkipsKeychainWithoutService(t *testing.T) {
 		t.Errorf("got %q, want from-config", got)
 	}
 }
+
+func TestResolveWithoutAnySource(t *testing.T) {
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
+	if got := Resolve("JMMMAIL_WORK_PASSWORD", "jmmail", "user@example.com", "", nil); got != "" {
+		t.Errorf("got %q, want an empty password", got)
+	}
+}

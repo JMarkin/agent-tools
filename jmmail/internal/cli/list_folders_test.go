@@ -33,7 +33,7 @@ func (s *stubBackend) FetchMIME(ctx context.Context, folder, serverID string) ([
 func useBackend(t *testing.T, backend mailbox.Backend) {
 	t.Helper()
 	previous := connectHook
-	connectHook = func(*config.Account) (mailbox.Backend, error) { return backend, nil }
+	connectHook = func(*config.Account, bool) (mailbox.Backend, error) { return backend, nil }
 	t.Cleanup(func() { connectHook = previous })
 }
 

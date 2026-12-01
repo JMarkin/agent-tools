@@ -729,7 +729,7 @@ func TestPageUpdateVersionPin(t *testing.T) {
 	}
 }
 
-// TestPageUpdateConflict covers the state transition: a 409 on the PUT exits 8.
+// TestPageUpdateConflict covers the state transition: a 409 on the PUT exits 7.
 func TestPageUpdateConflict(t *testing.T) {
 	newCanned(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
@@ -745,7 +745,7 @@ func TestPageUpdateConflict(t *testing.T) {
 	wantContains(t, "stderr", stderr, "Version mismatch")
 }
 
-// TestPageUpdateReportsUpstream covers a 200 answer that is not JSON: exit 5.
+// TestPageUpdateReportsUpstream covers a 200 answer that is not JSON: exit 13.
 func TestPageUpdateReportsUpstream(t *testing.T) {
 	newCanned(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {

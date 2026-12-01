@@ -332,7 +332,7 @@ func TestFetchMIMERejectsBadIDs(t *testing.T) {
 	}
 }
 
-// A spent ctx must reach exit 4 on both backends: the CLI contract is protocol-independent.
+// A spent ctx must reach exit 13 on both backends: the CLI contract is protocol-independent.
 func TestSpentContextMapsToUnreachable(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

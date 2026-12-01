@@ -193,14 +193,14 @@ func TestFetchHeadersAndMethodReachTheServer(t *testing.T) {
 	}
 }
 
-func TestFetch404ExitsThree(t *testing.T) {
+func TestFetch404IsNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srv.Close()
 	code, out, errOut := runCLI(t, "fetch", srv.URL)
 	if code != int(errs.Network) {
-		t.Fatalf("exit = %d, want 3", code)
+		t.Fatalf("exit = %d, want %d (network)", code, errs.Network)
 	}
 	if out != "" {
 		t.Fatalf("payload written on failure: %q", out)

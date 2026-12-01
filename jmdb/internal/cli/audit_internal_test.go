@@ -373,7 +373,7 @@ func TestAuditConnectionsFlagValidation(t *testing.T) {
 		{name: "not-a-number", args: []string{"audit", "--connections", "many"}, want: "invalid argument"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			// A missing connection would be no_conn (3), so usage (5) proves no DB work.
+			// A missing connection would be no_conn (3), so usage (2) proves no DB work.
 			err := executeRoot(t, test.args...)
 			if err == nil {
 				t.Fatal("execute: want a usage error, got nil")

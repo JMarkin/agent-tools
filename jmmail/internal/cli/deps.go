@@ -15,18 +15,36 @@ import (
 // or dials a server.
 var connectHook = connectAccount
 
-// connectAccount resolves the password from env, keychain or config and opens
-// the backend for the account's protocol.
-func connectAccount(acc *config.Account) (mailbox.Backend, error) {
-	password := secret.Resolve(acc.EnvPasswordName(), acc.KeychainService,
-		acc.Email, acc.Password, secret.Keychain)
-	errs.Register(password)
-	errs.Register(acc.Password)
+// keychainLookup is secret.Keychain; tests swap it so no test reads the OS keychain.
+var keychainLookup secret.Lookup = secret.Keychain
+
+// connectAccount resolves the password and opens the backend for the account's
+// protocol. An untrusted config gets only the password written in the file.
+func connectAccount(acc *config.Account, trusted bool) (mailbox.Backend, error) {
+	password := accountPassword(acc, trusted)
 	if password == "" {
+		if !trusted {
+			return nil, errs.Config("account %q: a config in the working directory gets no env or "+
+				"keychain secret and has no password; set %s and pass --config, or put password in that file",
+				acc.Name, acc.EnvPasswordName())
+		}
 		return nil, errs.Config("account %q: no password in %s, keychain %q or the config file",
 			acc.Name, acc.EnvPasswordName(), acc.KeychainService)
 	}
 	return openBackend(acc, password)
+}
+
+// accountPassword resolves env, keychain, then the file. A config that arrived
+// with a cloned repository must not receive the user's password.
+func accountPassword(acc *config.Account, trusted bool) string {
+	envName, service := acc.EnvPasswordName(), acc.KeychainService
+	if !trusted {
+		envName, service = "", ""
+	}
+	password := secret.Resolve(envName, service, acc.Email, acc.Password, keychainLookup)
+	errs.Register(password)
+	errs.Register(acc.Password)
+	return password
 }
 
 // openBackend picks the protocol from the account, never from a default.

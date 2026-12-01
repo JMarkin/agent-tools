@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/browser"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
@@ -30,8 +32,12 @@ var (
 // app carries the resolved configuration and the output streams.
 type app struct {
 	cfg Config
-	// project is the trusted .jget/settings.toml of the working tree, if any.
+	// project is the located project settings file when that file is the config.
 	project ProjectSettings
+	// cfgPath is the config file the run resolved, used to name it in hints.
+	cfgPath string
+	// configErr fails the run when --config or JGET_CONFIG named a missing file.
+	configErr error
 	// warmFactory overrides the warm machine in tests; nil means the real one.
 	warmFactory func() (browser.Warm, error)
 
@@ -77,31 +83,80 @@ func NewRootWithInput(out, errOut io.Writer, in io.Reader) *cobra.Command {
 
 // newApp loads the configuration and binds the streams.
 func newApp(out, errOut io.Writer, in io.Reader) *app {
-	cfg, cfgErr := LoadConfig()
-	a := &app{cfg: cfg, out: out, errOut: errOut, in: in}
+	a := &app{cfg: Default(), out: out, errOut: errOut, in: in}
 	a.bindDiagnostics()
-	if cfgErr != nil {
-		// A broken config file must not stop the run, but the user has to hear about it.
-		a.diag.Notice("warn", "config file ignored: %v", cfgErr)
-	}
-	a.loadSettings()
+	a.loadConfig("")
 	return a
 }
 
-// loadSettings overlays the project file and reports why it was ignored.
-func (a *app) loadSettings() {
-	dir, err := os.Getwd()
+// loadConfig resolves the config file and the environment, and reports why a
+// file was ignored. Nothing is created and a missing file is not an error.
+func (a *app) loadConfig(explicit string) {
+	a.cfg, a.project = Default(), ProjectSettings{}
+	loc, err := locate(explicit)
 	if err != nil {
+		a.diag.Notice("warn", "config file ignored: %v", err)
+		a.cfg.applyEnv()
 		return
 	}
-	a.project = LoadSettings(&a.cfg, dir)
-	if a.project.Refusal != "" {
-		a.diag.Notice("warn", "%s", a.project.Refusal)
+	a.cfgPath = loc.Path
+	switch {
+	case loc.Missing && loc.Explicit:
+		// An explicit path never falls through to a discovered file: the caller
+		// asked for that file, so a missing one is a config failure, not a warning.
+		a.configErr = errs.New(errs.Config, "no config at %s", loc.Path)
+		return
+	case loc.Missing:
+	case loc.Trusted:
+		if err := a.cfg.loadFile(loc.Path); err != nil {
+			a.diag.Notice("warn", "config file ignored: %v", err)
+		}
+	default:
+		// A project file can arrive with a cloned repository, so its tokens are
+		// used only after the ownership and permission check.
+		path, err := filepath.Abs(loc.Path)
+		if err != nil {
+			path = loc.Path
+		}
+		a.project = LoadSettings(&a.cfg, path)
+		if a.project.Refusal != "" {
+			a.diag.Notice("warn", "%s", a.project.Refusal)
+		}
 	}
+	a.cfg.applyEnv()
 	// A duplicate origin could send the wrong token, so it is never silent.
 	for _, warning := range duplicateOrigins(a.project.Instances, a.cfg.Confluence.Instances) {
 		a.diag.Notice("warn", "%s", warning)
 	}
+}
+
+// applyConfigFlag resolves the config again when --config names a file. The file
+// was loaded before cobra parsed the flags, so the flags typed by the user are
+// re-applied afterwards: they win over the file, as documented.
+func (a *app) applyConfigFlag(cmd *cobra.Command) error {
+	flags := cmd.Root().PersistentFlags()
+	if !flags.Changed("config") {
+		return nil
+	}
+	path, err := flags.GetString("config")
+	if err != nil {
+		return errs.Wrap(errs.Usage, err, "read --config")
+	}
+	typed := make(map[string]string)
+	// VisitAll, not Visit: cobra parses through the command's set, so only there
+	// is the set of flags actually given.
+	flags.VisitAll(func(f *pflag.Flag) {
+		if f.Changed {
+			typed[f.Name] = f.Value.String()
+		}
+	})
+	a.loadConfig(path)
+	for name, value := range typed {
+		if err := flags.Set(name, value); err != nil {
+			return errs.Wrap(errs.Usage, err, "apply --%s", name)
+		}
+	}
+	return nil
 }
 
 // bindDiagnostics points the diagnostic stream at the current --color value.
@@ -139,6 +194,7 @@ func newRoot(a *app) *cobra.Command {
 func (a *app) registerFlags(root *cobra.Command) {
 	f := root.PersistentFlags()
 	c := &a.cfg
+	f.String("config", "", "config file path; default: .jget/settings.toml, then the XDG config dir, then ~/.config")
 	f.StringVar(&c.Format, "format", c.Format, "output format: md, json or jsonl")
 	f.BoolVar(&c.Meta, "meta", c.Meta, "prepend YAML front matter to md output")
 	f.IntVar(&c.MaxTokens, "max-tokens", c.MaxTokens, "cap the payload tokens, 0 turns the cap off")
@@ -204,6 +260,12 @@ func (a *app) preRun(cmd *cobra.Command, _ []string) error {
 	// Tab must work even with a broken config; cobra runs this hook for __complete too.
 	if cmd.Name() == cobra.ShellCompRequestCmd {
 		return nil
+	}
+	if err := a.applyConfigFlag(cmd); err != nil {
+		return err
+	}
+	if a.configErr != nil {
+		return a.configErr
 	}
 	a.bindDiagnostics()
 	if err := a.cfg.Validate(); err != nil {
