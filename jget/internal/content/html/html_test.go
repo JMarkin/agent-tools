@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	libhtmlmd "git.jmarkin.ru/jmarkin/agent-tools/lib/htmlmd"
 )
 
 // update rewrites the golden files: go test ./internal/content/html -update
@@ -216,7 +218,7 @@ func TestDecorationsAreDropped(t *testing.T) {
 
 func TestTidyDropsEmptyLinkLines(t *testing.T) {
 	t.Parallel()
-	if got, want := tidy("a\n\n[](#install)\n\n[](http://github.com#yara-x)\n\nb"), "a\n\nb"; got != want {
+	if got, want := libhtmlmd.Tidy("a\n\n[](#install)\n\n[](http://github.com#yara-x)\n\nb"), "a\n\nb"; got != want {
 		t.Fatalf("tidy = %q, want %q", got, want)
 	}
 }
