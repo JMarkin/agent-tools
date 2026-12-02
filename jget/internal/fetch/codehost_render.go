@@ -46,7 +46,7 @@ type githubEntry struct {
 }
 
 // readJSON performs one interface request and decodes its body.
-func readJSON[T any](ctx context.Context, get GitHubGet, raw, accept string) (T, error) {
+func readJSON[T any](ctx context.Context, get Get, raw, accept string) (T, error) {
 	var zero T
 	u := parseURL(raw)
 	resp, err := get(ctx, u, accept)
@@ -110,15 +110,15 @@ func readmeName(entries []githubEntry) (string, bool) {
 }
 
 // fileDocument renders one file as a single fenced block of its own bytes.
-func fileDocument(link GitHubLink, rev ResolvedRevision, filePath string, body []byte) content.Document {
+func fileDocument(link Link, rev Revision, filePath string, body []byte) content.Document {
 	markdown := fenceFile(filePath, string(body))
 	return content.Document{
-		Title:        link.Owner + "/" + link.Repo + "/" + filePath,
+		Title:        link.Project + "/" + filePath,
 		SiteName:     "GitHub",
 		Provider:     "github",
 		Markdown:     markdown,
 		SourceMarkup: body,
-		Meta:         githubMeta(link, rev, filePath, string(link.Kind)),
+		Meta:         githubMeta(link, rev, filePath, ShapeFile),
 	}
 }
 
@@ -175,39 +175,44 @@ func languageOf(filePath string) string {
 }
 
 // listingDocument renders a directory as a table of entries.
-func listingDocument(link GitHubLink, rev ResolvedRevision, dirPath string, entries []githubEntry) content.Document {
-	markdown := "# " + link.Owner + "/" + link.Repo + "\n\n"
+func listingDocument(link Link, rev Revision, dirPath string, entries []githubEntry) content.Document {
+	markdown := "# " + link.Project + "\n\n"
 	markdown += "Path: `" + displayPath(dirPath) + "` · Ref: `" + rev.Ref + "` · Commit: `" + rev.Commit + "`\n\n"
 	markdown += entryTable(entries)
 	return content.Document{
-		Title:    link.Owner + "/" + link.Repo + "/" + displayPath(dirPath),
+		Title:    link.Project + "/" + displayPath(dirPath),
 		SiteName: "GitHub",
 		Provider: "github",
 		Markdown: markdown,
-		Meta:     githubMeta(link, rev, dirPath, "tree"),
+		Meta:     githubMeta(link, rev, dirPath, ShapeTree),
 	}
 }
 
 // rootDocument renders the repository root: description, revision, listing and README.
-func rootDocument(link GitHubLink, rev ResolvedRevision, repo githubRepo, entries []githubEntry, readme string) content.Document {
-	markdown := "# " + link.Owner + "/" + link.Repo + "\n\n"
+func rootDocument(link Link, rev Revision, repo githubRepo, entries []githubEntry, readme string) content.Document {
+	markdown := "# " + link.Project + "\n\n"
 	if description := strings.TrimSpace(repo.Description); description != "" {
 		markdown += description + "\n\n"
 	}
 	if repo.Private {
 		markdown += "Visibility: private\n\n"
 	}
-	markdown += "Default branch: `" + rev.Branch + "` · Commit: `" + rev.Commit + "`\n\n"
+	// Only a link that named no ref knows the repository's default branch.
+	branch := ""
+	if rev.Default {
+		branch = rev.Ref
+	}
+	markdown += "Default branch: `" + branch + "` · Commit: `" + rev.Commit + "`\n\n"
 	markdown += entryTable(entries)
 	if body := strings.TrimSpace(readme); body != "" {
 		markdown += "\n## README\n\n" + body + "\n"
 	}
 	return content.Document{
-		Title:    link.Owner + "/" + link.Repo,
+		Title:    link.Project,
 		SiteName: "GitHub",
 		Provider: "github",
 		Markdown: markdown,
-		Meta:     githubMeta(link, rev, "", "root"),
+		Meta:     githubMeta(link, rev, "", ShapeRoot),
 	}
 }
 
@@ -301,12 +306,21 @@ func displayPath(dirPath string) string {
 }
 
 // githubMeta is the machine-readable identity of one document.
-func githubMeta(link GitHubLink, rev ResolvedRevision, filePath, kind string) map[string]string {
+func githubMeta(link Link, rev Revision, filePath string, shape Shape) map[string]string {
 	return map[string]string{
-		"repo":   link.Owner + "/" + link.Repo,
+		"repo":   link.Project,
 		"ref":    rev.Ref,
 		"commit": rev.Commit,
 		"path":   filePath,
-		"kind":   kind,
+		"kind":   shapeKind(shape),
 	}
+}
+
+// shapeKind words a shape the way the meta always has, because agents read that
+// word as a format contract: the seam's file shape is still a blob here.
+func shapeKind(shape Shape) string {
+	if shape == ShapeFile {
+		return "blob"
+	}
+	return string(shape)
 }

@@ -60,7 +60,12 @@ type Options struct {
 	At                          *time.Time
 	Diff                        bool
 	MaxStale                    time.Duration
+	// CodeHosts declares the deployments this run may read; the first entry that
+	// claims a URL reads it. An empty list reads no repository content.
+	CodeHosts []Entry
 	// GitHub carries the token of the GitHub family the URL belongs to, or nil.
+	//
+	// Deprecated: CodeHosts replaces it; kept until the cli sends the list.
 	GitHub *GitHubCredential
 	// MaxBody limits each repository body and the summed payload; 0 uses the default.
 	MaxBody int64
@@ -79,7 +84,8 @@ type Fetcher struct {
 	Sites   *site.Registry
 	Archive *archive.Archive
 	Now     func() time.Time
-	// FamilyMap overrides the built-in GitHub host map; nil uses it.
+	// FamilyMap overrides the built-in GitHub host map; nil uses it. A fixture
+	// server plays a code host through it until it declares an entry instead.
 	FamilyMap func(host string) GitHubFamily
 }
 
@@ -130,7 +136,7 @@ func (f *Fetcher) network(ctx context.Context, o Options, plan *cachePlan) (Resu
 		return Result{}, "", nil, errs.Wrap(errs.Usage, err, "bad URL %q", o.URL)
 	}
 	start := f.now()
-	if res, mode, resp, ok, err := f.github(ctx, target, o, start); ok {
+	if res, mode, resp, ok, err := f.codehost(ctx, target, o, start); ok {
 		return res, mode, resp, err
 	}
 	resp, err := f.Client.Do(ctx, &client.Request{
@@ -159,6 +165,83 @@ func (f *Fetcher) network(ctx context.Context, o Options, plan *cachePlan) (Resu
 	}
 	doc.Markdown = report.Markdown
 	return f.result(doc, mode, resp, o, start, report.Report), mode, resp, nil
+}
+
+// codehost runs the repository path for a URL one entry claims, reporting false
+// when no entry claims it: the caller then keeps the page path.
+func (f *Fetcher) codehost(ctx context.Context, target *url.URL, o Options, start time.Time) (res Result, mode string, resp *client.Response, handled bool, err error) {
+	if (o.Method != "" && o.Method != http.MethodGet) || len(o.Body) > 0 || o.RawHTML {
+		return Result{}, "", nil, false, nil
+	}
+	h, entry, link, ok := f.claim(target, o)
+	if !ok {
+		return Result{}, "", nil, false, nil
+	}
+	get := f.codeHostGet(h, entry)
+	rev, err := h.Resolve(ctx, entry, link, get)
+	if err != nil {
+		return Result{}, "", nil, true, err
+	}
+	doc, resp, err := h.Read(ctx, entry, link, rev, get, o.MaxBody)
+	if err != nil {
+		return Result{}, "", resp, true, err
+	}
+	report, err := scanBody(doc, sourceOf(doc, resp), o)
+	if err != nil {
+		return Result{}, "", resp, true, err
+	}
+	doc.Markdown = report.Markdown
+	if resp != nil {
+		resp.FinalURL = target
+	}
+	res = f.result(doc, output.ModeProvider, resp, o, start, report.Report)
+	return res, output.ModeProvider, resp, true, nil
+}
+
+// claim reports the host implementation that claims the URL, the entry it belongs
+// to and the link it parsed.
+func (f *Fetcher) claim(target *url.URL, o Options) (host, Entry, Link, bool) {
+	for _, entry := range f.codeHostEntries(target, o) {
+		h, ok := f.HostFor(entry.Kind)
+		if !ok {
+			continue
+		}
+		if link, ok := h.Parse(target, f.family(entry)); ok {
+			return h, entry, link, true
+		}
+	}
+	return nil, Entry{}, Link{}, false
+}
+
+// codeHostEntries returns the entries this run may read: the declared list, the
+// previous release's single github deployment, and the fixture host map.
+func (f *Fetcher) codeHostEntries(target *url.URL, o Options) []Entry {
+	entries := make([]Entry, 0, len(o.CodeHosts)+2)
+	if o.GitHub != nil {
+		entries = append(entries, o.GitHub.entry())
+	}
+	entries = append(entries, o.CodeHosts...)
+	// deprecated: the fixture host map stands for one deployment at the target
+	// host, which is how a test server plays a code host until it declares one.
+	if f.FamilyMap != nil && target != nil {
+		entries = append(entries, Entry{Kind: KindGitHub, Base: "https://" + strings.ToLower(target.Host)})
+	}
+	if len(entries) == 0 {
+		entries = append(entries, Entry{Kind: KindGitHub, Base: "https://" + defaultGitHubHost})
+	}
+	return entries
+}
+
+// sourceOf returns the markup the guard reads: the payload, not the rendered
+// document, so a listing's names are scanned as they arrived.
+func sourceOf(doc content.Document, resp *client.Response) []byte {
+	if len(doc.SourceMarkup) > 0 {
+		return doc.SourceMarkup
+	}
+	if resp != nil {
+		return resp.Body
+	}
+	return nil
 }
 
 // StatusError is a non-2xx answer. It is reachable through errors.As, so the

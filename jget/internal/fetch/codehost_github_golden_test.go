@@ -72,9 +72,9 @@ func TestGoldens(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			doc, _, err := testFetcher().readRepository(context.Background(), readLink(t, tc.url), goldenRepo().get, 1<<20)
+			doc, err := readFixture(t, tc.url, goldenRepo().get, 1<<20)
 			if err != nil {
-				t.Fatalf("readRepository: %v", err)
+				t.Fatalf("read: %v", err)
 			}
 			checkGolden(t, tc.file, doc.Markdown)
 		})
@@ -124,7 +124,7 @@ func TestRefusalMessageCarriesNoSecret(t *testing.T) {
 	t.Parallel()
 	final := mustURL(t, "https://api.github.com/repos/acme/widgets?access_token=sentinel-token")
 	resp := &client.Response{Status: 404, Header: map[string][]string{}, FinalURL: final}
-	refusal := classifyRefusal(resp, familyFor(defaultGitHubHost), &GitHubCredential{Token: "sentinel-token", Source: "env:JGET_GITHUB_TOKEN"})
+	refusal := classifyRefusal(resp, Entry{Kind: KindGitHub, Base: "https://github.com", Token: "sentinel-token", Source: "env:JGET_GITHUB_TOKEN"})
 	if refusal == nil {
 		t.Fatal("want a refusal")
 	}

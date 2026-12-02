@@ -42,11 +42,17 @@ func TestParse(t *testing.T) {
 	if !ok {
 		t.Fatal("github link not recognized")
 	}
-	if got.Kind != KindGitHub || l.Owner != "jmarkin" || l.Kind != LinkBlob {
-		t.Fatalf("entry %v link %v, want the github blob", got, l)
+	if got.Kind != KindGitHub || l.Project != "jmarkin/agent-tools" || l.Shape != ShapeFile {
+		t.Fatalf("entry %v link %v, want the github file link", got, l)
+	}
+	if string(l.Shape) != "file" {
+		t.Fatalf("shape = %q, want the file shape spelled file", l.Shape)
 	}
 	if _, _, ok := Parse(link, []Entry{{Kind: KindGitLab, Base: "https://gitlab.example.com"}}); ok {
 		t.Fatal("gitlab entry claimed a github link")
+	}
+	if _, _, ok := Parse(link, nil); ok {
+		t.Fatal("no entry claimed anything, so the link is not repository content")
 	}
 	if !Applies(link, entry) {
 		t.Fatal("github entry does not apply to its own link")

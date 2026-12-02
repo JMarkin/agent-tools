@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 )
 
 // withEnv sets one variable for the test and restores it afterwards.
@@ -29,6 +31,21 @@ func clearGitHubEnv(t *testing.T) {
 	for _, key := range []string{"JGET_GITHUB_TOKEN", "GITHUB_TOKEN", "JGET_GITHUB_HOST"} {
 		withEnv(t, key, "")
 	}
+}
+
+// githubResolved returns the resolved github entry, the one a read would use.
+func githubResolved(t *testing.T, a *app) (fetch.Entry, bool) {
+	t.Helper()
+	entries, err := a.resolveCodeHosts()
+	if err != nil {
+		t.Fatalf("resolveCodeHosts: %v", err)
+	}
+	for _, e := range entries {
+		if e.Kind == fetch.KindGitHub {
+			return e, true
+		}
+	}
+	return fetch.Entry{}, false
 }
 
 func TestGitHubCredentialPrecedence(t *testing.T) {
@@ -62,22 +79,22 @@ func TestGitHubCredentialPrecedence(t *testing.T) {
 			project: GitHubConfig{Token: "project"},
 			cfg:     GitHubConfig{Token: "user"},
 			want:    "project",
-			source:  "project",
+			source:  "[github]",
 			host:    "github.com",
 		},
 		{
 			name:   "user is the last resort",
 			cfg:    GitHubConfig{Token: "user", Host: "ghe.example.com"},
 			want:   "user",
-			source: "user",
+			source: "[github]",
 			host:   "ghe.example.com",
 		},
 		{
-			name:    "a tokenless project entry inherits nothing",
+			name:    "a section without a token declares no host",
 			project: GitHubConfig{Host: "ghe.example.com"},
 			cfg:     GitHubConfig{Token: "user"},
 			want:    "user",
-			source:  "user",
+			source:  "[github]",
 			host:    "github.com",
 		},
 		{
@@ -94,15 +111,12 @@ func TestGitHubCredentialPrecedence(t *testing.T) {
 				withEnv(t, key, value)
 			}
 			a := newTestApp(Config{GitHub: tc.cfg}, ProjectSettings{GitHub: tc.project})
-			cred, err := a.githubCredential()
-			if err != nil {
-				t.Fatalf("githubCredential: %v", err)
+			entry, ok := githubResolved(t, a)
+			if !ok {
+				t.Fatal("want a resolved github entry")
 			}
-			if cred == nil {
-				t.Fatal("want a credential")
-			}
-			if cred.Token != tc.want || cred.Source != tc.source || cred.Host != tc.host {
-				t.Fatalf("credential = %+v, want token %q from %q for %q", cred, tc.want, tc.source, tc.host)
+			if entry.Token != tc.want || entry.Source != tc.source || entry.Base != "https://"+tc.host {
+				t.Fatalf("entry = %+v, want token %q from %q for %q", entry, tc.want, tc.source, tc.host)
 			}
 		})
 	}
@@ -111,12 +125,9 @@ func TestGitHubCredentialPrecedence(t *testing.T) {
 func TestGitHubCredentialAbsent(t *testing.T) {
 	clearGitHubEnv(t)
 	a := newTestApp(Config{}, ProjectSettings{})
-	cred, err := a.githubCredential()
-	if err != nil {
-		t.Fatalf("githubCredential: %v", err)
-	}
-	if cred != nil {
-		t.Fatalf("credential = %+v, want none", cred)
+	entry, ok := githubResolved(t, a)
+	if ok && entry.Token != "" {
+		t.Fatalf("entry = %+v, want no token", entry)
 	}
 }
 

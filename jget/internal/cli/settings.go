@@ -25,6 +25,9 @@ type ProjectSettings struct {
 	// GitHub is the project file's [github] section, kept out of the user config
 	// so a project token cannot stand in for a user one.
 	GitHub GitHubConfig
+	// CodeHosts are the project file's [[code_hosts]] entries, kept apart for the
+	// same reason.
+	CodeHosts []CodeHostEntry
 	// Refusal is why the file was ignored, empty when it was used.
 	Refusal string
 }
@@ -39,17 +42,18 @@ func LoadSettings(c *Config, path string) ProjectSettings {
 	if err != nil {
 		return ProjectSettings{Path: path, Refusal: fmt.Sprintf("ignoring %s: %v", path, err)}
 	}
-	instances, github, err := c.applyProject(raw)
+	project, err := c.applyProject(raw)
 	if err != nil {
 		return ProjectSettings{Path: path, Refusal: fmt.Sprintf("ignoring %s: %v", path, err)}
 	}
-	return ProjectSettings{Path: path, Instances: instances, GitHub: github}
+	project.Path = path
+	return project
 }
 
-// LoadProjectGitHub reads only the [github] section of a project settings file
-// when the run resolved its config elsewhere. The trust gate and the overlay
-// order of every other setting stay unchanged.
-func (a *app) LoadProjectGitHub() {
+// LoadProjectCredentials reads the credential sections of a project settings
+// file when the run resolved its config elsewhere. The trust gate and the
+// overlay order of every other setting stay unchanged.
+func (a *app) LoadProjectCredentials() {
 	if a.project.Path != "" {
 		return // the located config already is the project file
 	}
@@ -67,13 +71,22 @@ func (a *app) LoadProjectGitHub() {
 		return
 	}
 	var probe struct {
-		GitHub GitHubConfig `toml:"github"`
+		GitHub    GitHubConfig    `toml:"github"`
+		CodeHosts []CodeHostEntry `toml:"code_hosts"`
 	}
 	if err := toml.Unmarshal(raw, &probe); err != nil {
 		a.diag.Notice("warn", "ignoring %s: %v", path, err)
 		return
 	}
-	a.project.Path, a.project.GitHub = path, probe.GitHub
+	a.project.Path, a.project.GitHub, a.project.CodeHosts = path, probe.GitHub, probe.CodeHosts
+}
+
+// printableConfig renders the resolved configuration with the project file's
+// code hosts, which stay out of the user config so their tokens stay apart.
+func (a *app) printableConfig() (string, error) {
+	cfg := a.cfg
+	cfg.CodeHosts = append(append([]CodeHostEntry(nil), a.project.CodeHosts...), a.cfg.CodeHosts...)
+	return cfg.Render()
 }
 
 // settingsTrust reports why a settings file may not be used, empty when it may.
@@ -106,21 +119,22 @@ func fileOwner(info os.FileInfo) int {
 }
 
 // applyProject overlays the project file onto c atomically and returns its
-// instance entries and its [github] section, leaving the user's in place.
-func (c *Config) applyProject(raw []byte) ([]InstanceEntry, GitHubConfig, error) {
+// instance entries and its credential sections, leaving the user's in place.
+func (c *Config) applyProject(raw []byte) (ProjectSettings, error) {
 	probe := *c
-	// Detach the user's slice and section: the decoder writes into what it is given.
+	// Detach the user's slices and sections: the decoder writes into what it is given.
 	probe.Confluence.Instances = nil
 	probe.GitHub = GitHubConfig{}
+	probe.CodeHosts = nil
 	if err := toml.Unmarshal(raw, &probe); err != nil {
-		return nil, GitHubConfig{}, err
+		return ProjectSettings{}, err
 	}
-	project := probe.Confluence.Instances
-	projectGitHub := probe.GitHub
+	project := ProjectSettings{Instances: probe.Confluence.Instances, GitHub: probe.GitHub, CodeHosts: probe.CodeHosts}
 	probe.Confluence.Instances = c.Confluence.Instances
 	probe.GitHub = c.GitHub
+	probe.CodeHosts = c.CodeHosts
 	*c = probe
-	return project, projectGitHub, nil
+	return project, nil
 }
 
 // instanceAuth is the credential one instance entry supplies and the label that
