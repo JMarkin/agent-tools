@@ -16,6 +16,9 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
+// Version is set at build time with -ldflags; release provenance is part of the agent contract.
+var Version = "dev"
+
 // Execute runs jmdb with the process streams and returns its exit code.
 func Execute() int {
 	return ExecuteArgs(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -41,6 +44,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		Short:         "jmdb — Database CLI for AI agents",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       Version,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Help(); err != nil {
 				return err
