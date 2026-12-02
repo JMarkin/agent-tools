@@ -51,7 +51,8 @@ File (`blob`, `raw`):
 ```
 ````
 
-The info string is the language implied by the file name, or empty when unknown.
+The info string is the language implied by the file name, or empty when unknown. The closing
+fence follows the last byte: a file that already ends with a newline gets no extra blank line.
 
 Directory (`tree`):
 

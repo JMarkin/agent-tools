@@ -624,7 +624,7 @@ func (c *GitHubCredential) source() string {
 // github runs the repository path for a link of the family, reporting false
 // when the URL is not repository content.
 func (f *Fetcher) github(ctx context.Context, target *url.URL, o Options, start time.Time) (res Result, mode string, resp *client.Response, handled bool, err error) {
-	if (o.Method != "" && o.Method != http.MethodGet) || len(o.Body) > 0 {
+	if (o.Method != "" && o.Method != http.MethodGet) || len(o.Body) > 0 || o.RawHTML {
 		return Result{}, "", nil, false, nil
 	}
 	family, ok := f.githubFamilyOf(target, o.GitHub)

@@ -125,10 +125,10 @@ func fileDocument(link GitHubLink, rev ResolvedRevision, filePath string, body [
 // fenceFile wraps file bytes in a fence long enough to hold their own fences.
 func fenceFile(filePath, body string) string {
 	fence := strings.Repeat("`", maxFence(body)+1)
-	if fence == "" {
-		fence = "```"
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
 	}
-	return fence + languageOf(filePath) + "\n" + body + "\n" + fence
+	return fence + languageOf(filePath) + "\n" + body + fence
 }
 
 // maxFence returns the longest backtick run in a body, capped so a pathological

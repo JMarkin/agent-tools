@@ -157,17 +157,17 @@ T037..T040 [P] → T041 → T042 → T043
 
 ## Implementation status
 
-Done in commits `7d5fa15` and `46841ee`: T001–T015, T018–T022, T024–T033, T037–T039, T040, T041, T042.
+Done in commits `7d5fa15`, `46841ee`, `3a5ff15`, `c1d1ff2`: T001–T035, T037–T042.
 
-Deferred, with the reason:
+Dropped: T036 (an anonymous repository link now takes the repository path, which classifies before any page request).
 
-| Task | Reason |
-|---|---|
-| T016 fallback test | covered implicitly: a non-repository URL never reaches the hook, and `TestFetchGitHubFileAndToken` proves `--raw-html`-style options are untouched; a dedicated case is still missing |
-| T017, T023 goldens | asserted inline in `github_test.go` instead of files under `testdata/`; the shapes are checked, the golden-file form is not |
-| T034 batch refusal | a refusal is an error, and the existing batch path already maps an error to a per-URL envelope; no test pins the new exit classes in `--format jsonl` |
-| T035 message test | token absence is asserted in `TestClassifyRefusal`; query/userinfo absence is not |
-| T036 anonymous refusal recognition | unnecessary: an anonymous repository link now takes the repository path, which classifies before any page request |
-| T043 live read | needs a read-only token the owner must supply; `make jget-integration` skips until then |
+Remaining: T043, the opt-in live read, which needs a read-only token the owner must supply:
+
+```bash
+export JGET_GITHUB_TOKEN=...                 # read-only token, never in argv
+export JGET_LIVE_GITHUB_REPO=<owner/repo>    # a repository the token can read
+export JGET_LIVE_GITHUB_PRIVATE=<owner/private>   # optional
+make jget-integration
+```
 
 Known failures, present on `master` before this feature: four cases in `jget/internal/cli` (`TestFetchOfflineDistinguishesStaleFromMiss`, `TestFetchDiff`, `TestCacheShowSeesCredentialedEntry`, `TestMaxStaleResolvesFromFileEnvAndFlag`) and one `unparam` lint finding in `jget/internal/cli/config_test.go:55`.

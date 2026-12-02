@@ -92,6 +92,28 @@ func (a *app) githubCredential() (*fetch.GitHubCredential, error) {
 	return nil, nil
 }
 
+// githubCredentialFor returns the credential that answers for this URL, or nil
+// when the token belongs to another deployment or the URL is not repository
+// content: an anonymous read must not claim a credential it never sent.
+func (a *app) githubCredentialFor(rawURL string) (*fetch.GitHubCredential, error) {
+	gh, err := a.githubCredential()
+	if err != nil {
+		return nil, err
+	}
+	if gh == nil || !fetch.GitHubApplies(rawURL, gh) {
+		return nil, nil
+	}
+	return gh, nil
+}
+
+// credentialSource names the credential that answered, never its value.
+func credentialSource(page string, gh *fetch.GitHubCredential) string {
+	if gh != nil && gh.Token != "" {
+		return gh.Source
+	}
+	return page
+}
+
 // firstEnvToken returns the first GitHub token the environment names, with the
 // variable that supplied it.
 func firstEnvToken() (token, source string) {

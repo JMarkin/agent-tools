@@ -402,8 +402,8 @@ func TestReadFileIsVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readRepository: %v", err)
 	}
-	if doc.Markdown != "```go\n"+body+"\n```" {
-		t.Fatalf("markdown = %q, want one fenced go block", doc.Markdown)
+	if doc.Markdown != "```go\n"+body+"```" {
+		t.Fatalf("markdown = %q, want one fenced go block around the bytes", doc.Markdown)
 	}
 	if string(doc.SourceMarkup) != body {
 		t.Fatal("the guard must read the file bytes")
