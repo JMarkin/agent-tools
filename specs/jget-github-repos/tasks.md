@@ -161,7 +161,9 @@ Done in commits `7d5fa15`, `46841ee`, `3a5ff15`, `c1d1ff2`: T001–T035, T037–
 
 Dropped: T036 (an anonymous repository link now takes the repository path, which classifies before any page request).
 
-Remaining: T043, the opt-in live read, which needs a read-only token the owner must supply:
+Remaining: none. T043 closed on 2025-12-02 with a classic token carrying the `repo`
+scope; results in `live-check.md`, and `jget/docs/config.md` documents the 404 a
+fine-grained token gets on a repository it does not select.
 
 ```bash
 export JGET_GITHUB_TOKEN=...                       # read-only token, never in argv
