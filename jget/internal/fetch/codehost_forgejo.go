@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -156,6 +157,10 @@ func (r forgejoRead) resolve(ctx context.Context) (Revision, error) {
 	if len(r.link.RefPath) == 0 {
 		return r.defaultRevision(ctx)
 	}
+	// A link that carries a commit id needs no request at all.
+	if isCommitID(r.link.RefPath[0]) {
+		return Revision{Commit: r.link.RefPath[0], Ref: r.link.RefPath[0], Segments: 1}, nil
+	}
 	missing := notFoundf("%s has no ref %q", r.where(), strings.Join(r.link.RefPath, "/"))
 	for _, route := range forgejoRefRoutes {
 		for i := len(r.link.RefPath); i >= 1; i-- {
@@ -278,14 +283,14 @@ func (r forgejoRead) file(ctx context.Context, rev Revision, limit int64) (conte
 // tree reads a directory listing, or the file a directory link points at.
 func (r forgejoRead) tree(ctx context.Context, rev Revision, limit int64) (content.Document, *client.Response, error) {
 	dirPath := r.contentPath(rev)
-	entries, resp, err := r.contents(ctx, rev, dirPath)
+	listing, err := r.contents(ctx, rev, dirPath)
 	if err != nil {
-		return content.Document{}, resp, err
+		return content.Document{}, listing.resp, err
 	}
-	if kindOf(entries) == "file" {
+	if kindOf(listing.entries) == "file" {
 		return r.file(ctx, rev, limit)
 	}
-	return r.kindDocument(listingDocument(r.link, rev, dirPath, entries)), resp, nil
+	return r.kindDocument(withWarning(listingDocument(r.link, rev, dirPath, listing.entries), listing.warning)), listing.resp, nil
 }
 
 // root reads the repository metadata, its top-level listing and its README.
@@ -294,14 +299,23 @@ func (r forgejoRead) root(ctx context.Context, rev Revision, limit int64) (conte
 	if err != nil {
 		return content.Document{}, resp, err
 	}
-	entries, listingResp, err := r.contents(ctx, rev, "")
+	listing, err := r.contents(ctx, rev, "")
 	if err != nil {
-		return content.Document{}, listingResp, err
+		return content.Document{}, listing.resp, err
 	}
-	if listingResp != nil {
-		resp = listingResp
+	if listing.resp != nil {
+		resp = listing.resp
 	}
-	return r.kindDocument(rootDocument(r.link, rev, repo, entries, r.readREADME(ctx, rev, limit))), resp, nil
+	readme := r.readREADME(ctx, rev, limit)
+	return r.kindDocument(withWarning(rootDocument(r.link, rev, repo, listing.entries, readme), listing.warning)), resp, nil
+}
+
+// withWarning attaches the warning a partial listing deserves, if it has one.
+func withWarning(doc content.Document, warning string) content.Document {
+	if warning != "" {
+		doc.Warnings = append(doc.Warnings, warning)
+	}
+	return doc
 }
 
 // kindDocument replaces the renderer's GitHub identity with the kind this entry
@@ -320,25 +334,52 @@ func (r forgejoRead) repoMeta(ctx context.Context) (githubRepo, *client.Response
 		return githubRepo{}, nil, err
 	}
 	repo, err := decodeJSON[githubRepo](resp.Body)
-	return repo, resp, err
+	if err != nil {
+		return githubRepo{}, resp, errs.Wrap(errs.Unreadable, err, "%s: the repository record is unreadable", r.where())
+	}
+	return repo, resp, nil
 }
 
-// contents reads every page of one contents answer; a short page ends the listing.
-func (r forgejoRead) contents(ctx context.Context, rev Revision, dirPath string) ([]githubEntry, *client.Response, error) {
-	entries := make([]githubEntry, 0, forgejoPageSize)
-	var last *client.Response
+// contents reads every page of one directory listing: a declared total ends it on
+// a capped server, a short page is the fallback, and the page cap becomes a warning.
+func (r forgejoRead) contents(ctx context.Context, rev Revision, dirPath string) (forgejoListing, error) {
+	listing := forgejoListing{entries: make([]githubEntry, 0, forgejoPageSize)}
 	for page := 1; page <= forgejoMaxPages; page++ {
 		found, resp, err := r.contentsPage(ctx, rev, dirPath, page)
-		last = resp
+		listing.resp = resp
 		if err != nil {
-			return nil, resp, err
+			return listing, err
 		}
-		entries = append(entries, found...)
-		if len(found) < forgejoPageSize {
-			return entries, last, nil
+		listing.entries = append(listing.entries, found...)
+		total, declared := totalCount(resp)
+		if len(found) == 0 || (declared && len(listing.entries) >= total) || (!declared && len(found) < forgejoPageSize) {
+			return listing, nil
 		}
 	}
-	return entries, last, nil
+	listing.warning = fmt.Sprintf("%s: %s holds more than the %d page cap, so the listing is partial",
+		r.where(), displayPath(dirPath), forgejoMaxPages)
+	return listing, nil
+}
+
+// forgejoListing is one directory answer: every page read, the last response and
+// the warning a listing the page cap cut short deserves.
+type forgejoListing struct {
+	entries []githubEntry
+	resp    *client.Response
+	warning string
+}
+
+// totalCount reads the entry count an answer declares for the whole listing.
+func totalCount(resp *client.Response) (int, bool) {
+	raw := strings.TrimSpace(resp.Header.Get("X-Total-Count"))
+	if raw == "" {
+		return 0, false
+	}
+	total, err := strconv.Atoi(raw)
+	if err != nil || total < 0 {
+		return 0, false
+	}
+	return total, true
 }
 
 // contentsPage reads one page of a contents answer.
@@ -359,7 +400,10 @@ func (r forgejoRead) contentsPage(ctx context.Context, rev Revision, dirPath str
 		return nil, nil, err
 	}
 	entries, err := decodeContents(resp.Body)
-	return entries, resp, err
+	if err != nil {
+		return nil, resp, errs.Wrap(errs.Unreadable, err, "%s: %s answered no readable listing", r.where(), displayPath(dirPath))
+	}
+	return entries, resp, nil
 }
 
 // readREADME reads the first README the deployment serves. A README that cannot

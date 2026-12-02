@@ -122,6 +122,62 @@ func TestGitHubCredentialPrecedence(t *testing.T) {
 	}
 }
 
+// TestGitHubVendorTokenStaysOnItsHost covers F1: a GITHUB_TOKEN exported for
+// github.com never answers for a GHES deployment unless the environment itself
+// named that deployment, so a corporate host keeps its own file token.
+func TestGitHubVendorTokenStaysOnItsHost(t *testing.T) {
+	cases := []struct {
+		name    string
+		env     map[string]string
+		cfg     GitHubConfig
+		project GitHubConfig
+		want    string
+		source  string
+		host    string
+	}{
+		{
+			name: "a GHES section keeps its file token",
+			env:  map[string]string{"GITHUB_TOKEN": "env-generic"},
+			cfg:  GitHubConfig{Token: "file-token", Host: "ghe.example.com"},
+			want: "file-token", source: "[github]", host: "ghe.example.com",
+		},
+		{
+			name: "a GHES section without a token sends none",
+			env:  map[string]string{"GITHUB_TOKEN": "env-generic"},
+			cfg:  GitHubConfig{Host: "ghe.example.com"},
+			host: "ghe.example.com",
+		},
+		{
+			name: "github.com takes the vendor token",
+			env:  map[string]string{"GITHUB_TOKEN": "env-generic"},
+			cfg:  GitHubConfig{Token: "file-token"},
+			want: "env-generic", source: "env:GITHUB_TOKEN", host: "github.com",
+		},
+		{
+			name: "JGET_GITHUB_HOST pairs the vendor token with the deployment",
+			env:  map[string]string{"GITHUB_TOKEN": "env-generic", "JGET_GITHUB_HOST": "ghe.example.com"},
+			cfg:  GitHubConfig{Token: "file-token"},
+			want: "env-generic", source: "env:GITHUB_TOKEN", host: "ghe.example.com",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearGitHubEnv(t)
+			for key, value := range tc.env {
+				withEnv(t, key, value)
+			}
+			a := newTestApp(Config{GitHub: tc.cfg}, ProjectSettings{GitHub: tc.project})
+			entry, ok := githubResolved(t, a)
+			if !ok {
+				t.Fatal("want a resolved github entry")
+			}
+			if entry.Token != tc.want || entry.Source != tc.source || entry.Base != "https://"+tc.host {
+				t.Fatalf("entry = %+v, want token %q from %q for %q", entry, tc.want, tc.source, tc.host)
+			}
+		})
+	}
+}
+
 func TestGitHubCredentialAbsent(t *testing.T) {
 	clearGitHubEnv(t)
 	a := newTestApp(Config{}, ProjectSettings{})

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,10 @@ type Guard struct {
 	// origins are the code hosts the owner declared: writing one down is the
 	// explicit statement that its address may be private.
 	origins []origin
+	// peers records the address a declared origin answered on, so Control trusts a
+	// peer only after the guard asked for that declared name itself.
+	mu    sync.Mutex
+	peers map[string]struct{}
 }
 
 // origin is one declared code-host origin, split so a check stays a compare.
@@ -125,15 +130,22 @@ func (g *Guard) CheckURL(ctx context.Context, u *url.URL) error {
 	if host == "" {
 		return errs.New(errs.Usage, "no host in %q", u.String())
 	}
-	if g.isDeclared(host, portOf(u.Port())) {
-		return nil
-	}
+	port := portOf(u.Port())
 	if ip := net.ParseIP(host); ip != nil {
+		if g.isDeclared(host, port) {
+			return nil
+		}
 		return g.Check(ip)
 	}
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return errs.Wrap(errs.Network, err, "resolve %s", host)
+	}
+	if g.isDeclared(host, port) {
+		// The impersonated transport dials on its own, so this lookup is the only
+		// place the guard sees the declared name; Control later matches its answer.
+		g.record(ips, port)
+		return nil
 	}
 	for _, ip := range ips {
 		if err := g.Check(ip.IP); err != nil {
@@ -158,7 +170,9 @@ func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn
 	if len(ips) == 0 {
 		return nil, errs.New(errs.Network, "no address for %s", host)
 	}
-	if !g.isDeclared(host, port) {
+	if g.isDeclared(host, port) {
+		g.record(ips, port)
+	} else {
 		for _, ip := range ips {
 			if err := g.Check(ip.IP); err != nil {
 				return nil, err
@@ -177,43 +191,37 @@ func (g *Guard) Control(_, address string, _ syscall.RawConn) error {
 		return errs.Wrap(errs.Network, err, "bad address %q", address)
 	}
 	ip := net.ParseIP(host)
-	if g.isDeclared(host, port) || g.declaredPeer(ip, port) {
+	if ip == nil {
+		return errs.New(errs.Network, "bad address %q", address)
+	}
+	if g.isDeclared(host, port) || g.recorded(net.JoinHostPort(ip.String(), port)) {
 		return nil
 	}
 	return g.Check(ip)
 }
 
-// declaredPeer proves a dialed address is one a declared origin answers on. The
-// name is gone by the time the peer is known, so an address the guard would
-// refuse is matched against what that origin currently resolves to.
-func (g *Guard) declaredPeer(ip net.IP, port string) bool {
-	if g == nil || ip == nil || len(g.origins) == 0 || g.Check(ip) == nil {
-		return false
+// record keeps the answers a declared origin gave, so Control can compare a peer
+// against them without resolving a name of its own.
+func (g *Guard) record(ips []net.IPAddr, port string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.peers == nil {
+		g.peers = make(map[string]struct{}, len(ips))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	for _, o := range g.origins {
-		if o.port == port && resolvesTo(ctx, o.host, ip) {
-			return true
+	for _, ip := range ips {
+		if ip.IP != nil {
+			g.peers[net.JoinHostPort(ip.IP.String(), port)] = struct{}{}
 		}
 	}
-	return false
 }
 
-// resolvesTo reports whether host currently resolves to ip. A literal host needs
-// no lookup: isDeclared already matched it.
-func resolvesTo(ctx context.Context, host string, ip net.IP) bool {
-	if net.ParseIP(host) != nil {
+// recorded reports whether the guard itself resolved a declared origin to address.
+func (g *Guard) recorded(address string) bool {
+	if g == nil {
 		return false
 	}
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return false
-	}
-	for _, addr := range addrs {
-		if addr.IP.Equal(ip) {
-			return true
-		}
-	}
-	return false
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.peers[address]
+	return ok
 }

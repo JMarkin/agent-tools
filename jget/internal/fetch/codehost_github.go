@@ -183,7 +183,7 @@ func (r githubRead) resolve(ctx context.Context) (Revision, error) {
 
 // defaultRevision resolves the repository's default branch to its commit.
 func (r githubRead) defaultRevision(ctx context.Context) (Revision, error) {
-	repo, err := readJSON[githubRepo](ctx, r.get, r.api(""), githubAccept)
+	repo, err := readJSON[githubRepo](ctx, r.get, KindGitHub, r.api(""), githubAccept)
 	if err != nil {
 		return Revision{}, err
 	}
@@ -191,7 +191,7 @@ func (r githubRead) defaultRevision(ctx context.Context) (Revision, error) {
 	if branch == "" {
 		return Revision{}, errs.New(errs.Unreadable, "%s names no default branch", r.where())
 	}
-	commit, err := readJSON[githubCommit](ctx, r.get, r.api("/commits/"+escapeSegment(branch)), githubAccept)
+	commit, err := readJSON[githubCommit](ctx, r.get, KindGitHub, r.api("/commits/"+escapeSegment(branch)), githubAccept)
 	if err != nil {
 		return Revision{}, err
 	}
@@ -211,7 +211,7 @@ func (r githubRead) resolveNamedRef(ctx context.Context) (Revision, error) {
 	}
 	for _, space := range spaces {
 		query := space + "/" + escapeSegment(names[0])
-		refs, err := readJSON[[]githubRef](ctx, r.get, r.api("/git/matching-refs/"+query), githubAccept)
+		refs, err := readJSON[[]githubRef](ctx, r.get, KindGitHub, r.api("/git/matching-refs/"+query), githubAccept)
 		if err != nil {
 			return Revision{}, err
 		}
@@ -227,7 +227,7 @@ func (r githubRead) resolveNamedRef(ctx context.Context) (Revision, error) {
 	}
 	// A short commit id is not a ref, so it needs the commit endpoint.
 	ref := strings.Join(names, "/")
-	commit, err := readJSON[githubCommit](ctx, r.get, r.api("/commits/"+escapeSegment(ref)), githubAccept)
+	commit, err := readJSON[githubCommit](ctx, r.get, KindGitHub, r.api("/commits/"+escapeSegment(ref)), githubAccept)
 	if err != nil || commit.SHA == "" {
 		return Revision{}, notFoundf("%s has no ref %q", r.where(), ref)
 	}
@@ -273,7 +273,7 @@ func (r githubRead) derefRef(ctx context.Context, ref githubRef) (string, error)
 	if ref.Object.Type != "tag" {
 		return ref.Object.SHA, nil
 	}
-	tag, err := readJSON[githubRef](ctx, r.get, r.api("/git/tags/"+escapeSegment(ref.Object.SHA)), githubAccept)
+	tag, err := readJSON[githubRef](ctx, r.get, KindGitHub, r.api("/git/tags/"+escapeSegment(ref.Object.SHA)), githubAccept)
 	if err != nil {
 		return "", err
 	}

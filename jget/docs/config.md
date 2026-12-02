@@ -322,8 +322,8 @@ permission. Every host that was not declared keeps the private-range refusal, so
 
 | Code | Meaning on this path |
 | --- | --- |
-| 4 | the repository, the ref or the path is absent, or invisible to this credential: `not found: <endpoint>, or not visible to credential <source>` |
-| 5 | the credential was rejected (`<kind> credential rejected by <endpoint>`), or is required |
+| 4 | the repository, the ref or the path is absent, or invisible to this credential: `not found: <endpoint>, or not visible to credential <source>`. A ref the repository does not carry names the repository and the ref: `gitlab: <project> has no ref "<ref>"` |
+| 5 | the credential was rejected (`<kind> credential rejected by <endpoint>`), or was never sent (`<kind> credential required by <endpoint>`) |
 | 6 | the quota is exhausted; the message carries the reset time the host's headers report |
 | 8 | the network, DNS, TLS or proxy failed |
 

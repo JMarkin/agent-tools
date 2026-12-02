@@ -296,7 +296,11 @@ func (r *Refusal) Error() string {
 		}
 		return message
 	case RefusalCredential:
-		return string(r.Kind) + " credential rejected by " + r.Endpoint + " (source: " + r.Source + ")"
+		verb := "rejected by"
+		if r.Source == anonymousSource {
+			verb = "required by"
+		}
+		return string(r.Kind) + " credential " + verb + " " + r.Endpoint + " (source: " + r.Source + ")"
 	case RefusalNotFound:
 		if r.Source == anonymousSource {
 			return "not found: " + r.Endpoint + " (may be private; the " + string(r.Kind) + " entry carries no token)"
@@ -413,19 +417,22 @@ func spent(h http.Header, name string) bool {
 	}
 }
 
-// resetTime reads the reset moment out of the quota headers.
+// resetTime reads the reset moment out of the quota headers, most precise first:
+// a retry delay the host computed, then the epoch GitLab or GitHub sends.
 func resetTime(h http.Header) time.Time {
-	if reset := strings.TrimSpace(h.Get("X-RateLimit-Reset")); reset != "" {
-		if secs, err := strconv.ParseInt(reset, 10, 64); err == nil && secs > 0 {
-			return time.Unix(secs, 0).UTC()
-		}
-	}
 	if retry := strings.TrimSpace(h.Get("Retry-After")); retry != "" {
 		if secs, err := strconv.Atoi(retry); err == nil && secs >= 0 {
 			return time.Now().UTC().Add(time.Duration(secs) * time.Second).Truncate(time.Second)
 		}
 		if at, err := http.ParseTime(retry); err == nil {
 			return at.UTC()
+		}
+	}
+	for _, name := range []string{"RateLimit-Reset", "X-RateLimit-Reset"} {
+		if reset := strings.TrimSpace(h.Get(name)); reset != "" {
+			if secs, err := strconv.ParseInt(reset, 10, 64); err == nil && secs > 0 {
+				return time.Unix(secs, 0).UTC()
+			}
 		}
 	}
 	return time.Time{}

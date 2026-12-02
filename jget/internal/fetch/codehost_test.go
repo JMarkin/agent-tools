@@ -1,8 +1,11 @@
 package fetch
 
 import (
+	"net/http"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestHostFor covers the registry: only a kind this build implements is a
@@ -26,6 +29,84 @@ func TestHostFor(t *testing.T) {
 	}
 	if header, value := h.Scheme("t0ken"); header != "Authorization" || value != "Bearer t0ken" {
 		t.Fatalf("scheme = %q %q, want Authorization Bearer", header, value)
+	}
+}
+
+// TestResetTimeQuotaHeaders covers the reset moment of a spent quota, which every
+// kind spells with its own header, and the order the read prefers them in.
+func TestResetTimeQuotaHeaders(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		header map[string]string
+		want   time.Time
+	}{
+		{
+			name:   "the gitlab rate limit reset carries unix seconds",
+			header: map[string]string{"RateLimit-Reset": "1700000000"},
+			want:   time.Unix(1700000000, 0).UTC(),
+		},
+		{
+			name:   "the gitlab header wins over the github one",
+			header: map[string]string{"RateLimit-Reset": "1700000000", "X-RateLimit-Reset": "1700000001"},
+			want:   time.Unix(1700000000, 0).UTC(),
+		},
+		{
+			name: "retry-after wins over both epoch headers",
+			header: map[string]string{
+				"Retry-After": "Tue, 14 Nov 2023 22:13:30 GMT", "RateLimit-Reset": "1700000000",
+				"X-RateLimit-Reset": "1700000001",
+			},
+			want: time.Date(2023, 11, 14, 22, 13, 30, 0, time.UTC),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{}
+			for name, value := range tc.header {
+				header.Set(name, value)
+			}
+			if got := resetTime(header); !got.Equal(tc.want) {
+				t.Fatalf("reset = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRefusalCredentialWording covers the contract's words: a host that demanded
+// a credential says required, one that turned a credential down says rejected.
+func TestRefusalCredentialWording(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		kind   Kind
+		source string
+		want   string
+	}{
+		{name: "anonymous 401 is a requirement", kind: KindGitLab, source: anonymousSource, want: "gitlab credential required by"},
+		{name: "token 401 is a rejection", kind: KindForgejo, source: "env:JGET_FORGEJO_TOKEN", want: "forgejo credential rejected by"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			refusal := &Refusal{
+				Class: RefusalCredential, Status: http.StatusUnauthorized,
+				Kind: tc.kind, Endpoint: "git.example.com/api/...", Source: tc.source,
+			}
+			message := refusal.Error()
+			if !strings.Contains(message, tc.want) {
+				t.Fatalf("message = %q, want %q", message, tc.want)
+			}
+			if !strings.Contains(message, "(source: "+tc.source+")") {
+				t.Fatalf("message = %q, want the source label", message)
+			}
+			other := "rejected"
+			if tc.source != anonymousSource {
+				other = "required"
+			}
+			if strings.Contains(message, other) {
+				t.Fatalf("message = %q, want no %q", message, other)
+			}
+		})
 	}
 }
 

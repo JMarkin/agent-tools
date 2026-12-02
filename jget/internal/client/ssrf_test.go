@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,9 +105,10 @@ func TestGuardDeclaredOriginIsReachable(t *testing.T) {
 	}
 }
 
-// TestGuardControlExemptsTheDeclaredPeer covers the impersonated transport, where
-// the dialer hands the guard an address and no name.
-func TestGuardControlExemptsTheDeclaredPeer(t *testing.T) {
+// TestGuardControlTrustsOnlyRecordedPeers covers the impersonated transport, where
+// the dialer hands the guard an address and no name: a peer passes only after the
+// guard itself resolved a declared origin to it.
+func TestGuardControlTrustsOnlyRecordedPeers(t *testing.T) {
 	t.Parallel()
 	guard := guardFor(t, "https://127.0.0.1:8443")
 	if err := guard.Control("tcp", "127.0.0.1:8443", nil); err != nil {
@@ -118,18 +120,38 @@ func TestGuardControlExemptsTheDeclaredPeer(t *testing.T) {
 	if err := guard.Control("tcp", "127.0.0.2:8443", nil); errs.CodeOf(err) != errs.Blocked {
 		t.Fatalf("undeclared host: err = %v, want blocked", err)
 	}
-
-	// A named declaration proves itself through the address it resolves to.
-	named := guardFor(t, "https://localhost:8443")
-	if err := named.Control("tcp", "127.0.0.1:8443", nil); err != nil {
-		t.Fatalf("peer of a declared name refused: %v", err)
-	}
-	if err := named.Control("tcp", "127.0.0.1:9443", nil); errs.CodeOf(err) != errs.Blocked {
-		t.Fatalf("peer on an undeclared port: err = %v, want blocked", err)
-	}
-	if err := named.Control("tcp", "not-an-address", nil); err == nil {
+	if err := guard.Control("tcp", "not-an-address", nil); err == nil {
 		t.Fatal("control accepted an unparsable peer")
 	}
+
+	// A declared name proves itself through the address the guard recorded while
+	// resolving that name, never through a fresh lookup at Control time.
+	named := guardFor(t, "https://localhost:8443")
+	if err := named.Control("tcp", "127.0.0.1:8443", nil); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("unrecorded peer of a declared name: err = %v, want blocked", err)
+	}
+	if err := named.CheckURL(context.Background(), mustURL(t, "https://localhost:8443/x")); err != nil {
+		t.Fatalf("declared name refused: %v", err)
+	}
+	if err := named.Control("tcp", "127.0.0.1:8443", nil); err != nil {
+		t.Fatalf("recorded peer of a declared name refused: %v", err)
+	}
+	if err := named.Control("tcp", "127.0.0.2:8443", nil); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("foreign peer on a recorded port: err = %v, want blocked", err)
+	}
+	if err := named.Control("tcp", "127.0.0.1:9443", nil); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("recorded peer on an undeclared port: err = %v, want blocked", err)
+	}
+}
+
+// mustURL parses a fixture URL or stops the test.
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %q: %v", raw, err)
+	}
+	return u
 }
 
 // TestGuardDialReachesTheDeclaredOrigin covers the plain transport, where the
@@ -162,5 +184,27 @@ func TestGuardDialReachesTheDeclaredOrigin(t *testing.T) {
 	}
 	if reached {
 		t.Fatal("the undeclared request reached the server")
+	}
+}
+
+// TestGuardDialRefusesAForeignNameForADeclaredAddress covers F2: a declaration
+// covers one name, so another name that resolves to the declared address is not
+// the declaration and keeps the private-range refusal.
+func TestGuardDialRefusesAForeignNameForADeclaredAddress(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer srv.Close()
+
+	client, err := New(Options{Timeout: time.Second, Guard: guardFor(t, srv.URL)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Get(context.Background(), srv.URL, nil); err != nil {
+		t.Fatalf("declared address refused: %v", err)
+	}
+
+	foreign := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+	if _, err := client.Get(context.Background(), foreign, nil); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("a foreign name for the declared address: err = %v, want blocked", err)
 	}
 }

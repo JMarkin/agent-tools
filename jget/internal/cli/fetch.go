@@ -497,6 +497,8 @@ func (a *app) renderCookies(cookies []*http.Cookie) []*http.Cookie {
 
 // guard builds the SSRF guard, trusting the origins the owner declared: a
 // [[code_hosts]] entry is the explicit statement that its address may be private.
+// The list holds only the entries the run resolved, so a silent configuration
+// exempts nothing.
 func (a *app) guard() (*client.Guard, error) {
 	guard, err := client.NewGuard(a.cfg.SSRFAllowPrivate, a.cfg.SSRFAllowlist)
 	if err != nil {

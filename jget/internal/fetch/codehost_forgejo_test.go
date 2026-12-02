@@ -39,6 +39,7 @@ type forgejoState struct {
 	commits  map[string]string   // short id -> commit
 	files    map[string]string   // path -> bytes
 	dirs     map[string][]string // path -> one contents body per page
+	total    int                 // when set, x-total-count of every contents answer
 	refuse   int                 // when set, every request answers this status
 	header   map[string]string   // headers of every refusal
 	seen     []string            // request URIs, in order
@@ -116,6 +117,9 @@ func (s *forgejoState) contents(w http.ResponseWriter, r *http.Request, path str
 	page, err := strconv.Atoi(r.URL.Query().Get("page"))
 	if err != nil || page < 1 {
 		page = 1
+	}
+	if s.total > 0 {
+		w.Header().Set("X-Total-Count", strconv.Itoa(s.total))
 	}
 	if page > len(pages) {
 		fmt.Fprint(w, "[]")
@@ -353,6 +357,102 @@ func TestForgejoListingFollowsEveryPage(t *testing.T) {
 	}
 	if pages := forgejoContentsRequests(state, "big"); pages != 2 {
 		t.Fatalf("contents requests = %d, want one per page and no more", pages)
+	}
+}
+
+// TestForgejoListingTrustsTotalCount covers a server that caps the page size below
+// the requested one: the declared total is what ends the listing.
+func TestForgejoListingTrustsTotalCount(t *testing.T) {
+	t.Parallel()
+	const total = 250
+	state := forgejoWidgets()
+	state.total = total
+	var pages []string
+	for start := 0; start < total; start += 20 {
+		names := make([]string, 0, 20)
+		for i := start; i < start+20 && i < total; i++ {
+			names = append(names, fmt.Sprintf("f%03d", i))
+		}
+		pages = append(pages, forgejoEntries(names...))
+	}
+	state.dirs["big"] = pages
+	srv, f, entry := forgejoFixture(t, KindForgejo, "", "anonymous", state)
+	doc, err := forgejoDocument(t, f, entry, srv.URL+"/acme/widgets/src/branch/main/big")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(doc.Markdown, "`f249`") {
+		t.Fatalf("listing misses the last entry of %d", total)
+	}
+	if !strings.Contains(doc.Markdown, "`f240`") || strings.Contains(doc.Markdown, "`f250`") {
+		t.Fatalf("listing is not exactly the declared %d entries", total)
+	}
+	if got := forgejoContentsRequests(state, "big"); got != len(pages) {
+		t.Fatalf("contents requests = %d, want one per page of %d", got, len(pages))
+	}
+	if len(doc.Warnings) != 0 {
+		t.Fatalf("warnings = %v, want none for a complete listing", doc.Warnings)
+	}
+}
+
+// TestForgejoListingCapWarns covers a listing the page cap cuts short: the
+// document says so instead of answering a partial listing quietly.
+func TestForgejoListingCapWarns(t *testing.T) {
+	t.Parallel()
+	state := forgejoWidgets()
+	names := make([]string, 0, forgejoPageSize)
+	for i := range forgejoPageSize {
+		names = append(names, fmt.Sprintf("f%03d", i))
+	}
+	pages := make([]string, forgejoMaxPages)
+	for i := range pages {
+		pages[i] = forgejoEntries(names...)
+	}
+	state.dirs["huge"] = pages
+	srv, f, entry := forgejoFixture(t, KindForgejo, "", "anonymous", state)
+	doc, err := forgejoDocument(t, f, entry, srv.URL+"/acme/widgets/src/branch/main/huge")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got := forgejoContentsRequests(state, "huge"); got != forgejoMaxPages {
+		t.Fatalf("contents requests = %d, want the %d page cap", got, forgejoMaxPages)
+	}
+	if !strings.Contains(strings.Join(doc.Warnings, " "), "page cap") {
+		t.Fatalf("warnings = %v, want the page cap notice", doc.Warnings)
+	}
+}
+
+// TestForgejoCommitIDNeedsOneRequest covers the shortcut: a link that carries a
+// full commit id resolves without asking any route about the ref.
+func TestForgejoCommitIDNeedsOneRequest(t *testing.T) {
+	t.Parallel()
+	state := forgejoWidgets()
+	srv, f, entry := forgejoFixture(t, KindForgejo, "", "anonymous", state)
+	doc, err := forgejoDocument(t, f, entry, srv.URL+"/acme/widgets/src/commit/"+forgejoSHA+"/cmd")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if doc.Meta["commit"] != forgejoSHA {
+		t.Fatalf("commit = %q, want the commit the link named", doc.Meta["commit"])
+	}
+	if len(state.seen) != 1 || !forgejoSaw(state, "/api/v1/repos/acme/widgets/contents/cmd?limit=50&page=1&ref="+forgejoSHA) {
+		t.Fatalf("requests = %v, want one contents request at the named commit", state.seen)
+	}
+}
+
+// TestForgejoBrokenJSONNamesItsKind covers the body an interface answers with the
+// wrong content: the message names forgejo, the kind the entry declared.
+func TestForgejoBrokenJSONNamesItsKind(t *testing.T) {
+	t.Parallel()
+	state := forgejoWidgets()
+	state.record = "{"
+	srv, f, entry := forgejoFixture(t, KindForgejo, "", "anonymous", state)
+	_, err := forgejoDocument(t, f, entry, srv.URL+"/acme/widgets")
+	if errs.CodeOf(err) != errs.Unreadable {
+		t.Fatalf("code = %v, want unreadable (%v)", errs.CodeOf(err), err)
+	}
+	if !strings.Contains(err.Error(), "forgejo") || strings.Contains(err.Error(), "github") {
+		t.Fatalf("message = %q, want forgejo and no github", err)
 	}
 }
 

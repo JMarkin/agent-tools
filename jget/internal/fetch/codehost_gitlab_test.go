@@ -232,6 +232,27 @@ func TestParseGitLabRepo(t *testing.T) {
 		{name: "trailing slash", url: "https://gitlab.test/group/proj/-/tree/main/docs/", project: "group/proj", shape: ShapeTree, refPath: "main/docs", ok: true},
 		{name: "line anchor keeps the file whole", url: "https://gitlab.test/group/proj/-/blob/main/a.md#L10-L20", project: "group/proj", shape: ShapeFile, refPath: "main/a.md", anchor: "L10-L20", ok: true},
 		{name: "issues are pages", url: "https://gitlab.test/group/proj/-/issues/12"},
+		{name: "a markerless issue is a page", url: "https://gitlab.test/group/proj/issues/12"},
+		{name: "a markerless issue list is a page", url: "https://gitlab.test/group/proj/issues"},
+		{name: "markerless merge requests are pages", url: "https://gitlab.test/group/proj/merge_requests/7"},
+		{name: "markerless wikis are pages", url: "https://gitlab.test/group/proj/wikis/home"},
+		{name: "markerless commits are pages", url: "https://gitlab.test/group/proj/commits/main"},
+		{name: "markerless tags are pages", url: "https://gitlab.test/group/proj/tags/v1.0"},
+		{name: "markerless activity is a page", url: "https://gitlab.test/group/proj/activity"},
+		{name: "markerless snippets are pages", url: "https://gitlab.test/group/proj/snippets/3"},
+		{name: "markerless boards are pages", url: "https://gitlab.test/group/proj/boards/1"},
+		{name: "markerless pipelines are pages", url: "https://gitlab.test/group/proj/pipelines"},
+		{name: "markerless releases are pages", url: "https://gitlab.test/group/proj/releases"},
+		{name: "markerless branches are pages", url: "https://gitlab.test/group/proj/branches"},
+		{name: "markerless settings are pages", url: "https://gitlab.test/group/proj/settings/ci_cd"},
+		{name: "a subgroup page is a page", url: "https://gitlab.test/group/sub/proj/issues/12"},
+		{name: "explore is a site namespace", url: "https://gitlab.test/explore/projects"},
+		{name: "users is a site namespace", url: "https://gitlab.test/users/alice"},
+		{name: "groups is a site namespace", url: "https://gitlab.test/groups/team/proj"},
+		{name: "admin is a site namespace", url: "https://gitlab.test/admin/users"},
+		{name: "dashboard is a site namespace", url: "https://gitlab.test/dashboard/projects"},
+		{name: "help is a site namespace", url: "https://gitlab.test/help/user/index"},
+		{name: "a clone url of a subgroup is a page", url: "https://gitlab.test/group/sub/proj.git"},
 		{name: "merge requests are pages", url: "https://gitlab.test/group/proj/-/merge_requests/7"},
 		{name: "wikis are pages", url: "https://gitlab.test/group/proj/-/wikis/home"},
 		{name: "commits are pages", url: "https://gitlab.test/group/proj/-/commits/main"},
@@ -379,6 +400,21 @@ func TestResolveGitLabEncodesTheProject(t *testing.T) {
 	}
 	if !strings.Contains(site.calls[len(site.calls)-1], "/projects/group%2Fsub%2Fproj/repository/commits/main") {
 		t.Fatalf("calls = %v, want one encoded subgroup project", site.calls)
+	}
+}
+
+// TestGitLabBrokenJSONNamesItsKind covers the body an interface answers with the
+// wrong content: the message names gitlab, the kind the entry declared.
+func TestGitLabBrokenJSONNamesItsKind(t *testing.T) {
+	t.Parallel()
+	site := gitlabFixture()
+	site.projects["group/proj"] = "{"
+	_, err := gitlabReadFixture(t, site, "https://gitlab.test/group/proj/-", 1<<20)
+	if errs.CodeOf(err) != errs.Unreadable {
+		t.Fatalf("code = %v, want unreadable (%v)", errs.CodeOf(err), err)
+	}
+	if !strings.Contains(err.Error(), "gitlab") || strings.Contains(err.Error(), "github") {
+		t.Fatalf("message = %q, want gitlab and no github", err)
 	}
 }
 
@@ -686,7 +722,7 @@ func TestGitLabRefusals(t *testing.T) {
 			name: "quota exhausted", status: http.StatusTooManyRequests,
 			header: map[string]string{"RateLimit-Remaining": "0", "RateLimit-Reset": "1700000000"},
 			source: "JGET_WORK_TOKEN", class: RefusalQuota, code: errs.Busy,
-			want: []string{"quota exhausted", "JGET_WORK_TOKEN"},
+			want: []string{"quota exhausted", "JGET_WORK_TOKEN", "resets at 2023-11-14T22:13:20Z"},
 		},
 		{
 			name: "quota with a retry-after reset", status: http.StatusTooManyRequests,

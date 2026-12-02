@@ -45,8 +45,9 @@ type githubEntry struct {
 	Size int64  `json:"size"`
 }
 
-// readJSON performs one interface request and decodes its body.
-func readJSON[T any](ctx context.Context, get Get, raw, accept string) (T, error) {
+// readJSON performs one interface request and decodes its body, naming the kind
+// that answered so a broken body never blames a sibling kind.
+func readJSON[T any](ctx context.Context, get Get, kind Kind, raw, accept string) (T, error) {
 	var zero T
 	u := parseURL(raw)
 	resp, err := get(ctx, u, accept)
@@ -55,7 +56,7 @@ func readJSON[T any](ctx context.Context, get Get, raw, accept string) (T, error
 	}
 	value, err := decodeJSON[T](resp.Body)
 	if err != nil {
-		return zero, errs.Wrap(errs.Unreadable, err, "github: %s answered no readable JSON", shapeOf(u))
+		return zero, errs.Wrap(errs.Unreadable, err, "%s: %s answered no readable JSON", kind, shapeOf(u))
 	}
 	return value, nil
 }

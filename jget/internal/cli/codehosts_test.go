@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,9 +57,9 @@ func entryAt(t *testing.T, entries []fetch.Entry, base string) fetch.Entry {
 }
 
 // warnApp builds an app whose warnings the test can read.
-func warnApp(cfg Config, project ProjectSettings) (*app, *bytes.Buffer) {
+func warnApp(cfg Config) (*app, *bytes.Buffer) {
 	var errOut bytes.Buffer
-	a := &app{cfg: cfg, project: project, out: io.Discard, errOut: &errOut}
+	a := &app{cfg: cfg, out: io.Discard, errOut: &errOut}
 	a.bindDiagnostics()
 	return a, &errOut
 }
@@ -172,24 +173,127 @@ func TestCodeHostCredentialPrecedence(t *testing.T) {
 	}
 }
 
-// TestCodeHostsAreAnonymousByDefault covers FR-006: an undeclared token means an
-// anonymous read on the one host the previous release already read.
-func TestCodeHostsAreAnonymousByDefault(t *testing.T) {
+// TestEmptyConfigDeclaresNothing covers F6 and F14: a silent configuration
+// resolves no entry and exempts nothing, and the fetcher keeps its anonymous
+// github.com default (codeHostEntries synthesizes it when the list is empty).
+func TestEmptyConfigDeclaresNothing(t *testing.T) {
 	clearTokenEnv(t)
 	a := newTestApp(Config{}, ProjectSettings{})
 	entries, err := a.codeHosts()
 	if err != nil {
 		t.Fatalf("codeHosts: %v", err)
 	}
+	if len(entries) != 0 {
+		t.Fatalf("entries = %d, want none: the fetcher supplies the anonymous github.com default", len(entries))
+	}
+	got, err := a.codeHostEntryFor("https://github.com/acme/widgets")
+	if err != nil {
+		t.Fatalf("codeHostEntryFor: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("an empty config claims the credential %q for github.com", got.Source)
+	}
+}
+
+// TestEmptyConfigExemptsNoPrivateAddress covers F14: the guard trusts only the
+// origins the run actually resolved, and an empty config resolves none.
+func TestEmptyConfigExemptsNoPrivateAddress(t *testing.T) {
+	clearTokenEnv(t)
+	a := newTestApp(Config{}, ProjectSettings{})
+	guard, err := a.guard()
+	if err != nil {
+		t.Fatalf("guard: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	if err := guard.CheckURL(context.Background(), mustParseURL(t, srv.URL)); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("empty config exempted %s: err = %v, want blocked", srv.URL, err)
+	}
+	if err := guard.Check(net.ParseIP("10.1.2.3")); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("empty config exempted a private address: err = %v, want blocked", err)
+	}
+}
+
+// TestDeclaredGitHubOriginIsNoDuplicate covers F6: a github.com entry written in
+// code_hosts is not shadowed by a silent [github] section.
+func TestDeclaredGitHubOriginIsNoDuplicate(t *testing.T) {
+	clearTokenEnv(t)
+	a, errOut := warnApp(Config{CodeHosts: []CodeHostEntry{
+		{Kind: "github", URL: "https://github.com", Token: "declared"},
+	}})
+	entries, err := a.codeHosts()
+	if err != nil {
+		t.Fatalf("codeHosts: %v", err)
+	}
 	if len(entries) != 1 {
-		t.Fatalf("entries = %d, want the one github.com entry", len(entries))
+		t.Fatalf("entries = %d, want the one declared entry", len(entries))
 	}
-	got := entries[0]
-	if got.Kind != fetch.KindGitHub || got.Base != "https://github.com" {
-		t.Fatalf("entry = %s/%s, want github on https://github.com", got.Kind, got.Base)
+	got := entryAt(t, entries, "https://github.com")
+	if got.Token != "declared" || got.Source != "user" {
+		t.Fatalf("entry: token %s from %q, want the declared token", tokenID(got.Token), got.Source)
 	}
-	if got.Token != "" || got.Source != "" {
-		t.Fatalf("entry claims the credential %q", got.Source)
+	if warnings := errOut.String(); strings.Contains(warnings, "declared more than once") {
+		t.Fatalf("a silent section shadowed the declaration:\n%s", warnings)
+	}
+}
+
+// TestKindTokenRefusesToAnswerForTwoDeployments covers F9 and FR-007: one
+// variable cannot carry the token of two deployments, so it answers for neither
+// and the run says which kind it ignored.
+func TestKindTokenRefusesToAnswerForTwoDeployments(t *testing.T) {
+	clearTokenEnv(t)
+	withEnv(t, "JGET_GITLAB_TOKEN", "kind-token")
+	a, errOut := warnApp(Config{CodeHosts: []CodeHostEntry{
+		{Kind: "gitlab", URL: "https://a.example.com"},
+		{Kind: "gitlab", URL: "https://b.example.com"},
+	}})
+	entries, err := a.codeHosts()
+	if err != nil {
+		t.Fatalf("codeHosts: %v", err)
+	}
+	for _, base := range []string{"https://a.example.com", "https://b.example.com"} {
+		if got := entryAt(t, entries, base); got.Token != "" || got.Source != "" {
+			t.Fatalf("%s carries token %s from %q, want none", base, tokenID(got.Token), got.Source)
+		}
+	}
+	warnings := errOut.String()
+	if got := strings.Count(warnings, "JGET_GITLAB_TOKEN"); got != 1 {
+		t.Fatalf("warnings naming the variable = %d, want one:\n%s", got, warnings)
+	}
+	if !strings.Contains(warnings, "gitlab") {
+		t.Fatalf("warning does not name the kind:\n%s", warnings)
+	}
+	if strings.Contains(warnings, "kind-token") {
+		t.Fatalf("the warning leaked the token:\n%s", warnings)
+	}
+}
+
+// TestNamedTokensAnswerForTwoDeployments covers F9: a name is what lets two
+// deployments of one kind carry their own secrets.
+func TestNamedTokensAnswerForTwoDeployments(t *testing.T) {
+	clearTokenEnv(t)
+	withEnv(t, "JGET_A_TOKEN", "token-a")
+	withEnv(t, "JGET_B_TOKEN", "token-b")
+	a, errOut := warnApp(Config{CodeHosts: []CodeHostEntry{
+		{Kind: "gitlab", URL: "https://a.example.com", Name: "a"},
+		{Kind: "gitlab", URL: "https://b.example.com", Name: "b"},
+	}})
+	entries, err := a.codeHosts()
+	if err != nil {
+		t.Fatalf("codeHosts: %v", err)
+	}
+	for base, want := range map[string]struct{ token, source string }{
+		"https://a.example.com": {token: "token-a", source: "env:JGET_A_TOKEN"},
+		"https://b.example.com": {token: "token-b", source: "env:JGET_B_TOKEN"},
+	} {
+		got := entryAt(t, entries, base)
+		if got.Token != want.token || got.Source != want.source {
+			t.Fatalf("%s: token %s from %q, want token %s from %q",
+				base, tokenID(got.Token), got.Source, tokenID(want.token), want.source)
+		}
+	}
+	if warnings := errOut.String(); warnings != "" {
+		t.Fatalf("named entries warned:\n%s", warnings)
 	}
 }
 
@@ -312,13 +416,13 @@ func TestCodeHostDuplicateOriginWarnsOnce(t *testing.T) {
 	a, errOut := warnApp(Config{CodeHosts: []CodeHostEntry{
 		{Kind: "gitlab", URL: "https://gitlab.example.com", Token: "winner-sentinel"},
 		{Kind: "gitlab", URL: "https://gitlab.example.com", Token: "loser-sentinel"},
-	}}, ProjectSettings{})
+	}})
 	entries, err := a.codeHosts()
 	if err != nil {
 		t.Fatalf("codeHosts: %v", err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("entries = %d, want the anonymous github entry and one gitlab entry", len(entries))
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d, want the one gitlab entry", len(entries))
 	}
 	got := entryAt(t, entries, "https://gitlab.example.com")
 	if got.Token != "winner-sentinel" {
@@ -398,29 +502,26 @@ func TestCodeHostsRejectBadProjectEntry(t *testing.T) {
 }
 
 // TestCodeHostEntryFor covers FR-006: only the entry of the URL's own host
-// answers, and a page URL is answered by no entry at all.
+// answers. A github.com URL is answered by no entry once nothing declares it, so
+// the read stays anonymous.
 func TestCodeHostEntryFor(t *testing.T) {
 	clearTokenEnv(t)
 	withEnv(t, "JGET_WORK_TOKEN", "work-token")
 	a := newTestApp(Config{CodeHosts: []CodeHostEntry{
 		{Kind: "github", URL: "https://ghe.example.com", Name: "work"},
 	}}, ProjectSettings{})
-	cases := []struct {
-		url    string
-		closed bool
-	}{
-		{url: "https://github.com/acme/widgets/blob/main/a.md"},
-		{url: "https://github.com/acme/widgets"},
-		{url: "https://github.com/acme/widgets/issues/1", closed: true},
-		{url: "https://example.com/acme/widgets/blob/main/a.md", closed: true},
-	}
-	for _, tc := range cases {
-		got, err := a.codeHostEntryFor(tc.url)
+	for _, raw := range []string{
+		"https://github.com/acme/widgets/blob/main/a.md",
+		"https://github.com/acme/widgets",
+		"https://github.com/acme/widgets/issues/1",
+		"https://example.com/acme/widgets/blob/main/a.md",
+	} {
+		got, err := a.codeHostEntryFor(raw)
 		if err != nil {
-			t.Fatalf("codeHostEntryFor(%q): %v", tc.url, err)
+			t.Fatalf("codeHostEntryFor(%q): %v", raw, err)
 		}
-		if (got == nil) != tc.closed {
-			t.Fatalf("%s: answered = %v, want %v", tc.url, got != nil, !tc.closed)
+		if got != nil {
+			t.Fatalf("%s is answered by %s, want no entry", raw, got.Base)
 		}
 	}
 	got, err := a.codeHostEntryFor("https://ghe.example.com/acme/widgets/blob/main/a.md")

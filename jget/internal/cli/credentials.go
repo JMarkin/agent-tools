@@ -100,8 +100,9 @@ func (a *app) settingsAuth(rawURL string) (instanceAuth, bool) {
 }
 
 // codeHosts resolves every declared entry's token and returns the entries a run
-// may use, the [github] compatibility entry first. One resolution per run keeps a
-// repeated origin to one warning.
+// may use, the [github] compatibility entry first. An empty list means nothing was
+// declared: the fetcher then keeps its anonymous github.com default. One
+// resolution per run keeps a repeated origin to one warning.
 func (a *app) codeHosts() ([]fetch.Entry, error) {
 	a.hostsOnce.Do(func() { a.hosts, a.hostsErr = a.resolveCodeHosts() })
 	return a.hosts, a.hostsErr
@@ -125,23 +126,54 @@ func (a *app) resolveCodeHosts() ([]fetch.Entry, error) {
 		first[key] = decl
 		kept = append(kept, decl)
 	}
+	ambiguous := a.ambiguousKinds(kept)
 	out := make([]fetch.Entry, 0, len(kept))
 	for _, decl := range kept {
 		// The dropped duplicates still answer for a token: a project entry that
 		// names a host and a user entry that carries its secret is one deployment.
-		out = append(out, resolveCodeHost(decl, decls))
+		out = append(out, resolveCodeHost(decl, decls, ambiguous))
 	}
 	return out, nil
 }
 
-// codeHostDecls reads the declarations in precedence order: the [github] section
-// first, then the project file's entries, then the user's.
-func (a *app) codeHostDecls() ([]codeHostDecl, error) {
-	compat, err := a.githubEntry()
-	if err != nil {
-		return nil, err
+// ambiguousKinds names the kinds with more than one declared deployment. The
+// kind variable would hand one secret to all of them, which FR-007 forbids, so
+// each entry needs a name; the run says once which kind it skipped.
+func (a *app) ambiguousKinds(kept []codeHostDecl) map[fetch.Kind]bool {
+	counts := make(map[fetch.Kind]int, len(kept))
+	for _, decl := range kept {
+		counts[decl.entry.Kind]++
 	}
-	decls := []codeHostDecl{{entry: compat, origin: credCompat, label: "the [github] section", compat: true}}
+	ambiguous := make(map[fetch.Kind]bool)
+	for _, decl := range kept {
+		kind := decl.entry.Kind
+		if counts[kind] < 2 || ambiguous[kind] {
+			continue
+		}
+		ambiguous[kind] = true
+		variable := libconfig.EnvName(Tool, string(kind), "TOKEN")
+		if strings.TrimSpace(os.Getenv(variable)) == "" {
+			continue
+		}
+		a.diag.Notice("warn", "%s is ignored: %d %s code hosts are declared, so each entry needs a name",
+			variable, counts[kind], kind)
+	}
+	return ambiguous
+}
+
+// codeHostDecls reads the declarations in precedence order: the [github] section
+// first, then the project file's entries, then the user's. A silent section is no
+// declaration and stays out, so it cannot shadow or shadow-warn a github.com
+// entry written in code_hosts.
+func (a *app) codeHostDecls() ([]codeHostDecl, error) {
+	decls := make([]codeHostDecl, 0, 1+len(a.project.CodeHosts)+len(a.cfg.CodeHosts))
+	if a.compatDeclared() {
+		compat, err := a.githubEntry()
+		if err != nil {
+			return nil, err
+		}
+		decls = append(decls, codeHostDecl{entry: compat, origin: credCompat, label: "the [github] section", compat: true})
+	}
 	for _, group := range []struct {
 		entries []CodeHostEntry
 		origin  string
@@ -160,6 +192,22 @@ func (a *app) codeHostDecls() ([]codeHostDecl, error) {
 		}
 	}
 	return decls, nil
+}
+
+// compatDeclared reports whether the previous release's section or variables say
+// anything: a token, a host, or the environment that pairs them.
+func (a *app) compatDeclared() bool {
+	for _, section := range []GitHubConfig{a.project.GitHub, a.cfg.GitHub} {
+		if strings.TrimSpace(section.Token) != "" || strings.TrimSpace(section.Host) != "" {
+			return true
+		}
+	}
+	for _, key := range []string{"JGET_GITHUB_HOST", "JGET_GITHUB_TOKEN", "GITHUB_TOKEN"} {
+		if strings.TrimSpace(os.Getenv(key)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // githubEntry reads the previous release's section as one github entry, whose
@@ -218,9 +266,9 @@ func (a *app) githubHost() (string, error) {
 // resolveCodeHost fills one declaration's token and source label, in the
 // documented order: named variable, kind variable, the vendor's own variable,
 // then a token the project or the user file declares for the same kind and origin.
-func resolveCodeHost(decl codeHostDecl, decls []codeHostDecl) fetch.Entry {
+func resolveCodeHost(decl codeHostDecl, decls []codeHostDecl, ambiguous map[fetch.Kind]bool) fetch.Entry {
 	entry := decl.entry
-	if token, source := declaredEnv(decl); token != "" {
+	if token, source := declaredEnv(decl, ambiguous); token != "" {
 		entry.Token, entry.Source = token, source
 		return entry
 	}
@@ -249,13 +297,16 @@ func declaredToken(entry fetch.Entry, label string, decls []codeHostDecl) (strin
 }
 
 // declaredEnv returns the token an environment variable names for a declaration,
-// with the variable that supplied it.
-func declaredEnv(decl codeHostDecl) (token, source string) {
+// with the variable that supplied it. An ambiguous kind variable answers for no
+// entry at all.
+func declaredEnv(decl codeHostDecl, ambiguous map[fetch.Kind]bool) (token, source string) {
 	names := make([]string, 0, 3)
 	if decl.entry.Name != "" {
 		names = append(names, libconfig.EnvName(Tool, decl.entry.Name, "TOKEN"))
 	}
-	names = append(names, libconfig.EnvName(Tool, string(decl.entry.Kind), "TOKEN"))
+	if !ambiguous[decl.entry.Kind] {
+		names = append(names, libconfig.EnvName(Tool, string(decl.entry.Kind), "TOKEN"))
+	}
 	if variable := vendorVariable(decl); variable != "" {
 		names = append(names, variable)
 	}
@@ -268,17 +319,21 @@ func declaredEnv(decl codeHostDecl) (token, source string) {
 }
 
 // vendorVariable names the vendor's own variable of a declaration. A self-hosted
-// deployment has none; the [github] section of the previous release is a
-// declaration of its deployment, so its variable answers whatever the host.
+// deployment has none unless the environment paired the variable with its host
+// through JGET_<KIND>_HOST, so a GITHUB_TOKEN exported for github.com never
+// answers for a corporate GHES host.
 func vendorVariable(decl codeHostDecl) string {
 	known, ok := vendors[decl.entry.Kind]
 	if !ok {
 		return ""
 	}
-	if !decl.compat && baseHost(decl.entry.Base) != known.host {
-		return ""
+	if baseHost(decl.entry.Base) == known.host {
+		return known.variable
 	}
-	return known.variable
+	if decl.compat && strings.TrimSpace(os.Getenv(libconfig.EnvName(Tool, string(decl.entry.Kind), "HOST"))) != "" {
+		return known.variable
+	}
+	return ""
 }
 
 // baseHost strips the scheme from an entry base.

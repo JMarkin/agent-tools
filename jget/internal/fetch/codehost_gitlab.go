@@ -23,6 +23,17 @@ const maxGitLabParts int64 = 8 << 20
 // the marker names a page, not repository content.
 var gitlabRoutes = map[string]Shape{"tree": ShapeTree, "blob": ShapeFile, "raw": ShapeRaw}
 
+// gitlabPageKeywords name the site namespaces and the project pages a markerless
+// tail can spell; such a link keeps the page path (FR-012).
+var gitlabPageKeywords = map[string]bool{
+	"issues": true, "merge_requests": true, "wikis": true, "commits": true,
+	"tags": true, "tree": true, "blob": true, "raw": true, "activity": true,
+	"snippets": true, "boards": true, "pipelines": true, "releases": true,
+	"branches": true, "settings": true, "explore": true, "users": true,
+	"groups": true, "help": true, "search": true, "admin": true,
+	"dashboard": true, "projects": true,
+}
+
 // gitlabReadmeNames is the order a deployment's README is looked for in.
 var gitlabReadmeNames = []string{"README.md", "readme.md", "README", "README.rst"}
 
@@ -75,9 +86,30 @@ func (gitlabHost) Parse(u *url.URL, family Family) (Link, bool) {
 	if legacy, ok := gitlabLegacyLink(link, segs); ok {
 		return legacy, true
 	}
+	if gitlabPageLink(segs) {
+		return Link{}, false
+	}
 	link.Shape = ShapeRoot
 	link.Tail = segs
 	return link, true
+}
+
+// gitlabPageLink reports a markerless tail that spells a page: a site namespace or
+// a page route after the project. A content route with a ref keeps the probe.
+func gitlabPageLink(segs []string) bool {
+	if gitlabPageKeywords[strings.ToLower(segs[0])] {
+		return true
+	}
+	for i := gitlabMinProject; i < len(segs); i++ {
+		seg := strings.ToLower(segs[i])
+		if _, isRoute := gitlabRoutes[seg]; isRoute && i+1 < len(segs) {
+			return false
+		}
+		if gitlabPageKeywords[seg] {
+			return true
+		}
+	}
+	return false
 }
 
 // gitlabMarker returns the index of the /-/ marker, or -1.
@@ -231,7 +263,7 @@ func (r gitlabRead) probe(ctx context.Context) (gitlabProject, []string, error) 
 
 // project reads one project record, which doubles as a split probe.
 func (r gitlabRead) project(ctx context.Context, project string) (gitlabProject, error) {
-	return readJSON[gitlabProject](ctx, r.get, hostURL(r.family.API, "/projects/"+escapeSegment(project)), gitlabAccept)
+	return readJSON[gitlabProject](ctx, r.get, KindGitLab, hostURL(r.family.API, "/projects/"+escapeSegment(project)), gitlabAccept)
 }
 
 // projectMeta reads the project record, reusing what the probe already answered.
@@ -245,7 +277,7 @@ func (r gitlabRead) projectMeta(ctx context.Context) (gitlabProject, error) {
 // commit resolves one ref name to its commit, reporting false for a name this
 // project does not carry.
 func (r gitlabRead) commit(ctx context.Context, ref string) (commit string, ok bool, err error) {
-	record, err := readJSON[gitlabCommit](ctx, r.get, r.api(r.link.Project, "/commits/"+escapeSegment(ref)), gitlabAccept)
+	record, err := readJSON[gitlabCommit](ctx, r.get, KindGitLab, r.api(r.link.Project, "/commits/"+escapeSegment(ref)), gitlabAccept)
 	if err != nil {
 		if errs.CodeOf(err) == errs.NotFound {
 			return "", false, nil
