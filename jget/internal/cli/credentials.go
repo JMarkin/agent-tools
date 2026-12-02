@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
 	cookiespkg "git.jmarkin.ru/jmarkin/agent-tools/jget/internal/cookies"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/session"
 )
 
@@ -62,6 +64,43 @@ func (a *app) settingsAuth(rawURL string) (instanceAuth, bool) {
 		return instanceAuth{}, false
 	}
 	return instanceAuthFor(target, a.project.Instances, a.cfg.Confluence.Instances)
+}
+
+// githubCredential resolves the GitHub token by precedence: JGET_GITHUB_TOKEN,
+// then GITHUB_TOKEN, then the trusted project file, then the user file. The
+// environment pair takes its deployment from JGET_GITHUB_HOST.
+func (a *app) githubCredential() (*fetch.GitHubCredential, error) {
+	if token, source := firstEnvToken(); token != "" {
+		host := os.Getenv("JGET_GITHUB_HOST")
+		if err := (GitHubConfig{Host: host}).validate(); err != nil {
+			return nil, errs.Wrap(errs.Config, err, "bad JGET_GITHUB_HOST")
+		}
+		return &fetch.GitHubCredential{Token: token, Host: (GitHubConfig{Host: host}).host(), Source: source}, nil
+	}
+	for _, candidate := range []struct {
+		cfg    GitHubConfig
+		source string
+	}{
+		{a.project.GitHub, "project"},
+		{a.cfg.GitHub, "user"},
+	} {
+		if candidate.cfg.Token == "" {
+			continue
+		}
+		return &fetch.GitHubCredential{Token: candidate.cfg.Token, Host: candidate.cfg.host(), Source: candidate.source}, nil
+	}
+	return nil, nil
+}
+
+// firstEnvToken returns the first GitHub token the environment names, with the
+// variable that supplied it.
+func firstEnvToken() (token, source string) {
+	for _, key := range []string{"JGET_GITHUB_TOKEN", "GITHUB_TOKEN"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return value, "env:" + key
+		}
+	}
+	return "", ""
 }
 
 // browserCookies reads a browser profile and reports its warnings.

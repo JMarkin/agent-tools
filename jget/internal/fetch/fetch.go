@@ -60,6 +60,10 @@ type Options struct {
 	At                          *time.Time
 	Diff                        bool
 	MaxStale                    time.Duration
+	// GitHub carries the token of the GitHub family the URL belongs to, or nil.
+	GitHub *GitHubCredential
+	// MaxBody limits each repository body and the summed payload; 0 uses the default.
+	MaxBody int64
 }
 
 // Result is the extracted document plus the envelope fields.
@@ -75,6 +79,8 @@ type Fetcher struct {
 	Sites   *site.Registry
 	Archive *archive.Archive
 	Now     func() time.Time
+	// FamilyMap overrides the built-in GitHub host map; nil uses it.
+	FamilyMap func(host string) GitHubFamily
 }
 
 // Fetch performs one request, answers from the archive when it may, and stores
@@ -124,6 +130,9 @@ func (f *Fetcher) network(ctx context.Context, o Options, plan *cachePlan) (Resu
 		return Result{}, "", nil, errs.Wrap(errs.Usage, err, "bad URL %q", o.URL)
 	}
 	start := f.now()
+	if res, mode, resp, ok, err := f.github(ctx, target, o, start); ok {
+		return res, mode, resp, err
+	}
 	resp, err := f.Client.Do(ctx, &client.Request{
 		Method:  o.Method,
 		URL:     target,

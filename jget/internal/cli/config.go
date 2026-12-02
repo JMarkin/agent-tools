@@ -71,6 +71,7 @@ type Config struct {
 	SSRFAllowPrivate bool             `toml:"ssrf_allow_private"`
 	SSRFAllowlist    []string         `toml:"ssrf_allowlist"`
 	Confluence       ConfluenceConfig `toml:"confluence"`
+	GitHub           GitHubConfig     `toml:"github"`
 	PrintConfig      bool             `toml:"-"`
 	// maxStaleErr is a JGET_MAX_STALE that failed to parse; Validate reports it.
 	maxStaleErr error
@@ -82,6 +83,21 @@ type Config struct {
 // project file both decode; the loader keeps the two lists apart.
 type ConfluenceConfig struct {
 	Instances []InstanceEntry `toml:"instances"`
+}
+
+// GitHubConfig is the credential of one GitHub deployment. Token is a secret:
+// it never reaches argv, stdout, stderr or a log line.
+type GitHubConfig struct {
+	Token string `toml:"token"`
+	Host  string `toml:"host"`
+}
+
+// host returns the declared deployment host, or github.com.
+func (g GitHubConfig) host() string {
+	if host := strings.ToLower(strings.TrimSpace(g.Host)); host != "" {
+		return host
+	}
+	return "github.com"
 }
 
 // InstanceEntry names one confluence instance and the credential it uses.
@@ -156,13 +172,21 @@ func (c *Config) applyEnv() {
 	}
 }
 
-// Validate rejects values the contract does not allow.
-func (c *Config) Validate() error {
+// parsedEnough reports the first value that failed to parse at load time.
+func (c *Config) parsedEnough() error {
 	if c.maxStaleErr != nil {
 		return c.maxStaleErr
 	}
 	if c.engineIdleErr != nil {
 		return c.engineIdleErr
+	}
+	return c.GitHub.validate()
+}
+
+// Validate rejects values the contract does not allow.
+func (c *Config) Validate() error {
+	if err := c.parsedEnough(); err != nil {
+		return err
 	}
 	if !oneOf(c.Format, "md", "json", "jsonl") {
 		return errs.New(errs.Usage, "bad --format %q, want md, json or jsonl", c.Format)
@@ -188,15 +212,37 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// validate rejects a GitHub host that is not a bare deployment host.
+func (g GitHubConfig) validate() error {
+	host := strings.TrimSpace(g.Host)
+	if host == "" {
+		return nil
+	}
+	if strings.Contains(host, "://") || strings.ContainsAny(host, " \t/") || strings.Contains(host, "@") {
+		return errs.New(errs.Config, "bad [github].host %q, want a host such as github.com", g.Host)
+	}
+	return nil
+}
+
 // Render prints the configuration with a note about the secrets it omits.
 func (c Config) Render() (string, error) {
 	c.Proxy = redactProxy(c.Proxy)
 	c.Confluence.Instances = c.Confluence.redacted()
+	c.GitHub = c.GitHub.redacted()
 	b, err := toml.Marshal(c)
 	if err != nil {
 		return "", err
 	}
 	return "# secrets are read from environment variables and never printed\n" + string(b), nil
+}
+
+// redacted copies the section with its token replaced, so --print-config cannot
+// print a secret.
+func (g GitHubConfig) redacted() GitHubConfig {
+	if g.Token != "" {
+		g.Token = "REDACTED"
+	}
+	return g
 }
 
 // redacted copies the entries with their tokens replaced, so --print-config

@@ -108,6 +108,13 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 	if err != nil {
 		return fetch.Result{}, "", err
 	}
+	gh, err := a.githubCredential()
+	if err != nil {
+		return fetch.Result{}, "", err
+	}
+	if gh != nil && gh.Token != "" {
+		source = gh.Source
+	}
 	body, contentType, err := encodeBody(o)
 	if err != nil {
 		return fetch.Result{}, "", err
@@ -134,7 +141,9 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 		NoBrowser:   a.cfg.NoBrowser,
 		NoVMCookies: a.cfg.NoVMCookies,
 		MaxTokens:   maxTokens,
-		CredFP:      credFingerprint(header, cookies),
+		CredFP:      credFingerprintWith(header, cookies, gh),
+		GitHub:      gh,
+		MaxBody:     a.cfg.MaxBodyBytes,
 		NoCache:     a.cfg.NoCache,
 		Refresh:     a.cfg.Refresh,
 		Offline:     a.cfg.Offline,
@@ -573,6 +582,16 @@ func credFingerprint(header http.Header, cookies []*http.Cookie) string {
 		names = append(names, scheme)
 	}
 	return cookiespkg.Fingerprint(names, valueHash(authorization)...)
+}
+
+// credFingerprintWith adds the GitHub token to the header and cookie
+// fingerprint, so a token read never reuses an anonymous version.
+func credFingerprintWith(header http.Header, cookies []*http.Cookie, gh *fetch.GitHubCredential) string {
+	base := credFingerprint(header, cookies)
+	if gh == nil || gh.Token == "" {
+		return base
+	}
+	return cookiespkg.Fingerprint([]string{base, "github"}, valueHash("Bearer "+gh.Token)...)
 }
 
 // valueHash keeps two credentials apart without carrying either of them: 12 hex

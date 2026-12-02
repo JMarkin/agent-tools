@@ -88,6 +88,31 @@ jget fetch <url> --header "Authorization: Bearer $TOKEN"
 
 Precedence: explicit header, then session, then browser profile.
 
+## Reading a GitHub repository
+
+A repository link is answered from the repository itself, not from a rendered page: the file's
+stored bytes, the entries of a directory, or the description, default branch, top-level listing
+and README of a repository root.
+
+```bash
+jget https://github.com/<owner>/<repo>/blob/<ref>/<path>   # the file, verbatim
+jget https://github.com/<owner>/<repo>/tree/<ref>/<dir>    # one line per entry
+jget https://github.com/<owner>/<repo>                     # description, branch, listing, README
+```
+
+Set a token for private repositories and for the raised quota. Never put it in an argument:
+
+```bash
+export JGET_GITHUB_TOKEN=...     # or [github] token in an owner-only settings file
+```
+
+Order: `JGET_GITHUB_TOKEN`, `GITHUB_TOKEN`, the project `[github]`, the user `[github]`.
+`JGET_GITHUB_HOST` names an Enterprise deployment for the environment token. The token reaches
+only the hosts of that deployment, and the page cookies never travel with it. Without a token,
+public repository links still work at the anonymous quota.
+
+Issue, pull-request, wiki and gist links are unaffected and keep their page conversion.
+
 ## Non-GET
 
 ```sh
@@ -165,6 +190,9 @@ jget --print-config             # the resolved configuration
 | 0 | success |
 | 1 | generic failure, or a failed task in a batch |
 | 2 | usage error |
+| 4 | a GitHub repository, ref or path is absent, or invisible to this credential |
+| 5 | a credential was rejected |
+| 6 | the quota is exhausted; the message names the reset time |
 | 8 | network failure, including a non-2xx status |
 | 9 | blocked: SSRF guard, challenge, or guard refusal |
 | 10 | unreadable: below the quality threshold, unsupported type |

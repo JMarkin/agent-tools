@@ -122,6 +122,7 @@ func (a *app) loadConfig(explicit string) {
 		if a.project.Refusal != "" {
 			a.diag.Notice("warn", "%s", a.project.Refusal)
 		}
+		a.LoadProjectGitHub()
 	}
 	a.cfg.applyEnv()
 	// A duplicate origin could send the wrong token, so it is never silent.

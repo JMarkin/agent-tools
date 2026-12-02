@@ -236,6 +236,49 @@ A project entry wins over a user-configuration entry for the same origin, a dupl
 warns once, and a credential is sent only to the origin of its own entry. When a settings entry
 supplies the credential, the envelope reports `credential_source: "settings"`.
 
+### GitHub repositories
+
+A GitHub token lives in a `[github]` section, in the project settings file or in the user
+config file, or in the environment.
+
+```toml
+[github]
+token = "..."
+host  = "github.com"   # optional; a GitHub Enterprise site host
+```
+
+| Variable | Effect |
+| --- | --- |
+| `JGET_GITHUB_TOKEN` | the token; wins over every file |
+| `GITHUB_TOKEN` | the token, when the tool-specific variable is unset |
+| `JGET_GITHUB_HOST` | the deployment the environment token answers for; `github.com` by default |
+
+Order: `JGET_GITHUB_TOKEN`, `GITHUB_TOKEN`, the trusted project `[github]`, the user `[github]`.
+A project section without its own token never redirects a token from another source.
+
+The token answers for every host of one deployment: the site, the raw-content host, the
+interface host and the archive host. It never travels to another host, and the page cookies
+of a request never travel with it. A repository read uses this credential only: an explicit
+`--header` or a named session applies to the page request, which a repository read does not
+make.
+
+With a token, private repositories and the raised quota work. Without one, public repository
+links still work at the anonymous quota. The envelope reports `credential_source` as
+`env:JGET_GITHUB_TOKEN`, `env:GITHUB_TOKEN`, `project` or `user`, never the value.
+
+A repository read answers a file, a directory listing or the repository root with its README.
+It addresses the resolved commit, so repeated reads of the same revision are stable, and the
+archive stores the rendition under the existing credential-scoped key.
+
+| Code | Meaning on this path |
+| --- | --- |
+| 4 | the repository, the ref or the path is absent, or invisible to this credential |
+| 5 | the credential was rejected |
+| 6 | the quota is exhausted; the message carries the reset time from the response headers |
+| 8 | the network or the service failed |
+
+A refusal is never stored, so it is never served from the archive as content.
+
 ## Live test suite
 
 Only read by tests behind the `live` build tag; `go test ./...` never uses them.
@@ -246,6 +289,9 @@ Only read by tests behind the `live` build tag; `go test ./...` never uses them.
 | `JGET_LIVE_AUTH_COOKIE` | cookie name the live fetch sends |
 | `JGET_LIVE_AUTH_VALUE` | cookie value for that name |
 | `JGET_LIVE_CONFLUENCE_URL` | Confluence page for the live provider test; its credential comes from `.jget/settings.toml`, and the test skips when the variable is unset |
+| `JGET_LIVE_GITHUB_REPO` | `owner/repo` a token can read, for the live repository read |
+| `JGET_LIVE_GITHUB_PRIVATE` | `owner/repo` that only a token can read; skipped when unset |
+| `JGET_GITHUB_TOKEN` | token for both GitHub live cases; the cases skip when it is unset |
 
 ## See also
 
