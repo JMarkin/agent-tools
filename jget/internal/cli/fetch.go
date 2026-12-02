@@ -108,6 +108,15 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 	if err != nil {
 		return fetch.Result{}, "", err
 	}
+	entry, err := a.codeHostEntryFor(rawURL)
+	if err != nil {
+		return fetch.Result{}, "", err
+	}
+	entries, err := a.codeHosts()
+	if err != nil {
+		return fetch.Result{}, "", err
+	}
+	source = credentialSource(source, entry)
 	body, contentType, err := encodeBody(o)
 	if err != nil {
 		return fetch.Result{}, "", err
@@ -134,7 +143,9 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 		NoBrowser:   a.cfg.NoBrowser,
 		NoVMCookies: a.cfg.NoVMCookies,
 		MaxTokens:   maxTokens,
-		CredFP:      credFingerprint(header, cookies),
+		CredFP:      credFingerprintWith(header, cookies, entry),
+		CodeHosts:   entries,
+		MaxBody:     a.cfg.MaxBodyBytes,
 		NoCache:     a.cfg.NoCache,
 		Refresh:     a.cfg.Refresh,
 		Offline:     a.cfg.Offline,
@@ -165,11 +176,11 @@ func (a *app) authRefusal(f *fetch.Fetcher, rawURL string, err error) error {
 	hint, named := a.entryHint(target)
 	if named {
 		return errs.New(errs.Network, "confluence authentication failed for %s (http %d): check %s",
-			target, answer.Status, hint)
+			scrubURL(rawURL), answer.Status, hint)
 	}
 	return errs.New(errs.Network,
 		"confluence took %s for a page because of its URL shape (http %d): add %s",
-		target, answer.Status, hint)
+		scrubURL(rawURL), answer.Status, hint)
 }
 
 // refusedStatus reports the statuses that mean the instance did not accept the
@@ -484,9 +495,30 @@ func (a *app) renderCookies(cookies []*http.Cookie) []*http.Cookie {
 	return cookies
 }
 
+// guard builds the SSRF guard, trusting the origins the owner declared: a
+// [[code_hosts]] entry is the explicit statement that its address may be private.
+// The list holds only the entries the run resolved, so a silent configuration
+// exempts nothing.
+func (a *app) guard() (*client.Guard, error) {
+	guard, err := client.NewGuard(a.cfg.SSRFAllowPrivate, a.cfg.SSRFAllowlist)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := a.codeHosts()
+	if err != nil {
+		return nil, err
+	}
+	bases := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		bases = append(bases, entry.Base)
+	}
+	guard.AllowOrigins(bases)
+	return guard, nil
+}
+
 // httpClient builds the guarded HTTP client.
 func (a *app) httpClient() (*client.Client, error) {
-	guard, err := client.NewGuard(a.cfg.SSRFAllowPrivate, a.cfg.SSRFAllowlist)
+	guard, err := a.guard()
 	if err != nil {
 		return nil, err
 	}
@@ -573,6 +605,18 @@ func credFingerprint(header http.Header, cookies []*http.Cookie) string {
 		names = append(names, scheme)
 	}
 	return cookiespkg.Fingerprint(names, valueHash(authorization)...)
+}
+
+// credFingerprintWith adds the code-host token to the header and cookie
+// fingerprint, so a token read never reuses an anonymous version. The token value
+// alone is hashed: the kind keeps deployments apart, and the scheme names no
+// secret, so folding it in would only split one credential into two entries.
+func credFingerprintWith(header http.Header, cookies []*http.Cookie, entry *fetch.Entry) string {
+	base := credFingerprint(header, cookies)
+	if entry == nil || entry.Token == "" {
+		return base
+	}
+	return cookiespkg.Fingerprint([]string{base, string(entry.Kind)}, valueHash(entry.Token)...)
 }
 
 // valueHash keeps two credentials apart without carrying either of them: 12 hex

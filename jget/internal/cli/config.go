@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
@@ -71,6 +73,8 @@ type Config struct {
 	SSRFAllowPrivate bool             `toml:"ssrf_allow_private"`
 	SSRFAllowlist    []string         `toml:"ssrf_allowlist"`
 	Confluence       ConfluenceConfig `toml:"confluence"`
+	CodeHosts        []CodeHostEntry  `toml:"code_hosts"`
+	GitHub           GitHubConfig     `toml:"github"`
 	PrintConfig      bool             `toml:"-"`
 	// maxStaleErr is a JGET_MAX_STALE that failed to parse; Validate reports it.
 	maxStaleErr error
@@ -82,6 +86,90 @@ type Config struct {
 // project file both decode; the loader keeps the two lists apart.
 type ConfluenceConfig struct {
 	Instances []InstanceEntry `toml:"instances"`
+}
+
+// CodeHostEntry is one [[code_hosts]] table: a code host deployment jget may
+// read. Token is a secret: it never reaches argv, stdout, stderr or a log line.
+type CodeHostEntry struct {
+	Kind  string `toml:"kind"`
+	URL   string `toml:"url"`
+	Name  string `toml:"name"`
+	Token string `toml:"token"`
+}
+
+// validate rejects a kind outside the four names and a url that is not a bare
+// https origin, because the origin is what a credential is scoped to.
+func (e CodeHostEntry) validate() error {
+	if !knownKind(e.Kind) {
+		return errs.New(errs.Usage, "bad code host kind %q, want one of %s", e.Kind, kindNames())
+	}
+	if _, err := e.origin(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// origin parses the declared url and returns it as an https origin.
+func (e CodeHostEntry) origin() (*url.URL, error) {
+	target, err := url.Parse(strings.TrimSpace(e.URL))
+	bad := err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil ||
+		strings.Trim(target.Path, "/") != "" || target.RawQuery != "" || target.Fragment != ""
+	if bad {
+		return nil, errs.New(errs.Usage, "bad code host url %q, want https://host[:port] with no path, query or credential", scrubURL(e.URL))
+	}
+	return target, nil
+}
+
+// entry turns the declared table into the entry the fetcher reads.
+func (e CodeHostEntry) entry() (fetch.Entry, error) {
+	if err := e.validate(); err != nil {
+		return fetch.Entry{}, err
+	}
+	target, err := e.origin()
+	if err != nil {
+		return fetch.Entry{}, err
+	}
+	// The base stays a bare origin: the fetcher matches a URL host against it.
+	return fetch.Entry{
+		Kind:  fetch.Kind(e.Kind),
+		Base:  target.Scheme + "://" + strings.ToLower(target.Host),
+		Name:  strings.TrimSpace(e.Name),
+		Token: strings.TrimSpace(e.Token),
+	}, nil
+}
+
+// knownKind reports whether the name is one of the four kinds jget reads.
+func knownKind(name string) bool {
+	for _, kind := range fetch.Kinds {
+		if string(kind) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// kindNames lists the accepted kinds in the order a usage error names them.
+func kindNames() string {
+	names := make([]string, 0, len(fetch.Kinds))
+	for _, kind := range fetch.Kinds {
+		names = append(names, string(kind))
+	}
+	return strings.Join(names, ", ")
+}
+
+// GitHubConfig is the credential of one GitHub deployment. Token is a secret:
+// it never reaches argv, stdout, stderr or a log line.
+type GitHubConfig struct {
+	Token string `toml:"token"`
+	Host  string `toml:"host"`
+}
+
+// host returns the declared deployment host, or github.com.
+func (g GitHubConfig) host() string {
+	if host := strings.ToLower(strings.TrimSpace(g.Host)); host != "" {
+		return host
+	}
+	return "github.com"
 }
 
 // InstanceEntry names one confluence instance and the credential it uses.
@@ -156,13 +244,21 @@ func (c *Config) applyEnv() {
 	}
 }
 
-// Validate rejects values the contract does not allow.
-func (c *Config) Validate() error {
+// parsedEnough reports the first value that failed to parse at load time.
+func (c *Config) parsedEnough() error {
 	if c.maxStaleErr != nil {
 		return c.maxStaleErr
 	}
 	if c.engineIdleErr != nil {
 		return c.engineIdleErr
+	}
+	return c.GitHub.validate()
+}
+
+// Validate rejects values the contract does not allow.
+func (c *Config) Validate() error {
+	if err := c.parsedEnough(); err != nil {
+		return err
 	}
 	if !oneOf(c.Format, "md", "json", "jsonl") {
 		return errs.New(errs.Usage, "bad --format %q, want md, json or jsonl", c.Format)
@@ -185,6 +281,28 @@ func (c *Config) Validate() error {
 	if c.EngineIdle.Duration < 0 {
 		return errs.New(errs.Usage, "bad --engine-idle %s, want 0 or more", c.EngineIdle)
 	}
+	return c.validateCodeHosts()
+}
+
+// validateCodeHosts rejects a declaration the contract does not allow.
+func (c *Config) validateCodeHosts() error {
+	for i, entry := range c.CodeHosts {
+		if err := entry.validate(); err != nil {
+			return errs.Wrap(errs.Usage, err, "code_hosts entry %d", i+1)
+		}
+	}
+	return nil
+}
+
+// validate rejects a GitHub host that is not a bare deployment host.
+func (g GitHubConfig) validate() error {
+	host := strings.TrimSpace(g.Host)
+	if host == "" {
+		return nil
+	}
+	if strings.Contains(host, "://") || strings.ContainsAny(host, " \t/") || strings.Contains(host, "@") {
+		return errs.New(errs.Config, "bad [github].host %q, want a host such as github.com", g.Host)
+	}
 	return nil
 }
 
@@ -192,11 +310,38 @@ func (c *Config) Validate() error {
 func (c Config) Render() (string, error) {
 	c.Proxy = redactProxy(c.Proxy)
 	c.Confluence.Instances = c.Confluence.redacted()
+	c.CodeHosts = redactCodeHosts(c.CodeHosts)
+	c.GitHub = c.GitHub.redacted()
 	b, err := toml.Marshal(c)
 	if err != nil {
 		return "", err
 	}
 	return "# secrets are read from environment variables and never printed\n" + string(b), nil
+}
+
+// redacted copies the section with its token replaced, so --print-config cannot
+// print a secret.
+func (g GitHubConfig) redacted() GitHubConfig {
+	if g.Token != "" {
+		g.Token = "REDACTED"
+	}
+	return g
+}
+
+// redactCodeHosts copies the entries with their tokens replaced, so
+// --print-config cannot print a secret.
+func redactCodeHosts(entries []CodeHostEntry) []CodeHostEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]CodeHostEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Token != "" {
+			entry.Token = "REDACTED"
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // redacted copies the entries with their tokens replaced, so --print-config

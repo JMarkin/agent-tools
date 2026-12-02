@@ -448,6 +448,30 @@ func rendererOrFail(t *testing.T, a *app) *browser.Renderer {
 	return r
 }
 
+// TestCredFingerprintOfACodeHostToken covers T014: the token value alone decides
+// the entry, whatever authentication header the kind sends, and no part of the
+// value reaches the fingerprint.
+func TestCredFingerprintOfACodeHostToken(t *testing.T) {
+	t.Parallel()
+	const token = "glpat-sentinel-value"
+	gitlab := credFingerprintWith(nil, nil, &fetch.Entry{Kind: fetch.KindGitLab, Token: token, Source: "env:JGET_WORK_TOKEN"})
+	if again := credFingerprintWith(nil, nil, &fetch.Entry{Kind: fetch.KindGitLab, Token: token}); again != gitlab {
+		t.Fatalf("one token, two source labels, two fingerprints: %q then %q", gitlab, again)
+	}
+	if strings.Contains(gitlab, token) || strings.Contains(gitlab, "glpat") {
+		t.Fatalf("fingerprint %q carries the token", gitlab)
+	}
+	if other := credFingerprintWith(nil, nil, &fetch.Entry{Kind: fetch.KindGitLab, Token: "glpat-other"}); other == gitlab {
+		t.Fatalf("two tokens share the fingerprint %q", gitlab)
+	}
+	if github := credFingerprintWith(nil, nil, &fetch.Entry{Kind: fetch.KindGitHub, Token: token}); github == gitlab {
+		t.Fatalf("two kinds share the fingerprint %q", gitlab)
+	}
+	if anon := credFingerprintWith(nil, nil, &fetch.Entry{Kind: fetch.KindGitLab}); anon == gitlab {
+		t.Fatalf("an anonymous read shares the fingerprint %q", gitlab)
+	}
+}
+
 // TestCredFingerprintSeparatesAuthValues covers FR-022: two tokens must never
 // share an archive entry, and the value itself must never reach the fingerprint.
 func TestCredFingerprintSeparatesAuthValues(t *testing.T) {

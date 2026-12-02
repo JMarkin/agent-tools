@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/browser"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 )
@@ -38,6 +40,11 @@ type app struct {
 	cfgPath string
 	// configErr fails the run when --config or JGET_CONFIG named a missing file.
 	configErr error
+	// hosts caches the resolved code hosts: resolving twice would repeat the
+	// duplicate-origin warning.
+	hostsOnce sync.Once
+	hosts     []fetch.Entry
+	hostsErr  error
 	// warmFactory overrides the warm machine in tests; nil means the real one.
 	warmFactory func() (browser.Warm, error)
 
@@ -122,6 +129,7 @@ func (a *app) loadConfig(explicit string) {
 		if a.project.Refusal != "" {
 			a.diag.Notice("warn", "%s", a.project.Refusal)
 		}
+		a.LoadProjectCredentials()
 	}
 	a.cfg.applyEnv()
 	// A duplicate origin could send the wrong token, so it is never silent.
@@ -271,13 +279,18 @@ func (a *app) preRun(cmd *cobra.Command, _ []string) error {
 	if err := a.cfg.Validate(); err != nil {
 		return err
 	}
+	// A declared host is read before anything else runs, so a broken entry is a
+	// usage error rather than a silent fetch.
+	if _, err := a.codeHosts(); err != nil {
+		return err
+	}
 	if a.cfg.GuardBypass {
 		a.diag.Notice("warn", "guard bypass enabled: bodies are delivered unscanned")
 	}
 	if !a.cfg.PrintConfig {
 		return nil
 	}
-	rendered, err := a.cfg.Render()
+	rendered, err := a.printableConfig()
 	if err != nil {
 		return errs.Wrap(errs.Failure, err, "render configuration")
 	}

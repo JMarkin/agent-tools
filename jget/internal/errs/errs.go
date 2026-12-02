@@ -20,6 +20,9 @@ const (
 	Failure    Code = liberrs.Failure
 	Usage      Code = liberrs.Usage
 	Config     Code = liberrs.Config
+	NotFound   Code = liberrs.NotFound
+	Auth       Code = liberrs.Auth
+	Busy       Code = liberrs.Busy
 	Network    Code = liberrs.Network
 	Blocked    Code = liberrs.Blocked
 	Unreadable Code = liberrs.Unreadable
