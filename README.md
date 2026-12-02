@@ -29,6 +29,21 @@ programs.jmdb.enable = true;
 Пакеты: `agent-tools.packages.<system>.{jmdb,jget,jmmail,jconf}`.
 Каждый ставит бинарь, shell-комплишены и свой скилл в `$out/share/<тул>/skills/<тул>`.
 
+### Готовые бинари
+
+Тег в зеркале на GitHub собирает релиз: Linux (amd64, arm64), macOS (amd64, arm64),
+Windows (amd64) — по архиву на тул, плюс `checksums-sha256.txt`.
+
+```bash
+tar xzf jget-v1.0.0-linux-amd64.tar.gz
+./jget/bin/jget version
+sha256sum -c checksums-sha256.txt --ignore-missing
+```
+
+На macOS бинарь не подписан: `xattr -d com.apple.quarantine jget/bin/jget`.
+На Windows `jget` лежит рядом с `yara_x_capi.dll` — распаковывай архив целиком.
+Версия в бинаре совпадает с тегом символ в символ; `dev` или `unstable` в релизе — баг.
+
 ## Разработка
 
 ```bash
