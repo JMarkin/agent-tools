@@ -115,11 +115,14 @@ type GitHubLink struct {
 	Anchor  string
 }
 
-// ResolvedRevision is the commit every request of one read uses.
+// ResolvedRevision is the commit every request of one read uses. Segments is how
+// many RefPath segments the ref took, so the path inside the repository starts
+// after them, whatever shape the URL spelled.
 type ResolvedRevision struct {
-	Commit string
-	Ref    string
-	Branch string
+	Commit   string
+	Ref      string
+	Branch   string
+	Segments int
 }
 
 // siteRoutes are github.com paths that are pages, never repository content.
@@ -247,9 +250,9 @@ func (f *Fetcher) resolveRevision(ctx context.Context, link GitHubLink, get GitH
 		return ResolvedRevision{Commit: commit.SHA, Ref: branch, Branch: branch}, nil
 	}
 	// A link that carries a commit id needs no resolution at all.
-	for _, seg := range link.RefPath {
+	for i, seg := range link.RefPath {
 		if isCommitID(seg) {
-			return ResolvedRevision{Commit: seg, Ref: seg}, nil
+			return ResolvedRevision{Commit: seg, Ref: seg, Segments: i + 1}, nil
 		}
 	}
 	return f.resolveNamedRef(ctx, link, get)
@@ -259,7 +262,7 @@ func (f *Fetcher) resolveRevision(ctx context.Context, link GitHubLink, get GitH
 // one refs lookup that carries the commit, so the usual file link costs one
 // interface call; a tag costs the same when no branch matches the name.
 func (f *Fetcher) resolveNamedRef(ctx context.Context, link GitHubLink, get GitHubGet) (ResolvedRevision, error) {
-	names, spaces := refLookup(link.RefPath)
+	names, spaces, offset := refLookup(link.RefPath)
 	if len(names) == 0 {
 		return ResolvedRevision{}, notFoundf("github: %s/%s has no ref for %q", link.Owner, link.Repo, strings.Join(link.RefPath, "/"))
 	}
@@ -269,7 +272,7 @@ func (f *Fetcher) resolveNamedRef(ctx context.Context, link GitHubLink, get GitH
 		if err != nil {
 			return ResolvedRevision{}, err
 		}
-		found, ok := longestRef(refs, names, space)
+		found, segments, ok := longestRef(refs, names, space)
 		if !ok {
 			continue
 		}
@@ -277,7 +280,7 @@ func (f *Fetcher) resolveNamedRef(ctx context.Context, link GitHubLink, get GitH
 		if err != nil {
 			return ResolvedRevision{}, err
 		}
-		return ResolvedRevision{Commit: commit, Ref: shortRef(found.Ref)}, nil
+		return ResolvedRevision{Commit: commit, Ref: shortRef(found.Ref), Segments: offset + segments}, nil
 	}
 	// A short commit id is not a ref, so it needs the commit endpoint.
 	ref := strings.Join(names, "/")
@@ -285,34 +288,36 @@ func (f *Fetcher) resolveNamedRef(ctx context.Context, link GitHubLink, get GitH
 	if err != nil || commit.SHA == "" {
 		return ResolvedRevision{}, notFoundf("github: %s/%s has no ref %q", link.Owner, link.Repo, ref)
 	}
-	return ResolvedRevision{Commit: commit.SHA, Ref: ref}, nil
+	return ResolvedRevision{Commit: commit.SHA, Ref: ref, Segments: offset + len(names)}, nil
 }
 
-// refLookup returns the ref name segments and the ref spaces to search. A URL
-// that spelled refs/heads or refs/tags restricts the search to that space.
-func refLookup(refPath []string) (names, spaces []string) {
+// refLookup returns the ref name segments, the ref spaces to search and how many
+// URL segments precede the ref name. A URL that spelled refs/heads or refs/tags
+// restricts the search to that space.
+func refLookup(refPath []string) (names, spaces []string, offset int) {
 	if len(refPath) >= 3 && refPath[0] == "refs" && (refPath[1] == "heads" || refPath[1] == "tags") {
-		return refPath[2:], []string{refPath[1]}
+		return refPath[2:], []string{refPath[1]}, 2
 	}
 	if len(refPath) == 0 {
-		return nil, nil
+		return nil, nil, 0
 	}
-	return refPath, []string{"heads", "tags"}
+	return refPath, []string{"heads", "tags"}, 0
 }
 
-// longestRef returns the longest ref name the path spells within one ref space.
-func longestRef(refs []githubRef, names []string, space string) (githubRef, bool) {
+// longestRef returns the longest ref name the path spells within one ref space,
+// and how many name segments it took.
+func longestRef(refs []githubRef, names []string, space string) (githubRef, int, bool) {
 	var zero githubRef
 	prefix := "refs/" + space + "/"
 	for i := len(names); i >= 1; i-- {
 		candidate := strings.Join(names[:i], "/")
 		for _, ref := range refs {
 			if strings.HasPrefix(ref.Ref, prefix) && shortRef(ref.Ref) == candidate {
-				return ref, true
+				return ref, i, true
 			}
 		}
 	}
-	return zero, false
+	return zero, 0, false
 }
 
 // shortRef strips the ref space from a full ref name.
@@ -362,7 +367,7 @@ func (f *Fetcher) readRepository(ctx context.Context, link GitHubLink, get GitHu
 	case LinkRoot:
 		return f.readRoot(ctx, link, resolved, get, limit)
 	case LinkTree:
-		if len(link.RefPath) == len(strings.Split(resolved.Ref, "/")) {
+		if resolved.Segments == len(link.RefPath) {
 			return f.readRoot(ctx, link, resolved, get, limit)
 		}
 		return f.readTree(ctx, link, resolved, get, limit)
@@ -373,7 +378,7 @@ func (f *Fetcher) readRepository(ctx context.Context, link GitHubLink, get GitHu
 
 // readFile reads one file's bytes from the raw-content host.
 func (f *Fetcher) readFile(ctx context.Context, link GitHubLink, rev ResolvedRevision, get GitHubGet, limit int64) (content.Document, *client.Response, error) {
-	path := link.contentPath(rev.Ref)
+	path := link.contentPath(rev)
 	resp, err := get(ctx, f.githubRaw(link, rev.Commit, path), "*/*")
 	if err != nil {
 		return content.Document{}, nil, err
@@ -391,7 +396,7 @@ func (f *Fetcher) readFile(ctx context.Context, link GitHubLink, rev ResolvedRev
 
 // readTree reads a directory listing, or the file a directory link points at.
 func (f *Fetcher) readTree(ctx context.Context, link GitHubLink, rev ResolvedRevision, get GitHubGet, limit int64) (content.Document, *client.Response, error) {
-	path := link.contentPath(rev.Ref)
+	path := link.contentPath(rev)
 	entries, resp, err := f.readContents(ctx, link, rev, path, get)
 	if err != nil {
 		return content.Document{}, resp, err
@@ -466,27 +471,12 @@ func (f *Fetcher) readREADME(ctx context.Context, link GitHubLink, rev ResolvedR
 }
 
 // contentPath returns the path inside the repository for a tree, blob or raw
-// link, stripped of the ref prefix that resolution proved.
-func (l GitHubLink) contentPath(ref string) string {
-	refSegs := strings.Split(ref, "/")
-	if len(l.RefPath) < len(refSegs) || !equalSegments(l.RefPath[:len(refSegs)], refSegs) {
-		return strings.Join(l.RefPath, "/")
+// link, starting after the segments the resolved ref took.
+func (l GitHubLink) contentPath(rev ResolvedRevision) string {
+	if rev.Segments <= 0 || rev.Segments > len(l.RefPath) {
+		return ""
 	}
-	return strings.Join(l.RefPath[len(refSegs):], "/")
-}
-
-// equalSegments compares path segments, tolerating the ref spelling GitHub
-// itself returns.
-func equalSegments(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] && !strings.EqualFold(a[i], b[i]) {
-			return false
-		}
-	}
-	return true
+	return strings.Join(l.RefPath[rev.Segments:], "/")
 }
 
 // githubAPI builds an interface URL of the family for a repository path.
@@ -543,6 +533,7 @@ type GitHubGet func(ctx context.Context, u *url.URL, accept string) (*client.Res
 // githubGetter builds the request capability of one read: the token travels to
 // the family hosts only, cookies and explicit headers never travel at all.
 func (f *Fetcher) githubGetter(family GitHubFamily, cred *GitHubCredential) GitHubGet {
+	cred = githubToken(family, cred)
 	return func(ctx context.Context, u *url.URL, accept string) (*client.Response, error) {
 		if u == nil || u.Scheme != "https" || !family.allows(u.Host) {
 			return nil, errs.New(errs.Network, "refusing to send the GitHub credential of %s to %s", family.Site, hostOf(u.Host))
@@ -568,6 +559,16 @@ func (f *Fetcher) githubGetter(family GitHubFamily, cred *GitHubCredential) GitH
 		}
 		return resp, nil
 	}
+}
+
+// githubToken returns the credential that may answer for this family. A token
+// declared for another deployment never answers here: the URL is read as the
+// anonymous family it belongs to instead.
+func githubToken(family GitHubFamily, cred *GitHubCredential) *GitHubCredential {
+	if cred == nil || cred.Token == "" || !family.matches(cred.host()) {
+		return nil
+	}
+	return cred
 }
 
 // familyRedirect vetoes a redirect hop that leaves the family.

@@ -233,21 +233,28 @@ func TestResolveRevision(t *testing.T) {
 		{
 			name: "full commit id needs no request",
 			url:  "https://github.com/acme/widgets/blob/" + sha + "/a.md",
-			want: ResolvedRevision{Commit: sha, Ref: sha},
+			want: ResolvedRevision{Commit: sha, Ref: sha, Segments: 1},
 		},
 		{
 			name:  "branch resolves with one refs lookup",
 			url:   "https://github.com/acme/widgets/blob/main/a.md",
 			repo:  fakeRepo{branches: map[string]string{"main": sha}},
 			calls: 1,
-			want:  ResolvedRevision{Commit: sha, Ref: "main"},
+			want:  ResolvedRevision{Commit: sha, Ref: "main", Segments: 1},
 		},
 		{
 			name:  "slash-bearing branch takes the longest prefix",
 			url:   "https://github.com/acme/widgets/blob/feature/x/docs/a.md",
 			repo:  fakeRepo{branches: map[string]string{"feature": "aaaa", "feature/x": sha}},
 			calls: 1,
-			want:  ResolvedRevision{Commit: sha, Ref: "feature/x"},
+			want:  ResolvedRevision{Commit: sha, Ref: "feature/x", Segments: 2},
+		},
+		{
+			name:  "explicit refs/heads form keeps its segment count",
+			url:   "https://github.com/acme/widgets/raw/refs/heads/main/a.md",
+			repo:  fakeRepo{branches: map[string]string{"main": sha}},
+			calls: 1,
+			want:  ResolvedRevision{Commit: sha, Ref: "main", Segments: 3},
 		},
 		{
 			name:  "unknown ref is not found",
@@ -287,8 +294,64 @@ func TestResolveDefaultBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveRevision: %v", err)
 	}
-	if got.Commit != sha || got.Branch != "trunk" {
+	if got.Commit != sha || got.Branch != "trunk" || got.Segments != 0 {
 		t.Fatalf("resolved = %+v, want the default branch commit", got)
+	}
+}
+
+func TestContentPathHonoursTheRefSpace(t *testing.T) {
+	t.Parallel()
+	repo := &fakeRepo{branches: map[string]string{"main": sha}, files: map[string]string{"a.md": "abc"}}
+	doc, _, err := testFetcher().readRepository(context.Background(), readLink(t, "https://github.com/acme/widgets/raw/refs/heads/main/a.md"), repo.get, 1<<20)
+	if err != nil {
+		t.Fatalf("readRepository: %v", err)
+	}
+	if !strings.Contains(doc.Markdown, "abc") {
+		t.Fatalf("markdown = %q, want the file bytes", doc.Markdown)
+	}
+	last := repo.calls[len(repo.calls)-1]
+	if last != "/acme/widgets/"+sha+"/a.md" {
+		t.Fatalf("raw path = %q, want the commit and the path only", last)
+	}
+}
+
+func TestGitHubTokenStaysInItsDeployment(t *testing.T) {
+	t.Parallel()
+	enterprise := &GitHubCredential{Token: "enterprise", Host: "ghe.example.com"}
+	if got := githubToken(familyFor(defaultGitHubHost), enterprise); got != nil {
+		t.Fatalf("an enterprise token must not answer for github.com: %+v", got)
+	}
+	if got := githubToken(familyFor("ghe.example.com"), enterprise); got == nil {
+		t.Fatal("the enterprise token must answer for its own deployment")
+	}
+	if got := githubToken(familyFor(defaultGitHubHost), &GitHubCredential{Token: "public"}); got == nil {
+		t.Fatal("a token without a host answers for github.com")
+	}
+}
+
+func TestAnnotatedTagIsDereferenced(t *testing.T) {
+	t.Parallel()
+	const tagSHA = "1111111111111111111111111111111111111111"
+	get := func(_ context.Context, u *url.URL, _ string) (*client.Response, error) {
+		var body string
+		switch {
+		case strings.Contains(u.Path, "/git/matching-refs/heads/"):
+			body = `[]`
+		case strings.Contains(u.Path, "/git/matching-refs/tags/"):
+			body = `[{"ref":"refs/tags/v1","object":{"sha":"` + tagSHA + `","type":"tag"}}]`
+		case strings.Contains(u.Path, "/git/tags/"+tagSHA):
+			body = `{"object":{"sha":"` + sha + `","type":"commit"}}`
+		default:
+			return nil, fmt.Errorf("unexpected request %s", u)
+		}
+		return &client.Response{Status: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(body), FinalURL: u}, nil
+	}
+	got, err := testFetcher().resolveRevision(context.Background(), readLink(t, "https://github.com/acme/widgets/blob/v1/a.md"), get)
+	if err != nil {
+		t.Fatalf("resolveRevision: %v", err)
+	}
+	if got.Commit != sha || got.Ref != "v1" {
+		t.Fatalf("resolved = %+v, want the commit the annotated tag points at", got)
 	}
 }
 
@@ -510,7 +573,7 @@ func TestFetchGitHubFileAndToken(t *testing.T) {
 	o := Options{
 		URL:       srv.URL + "/acme/widgets/blob/main/a.md",
 		ArchiveOn: true,
-		GitHub:    &GitHubCredential{Token: "sentinel-token", Source: "env:JGET_GITHUB_TOKEN"},
+		GitHub:    &GitHubCredential{Token: "sentinel-token", Host: hostOf(mustURL(t, srv.URL).Host), Source: "env:JGET_GITHUB_TOKEN"},
 		CredFP:    "fp",
 	}
 	res, err := f.Fetch(context.Background(), o)
