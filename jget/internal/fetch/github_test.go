@@ -329,6 +329,42 @@ func TestGitHubTokenStaysInItsDeployment(t *testing.T) {
 	}
 }
 
+// TestForeignCredentialSendsNoHeader proves on the wire that a credential of
+// another deployment is dropped by the getter, not only by the helper.
+func TestForeignCredentialSendsNoHeader(t *testing.T) {
+	t.Parallel()
+	seen := make(chan string, 1)
+	srv, f := githubTLSFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Get("Authorization")
+		fmt.Fprint(w, `{"sha":"`+sha+`"}`)
+	})
+	foreign := &GitHubCredential{Token: "sentinel-enterprise", Host: "ghe.example.com"}
+	get := f.githubGetter(familyAt(hostOf(mustURL(t, srv.URL).Host)), foreign)
+	if _, err := get(context.Background(), mustURL(t, srv.URL+"/repos/acme/widgets"), githubAccept); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got := <-seen; got != "" {
+		t.Fatalf("Authorization = %q, want no header for a foreign deployment", got)
+	}
+}
+
+func TestGitHubApplies(t *testing.T) {
+	t.Parallel()
+	enterprise := &GitHubCredential{Token: "t", Host: "ghe.example.com"}
+	if GitHubApplies("https://github.com/acme/widgets", enterprise) {
+		t.Fatal("an enterprise token must not answer a github.com link")
+	}
+	if !GitHubApplies("https://ghe.example.com/acme/widgets", enterprise) {
+		t.Fatal("the enterprise token must answer its own deployment")
+	}
+	if GitHubApplies("https://github.com/acme/widgets/issues/1", enterprise) {
+		t.Fatal("a page is not repository content")
+	}
+	if !GitHubApplies("https://github.com/acme/widgets", &GitHubCredential{Token: "t"}) {
+		t.Fatal("a token without a host answers for github.com")
+	}
+}
+
 func TestAnnotatedTagIsDereferenced(t *testing.T) {
 	t.Parallel()
 	const tagSHA = "1111111111111111111111111111111111111111"

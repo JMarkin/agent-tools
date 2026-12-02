@@ -112,6 +112,9 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 	if err != nil {
 		return fetch.Result{}, "", err
 	}
+	if gh != nil && !fetch.GitHubApplies(rawURL, gh) {
+		gh = nil // the token answers for another deployment, so it is not used here
+	}
 	if gh != nil && gh.Token != "" {
 		source = gh.Source
 	}

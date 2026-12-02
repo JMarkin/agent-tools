@@ -561,6 +561,23 @@ func (f *Fetcher) githubGetter(family GitHubFamily, cred *GitHubCredential) GitH
 	}
 }
 
+// GitHubApplies reports whether the URL is repository content of the
+// credential's deployment. A caller uses it to label the envelope and to key the
+// cache by the credential that really answers, so an anonymous read never
+// claims a token it did not use.
+func GitHubApplies(rawURL string, cred *GitHubCredential) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	family := familyFor(cred.host())
+	if !family.matches(strings.ToLower(u.Host)) {
+		return false
+	}
+	_, ok := ParseGitHubRepo(u, family)
+	return ok
+}
+
 // githubToken returns the credential that may answer for this family. A token
 // declared for another deployment never answers here: the URL is read as the
 // anonymous family it belongs to instead.
