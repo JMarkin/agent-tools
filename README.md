@@ -2,63 +2,62 @@
 
 CLI-инструменты для LLM-агентов: один Go-модуль, один flake, одна dev-shell.
 
-Скачать: [Releases](https://github.com/JMarkin/agent-tools/releases) — Linux (amd64, arm64),
-macOS (amd64, arm64), Windows (amd64).
-
-| тул | один пакет (пример) |
-| --- | --- |
-| `jmdb` | `gh release download --repo JMarkin/agent-tools --pattern 'jmdb-*-linux-amd64.tar.gz'` |
-| `jget` | `gh release download --repo JMarkin/agent-tools --pattern 'jget-*-darwin-arm64.tar.gz'` |
-| `jmmail` | `gh release download --repo JMarkin/agent-tools --pattern 'jmmail-*-linux-arm64.tar.gz'` |
-| `jconf` | `gh release download --repo JMarkin/agent-tools --pattern 'jconf-*-windows-amd64.zip'` |
-
-| тул | что делает | домен |
-| --- | --- | --- |
-| [`jmdb`](jmdb) | схема, запросы, запись для PostgreSQL, ClickHouse, SQLite | базы данных |
-| [`jget`](jget) | URL → чистый markdown: кэш, гарды, браузерный движок | веб |
-| [`jmmail`](jmmail) | почта только на чтение: EWS + IMAP, локальный кэш | почта |
-| [`jconf`](jconf) | страницы, комментарии, вложения, CQL Confluence | Confluence |
+| тул                | что делает                                                | домен       |
+| ------------------ | --------------------------------------------------------- | ----------- |
+| [`jmdb`](jmdb)     | схема, запросы, запись для PostgreSQL, ClickHouse, SQLite | базы данных |
+| [`jget`](jget)     | URL → чистый markdown: кэш, гарды, браузерный движок      | веб         |
+| [`jmmail`](jmmail) | почта только на чтение: EWS + IMAP, локальный кэш         | почта       |
+| [`jconf`](jconf)   | страницы, комментарии, вложения, CQL Confluence           | Confluence  |
 
 Общий контракт: stdout — только payload, диагностика в stderr, коды выхода из
-документированного набора, у каждого тула свой `SKILL.md` для агента в `skills/<тул>/`.
+документированного набора.
+
+Агенту: [`llms.txt`](llms.txt) — установка, подключение скилла, контракт вывода,
+переменные окружения. Человеку — дальше по файлу.
 
 ## Установка
 
+### Nix
+
 ```nix
 inputs.agent-tools.url = "git+https://git.jmarkin.ru/jmarkin/agent-tools";
+```
 
-# Home Manager
-imports = [
-  inputs.agent-tools.homeManagerModules.jmdb
-  inputs.agent-tools.homeManagerModules.jget
-  inputs.agent-tools.homeManagerModules.jmmail
-];
+```nix
+home.packages = [ inputs.agent-tools.packages.${pkgs.system}.jmdb ];
+
+# или модуль: бинарь, env и декларативные подключения
 programs.jmdb.enable = true;
 ```
 
-Пакеты: `agent-tools.packages.<system>.{jmdb,jget,jmmail,jconf}`.
-Каждый ставит бинарь, shell-комплишены и свой скилл в `$out/share/<тул>/skills/<тул>`.
+Пакеты: `agent-tools.packages.<system>.{jmdb,jget,jmmail,jconf}` — бинарь, shell-комплишены
+и скилл в `$out/share/<тул>/skills/<тул>`. Без flake:
+
+```sh
+nix profile install github:JMarkin/agent-tools#jmdb
+```
 
 ### Готовые бинари
 
 Тег в [зеркале на GitHub](https://github.com/JMarkin/agent-tools/releases) собирает релиз:
-Linux (amd64, arm64), macOS (amd64, arm64), Windows (amd64) — по архиву на тул,
-плюс `checksums-sha256.txt`.
+Linux (amd64, arm64), macOS (amd64, arm64), Windows (amd64) — 20 архивов плюс
+`checksums-sha256.txt`. Имя: `<тул>-<тег>-<os>-<arch>.tar.gz` (Windows — `.zip`).
 
-Имя архива: `<тул>-<тег>-<os>-<arch>.tar.gz` (Windows — `.zip`), тег внутри имени.
-Скачать один пакет по шаблону:
+| тул      | один пакет (пример)                                                                      |
+| -------- | ---------------------------------------------------------------------------------------- |
+| `jmdb`   | `gh release download --repo JMarkin/agent-tools --pattern 'jmdb-*-linux-amd64.tar.gz'`   |
+| `jget`   | `gh release download --repo JMarkin/agent-tools --pattern 'jget-*-darwin-arm64.tar.gz'`  |
+| `jmmail` | `gh release download --repo JMarkin/agent-tools --pattern 'jmmail-*-linux-arm64.tar.gz'` |
+| `jconf`  | `gh release download --repo JMarkin/agent-tools --pattern 'jconf-*-windows-amd64.zip'`   |
 
-```bash
-gh release download --repo JMarkin/agent-tools --pattern 'jmdb-*-linux-amd64.tar.gz'
-tar xzf jmdb-*-linux-amd64.tar.gz
-./jmdb/bin/jmdb --version
-gh release download --repo JMarkin/agent-tools --pattern 'checksums-sha256.txt'
-sha256sum -c checksums-sha256.txt --ignore-missing
-```
+В архиве `<тул>/bin/<тул>` и `<тул>/share/<тул>/skills/<тул>/SKILL.md`.
+`release not found` — тегов ещё нет, ставь через Nix. Версия в бинаре совпадает с тегом
+символ в символ; `dev` или `unstable` в релизе — баг.
 
-На macOS бинарь не подписан: `xattr -d com.apple.quarantine jget/bin/jget`.
-На Windows `jget` лежит рядом с `yara_x_capi.dll` — распаковывай архив целиком.
-Версия в бинаре совпадает с тегом символ в символ; `dev` или `unstable` в релизе — баг.
+### Скилл агента
+
+Скилл лежит внутри пакета и архива. Как отдать его своему агенту (pi agent, zcode,
+что угодно ещё) — раздел «Wire the skill into an agent» в [`llms.txt`](llms.txt).
 
 ## Разработка
 
@@ -67,13 +66,11 @@ nix develop           # go, golangci-lint, gofumpt, yara-x, smolvm
 make build            # все бинари в bin/
 make test             # go test ./... (живые тесты пропускаются)
 make lint             # gofmt, go vet, golangci-lint
-make jmdb-test        # любой таргет пробрасывается в <тул>/Makefile
 make jmdb-integration # docker compose для jmdb, живой контур для jget
-nix build .#jmdb
 ```
 
 `jget` собирается с cgo (движок yara-x), поэтому хостовые сборки — только из `nix develop`.
-Остальные тулы собираются с `CGO_ENABLED=0`.
+Остальные тулы собираются с `CGO_ENABLED=0`. Правила репозитория — `AGENTS.md`.
 
 ## Структура
 
@@ -83,10 +80,10 @@ lib/                 общий код: errs, cobrahelp
 <тул>/internal/      код тула, чужие тулы его не импортируют
 <тул>/Makefile       сборка и тесты конкретного тула
 nix/package.nix      один рецепт сборки для всех тулов
-nix/home-manager/, nix/system/
 skills/<тул>/        инструкция для агента
 wiki/<тул>/          база знаний по тулу
 specs/               спеки новых фич
+.github/workflows/   сборка релиза по тегу
 ```
 
 После изменения зависимостей обнови `vendorHash` в `flake.nix`:

@@ -1,0 +1,97 @@
+# agent-tools
+
+> Four agent-facing CLIs in one Go module and one flake: jmdb (PostgreSQL, ClickHouse,
+> SQLite), jget (URL to clean markdown), jmmail (read-only mail over EWS and IMAP),
+> jconf (Confluence pages, comments, attachments, CQL). Each ships one binary, shell
+> completions and its agent skill at `share/<tool>/skills/<tool>/SKILL.md`.
+
+## Install
+
+Nix, attribute = tool name (`jmdb`, `jget`, `jmmail`, `jconf`):
+
+```sh
+nix profile install github:JMarkin/agent-tools#jmdb
+nix profile install 'git+https://git.jmarkin.ru/jmarkin/agent-tools#jmdb'   # private source
+nix build .#jmdb                                                            # inside a checkout
+```
+
+Release archive:
+
+```sh
+gh release download --repo JMarkin/agent-tools --pattern 'jmdb-*-linux-amd64.tar.gz'
+tar xzf jmdb-*.tar.gz    # -> jmdb/bin/jmdb and jmdb/share/jmdb/skills/jmdb/SKILL.md
+```
+
+Asset pattern is `<tool>-<tag>-<linux|darwin>-<amd64|arm64>.tar.gz`; Windows uses `.zip`.
+A release holds exactly 20 archives plus `checksums-sha256.txt`.
+`release not found` means no tag was pushed yet - install through Nix.
+
+Verify the version, the printed string equals the release tag:
+
+```sh
+jmdb --version      # jmdb is the only tool that takes the flag
+jget version
+jmmail version
+jconf version
+```
+
+`dev` or `unstable` from an archive is a bug. Checksums:
+
+```sh
+gh release download --repo JMarkin/agent-tools --pattern 'checksums-sha256.txt'
+sha256sum -c checksums-sha256.txt --ignore-missing
+```
+
+## Runtime notes
+
+- jget renders plain pages without a browser; the renderer runs in a microVM and needs
+  `/dev/kvm` on Linux or Hypervisor.framework on macOS arm64.
+- jget on macOS is unsigned: `xattr -d com.apple.quarantine jget/bin/jget`.
+- jget on Windows keeps `yara_x_capi.dll` beside `jget.exe`; unpack the whole archive.
+- jmmail answers `status`, `folders`, `list`, `read` and `search` from the local cache,
+  so they work offline; `sync` is the only command that needs the server.
+- jconf needs the server for every command; there is no local cache.
+
+## Wire the skill into an agent
+
+A skill is a directory holding `SKILL.md`; the directory name is the skill name.
+
+```sh
+bin=$(command -v jmdb)                              # or the unpacked jmdb/bin/jmdb
+skill=${bin%/bin/*}/share/jmdb/skills/jmdb
+ln -s "$skill" ~/.pi/agent/skills/jmdb              # pi agent: also reads ~/.agents/skills
+ln -s "$skill" ~/.zcode/skills/jmdb                 # zcode: project scope is <repo>/.zcode/skills
+```
+
+- pi agent: `~/.pi/agent/skills/<name>/SKILL.md` and `~/.agents/skills/<name>/SKILL.md`.
+- zcode: `~/.zcode/skills/<name>/SKILL.md`, project scope
+  `<repo>/.zcode/skills/<name>/SKILL.md`, and `.agents/skills` is supported too.
+- Any other agent keeps its own skills directory (Claude Code, Codex and Zed read
+  `~/.agents/skills`). Copy or symlink the same folder there; the agent owns the path.
+
+Do not paste `SKILL.md` into a prompt: agents load the description first and the body
+only when a task matches, which is what keeps the context small.
+
+## Contract every tool keeps
+
+- stdout carries the payload only; diagnostics go to stderr as `<tool>: <level>: <message>`.
+- Exit codes are stable and listed in `skills/<tool>/SKILL.md` and in `<tool> --help`.
+- Config resolution: `--config` flag, then the tool's env variable, then `./.<tool>/`,
+  then `$XDG_CONFIG_HOME/<tool>/`, then `~/.config/<tool>/`.
+- Secrets come from the environment, never from argv; an explicit config path is trusted,
+  one discovered in the current directory is not.
+
+| tool | env path | config file | secret |
+| --- | --- | --- | --- |
+| jmdb | `JMDB_CONFIG` | `.jmdb/connections.json`, `~/.jmdb` | none: URL lives in the connection |
+| jget | `JGET_CONFIG` | `~/.config/jget/settings.toml` | `JGET_OTP_<NAME>_SECRET`, encrypted session jars |
+| jmmail | `JMMMAIL_CONFIG` | `~/.config/jmmail/config.toml` | `JMMMAIL_<ACCOUNT>_PASSWORD` |
+| jconf | `JCONF_CONFIG` | `~/.config/jconf/config.toml` | `JCONF_<TARGET>_TOKEN` |
+
+## Read next
+
+- `skills/jmdb/SKILL.md`, `skills/jget/SKILL.md`, `skills/jmmail/SKILL.md`,
+  `skills/jconf/SKILL.md` - flags, output formats and exit codes, the real contract.
+- `jmdb/README.md`, `jget/README.md`, `jmmail/README.md`, `jconf/README.md` - config and
+  examples per tool.
+- `README.md` - flake outputs, Nix modules, repository layout.
