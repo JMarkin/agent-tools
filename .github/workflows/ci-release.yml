@@ -1,0 +1,236 @@
+name: ci-release
+
+# One workflow owns both gates: a pull request must pass the same build a tag
+# would publish. Only the publisher and the cache job are tag-only.
+on:
+  pull_request:
+    branches: [master]
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+      version: ${{ steps.resolve.outputs.version }}
+      asset_version: ${{ steps.resolve.outputs.asset_version }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      is_tag: ${{ steps.resolve.outputs.is_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Resolve commit, version and matrix
+        id: resolve
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD^{commit})
+          if [ "$REF_TYPE" = "tag" ]; then
+            version="$REF_NAME"
+            is_tag=true
+            matrix=$(cat <<'JSON'
+          {"include":[
+            {"goos":"linux","goarch":"amd64","runner":"ubuntu-latest","nix_system":"x86_64-linux","gate":true},
+            {"goos":"linux","goarch":"arm64","runner":"ubuntu-24.04-arm","nix_system":"aarch64-linux","gate":false},
+            {"goos":"darwin","goarch":"arm64","runner":"macos-15","nix_system":"aarch64-darwin","gate":false},
+            {"goos":"darwin","goarch":"amd64","runner":"macos-15-intel","nix_system":"","gate":false},
+            {"goos":"windows","goarch":"amd64","runner":"windows-latest","nix_system":"","gate":false}
+          ]}
+          JSON
+            )
+          else
+            version="pr-$PR_NUMBER-${commit:0:7}"
+            is_tag=false
+            matrix='{"include":[{"goos":"linux","goarch":"amd64","runner":"ubuntu-latest","nix_system":"x86_64-linux","gate":true}]}'
+          fi
+          asset_version=$(go run ./scripts/release asset-version --version "$version")
+
+          kitesurf=$(go run ./scripts/release kitesurf --file jget/nix/kitesurf-image.nix)
+          {
+            echo "commit=$commit"
+            echo "version=$version"
+            echo "asset_version=$asset_version"
+            echo "is_tag=$is_tag"
+            echo "matrix<<MATRIX_EOF"
+            printf '%s\n' "$matrix"
+            echo "MATRIX_EOF"
+            echo "kitesurf_digest=$(printf '%s\n' "$kitesurf" | sed -n 's/^image_digest=//p')"
+            echo "kitesurf_version=$(printf '%s\n' "$kitesurf" | sed -n 's/^version=//p')"
+            echo "kitesurf_ref=$(printf '%s\n' "$kitesurf" | sed -n 's/^ref=//p')"
+          } >>"$GITHUB_OUTPUT"
+
+  build:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.meta.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      ASSET_VERSION: ${{ needs.meta.outputs.asset_version }}
+      IS_TAG: ${{ needs.meta.outputs.is_tag }}
+      GOOS_TARGET: ${{ matrix.goos }}
+      GOARCH_TARGET: ${{ matrix.goarch }}
+      GATE: ${{ matrix.gate }}
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Download modules with a bounded timeout
+        timeout-minutes: 5
+        run: go mod download
+
+      - name: Install Nix
+        if: matrix.gate
+        uses: cachix/install-nix-action@v32
+      - name: Install golangci-lint from the pinned nixpkgs
+        if: matrix.gate
+        run: |
+          set -euo pipefail
+          path=$(nix build --inputs-from . nixpkgs#golangci-lint --no-link --print-out-paths)
+          echo "$path/bin" >>"$GITHUB_PATH"
+
+      # Restore before provisioning: a warm prefix skips the whole Rust build.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/yara/prefix
+          key: yara-${{ hashFiles('scripts/release/yara-x.lock') }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Provision the pinned signature engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            scripts/release/yara-windows.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" >>"$GITHUB_ENV"
+          else
+            scripts/release/yara-unix.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" >>"$GITHUB_ENV"
+          fi
+          command -v pkg-config >/dev/null || brew install pkg-config
+
+      # The gate row runs tests, lint and the packaging path against the same
+      # pinned engine the tag rows ship, so a packaging bug cannot hide until the tag.
+      - name: Unit tests and lint
+        if: matrix.gate
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          make test
+          make lint
+
+      - name: Build and package
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          scripts/release/build.sh --goos "$GOOS_TARGET" --goarch "$GOARCH_TARGET" \
+            --version "$VERSION" --out dist
+      - name: Smoke test the shipped archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/release/smoke.sh --dist dist --version "$VERSION" \
+            --goos "$GOOS_TARGET" --goarch "$GOARCH_TARGET"
+
+      - uses: actions/upload-artifact@v4
+        if: needs.meta.outputs.is_tag == 'true'
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [meta, build]
+    if: needs.meta.outputs.is_tag == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/release/publish.sh --dist dist --version "${{ needs.meta.outputs.version }}"
+
+  nix-cache:
+    needs: meta
+    if: needs.meta.outputs.is_tag == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            system: x86_64-linux
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+          - runner: macos-15
+            system: aarch64-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+      - name: Cache configured?
+        id: creds
+        env:
+          CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
+          CACHE_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [ -n "$CACHE_NAME" ] && [ -n "$CACHE_TOKEN" ]; then
+            echo "enabled=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >>"$GITHUB_OUTPUT"
+            echo "::notice::Nix cache skipped: CACHIX_CACHE_NAME or CACHIX_AUTH_TOKEN is not set"
+          fi
+      - uses: cachix/install-nix-action@v32
+        if: steps.creds.outputs.enabled == 'true'
+      - uses: cachix/cachix-action@v17
+        if: steps.creds.outputs.enabled == 'true'
+        with:
+          name: ${{ vars.CACHIX_CACHE_NAME }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
+      - name: Build and push the tagged derivations
+        if: steps.creds.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          paths=$(nix build --no-link --print-out-paths .#jmdb .#jget .#jmmail .#jconf)
+          # shellcheck disable=SC2086
+          cachix push "$CACHIX_CACHE_NAME" $paths || echo "::warning::Nix cache push failed on ${{ matrix.system }}"
+        env:
+          CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
