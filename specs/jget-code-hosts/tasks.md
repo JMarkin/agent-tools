@@ -57,6 +57,8 @@ Paths are relative to the repository root. `jf/` is `jget/internal/fetch/`,
 - [ ] T030 Update the README with the `[[code_hosts]]` example and the four kinds — `jget/README.md` (FR-014)
 - [ ] T031 Add the owner-run checklist with `//go:build live`: one line per kind per case — root, file, tree, private, bad token, missing, quota — `jget/tests/codehosts_live_test.go` (FR-014)
 - [ ] T032 Add the `codehosts-live` target that runs the checklist with `//go:build live` — `jget/Makefile` (FR-014)
+
+## Phase F — Tests that span the kinds (FR-001, FR-002, FR-003, FR-005, FR-010, FR-015)
 - [ ] T041 Write the batch-isolation test: one refused link among mixed hosts leaves every other link in the run unaffected, only the refused one carries the refusal, and its wording is `not found: <endpoint>, or not visible to credential <source>` — `jf/fetch_test.go` (FR-010, FR-009)
 - [ ] T042 Write the four-kind registry and shape test: every kind in `Hosts`, and one shared table fetching a file, a directory and a root from all four kinds and asserting the same three document shapes — `jf/codehost_test.go` (FR-001, SC-001, SC-006)
 - [ ] T043 Write the reachability test: an entry whose base answers on a private address is fetched, while the same address undeclared is still refused by the guard — `jf/codehost_test.go` (FR-015)
@@ -64,7 +66,7 @@ Paths are relative to the repository root. `jf/` is `jget/internal/fetch/`,
 - [ ] T045 Write the entry-type normalisation test: `blob`/`tree`/`commit` from GitLab and `dir`/`symlink`/`submodule` from Forgejo render as `file`/`dir`/`submodule`/`symlink` with their sizes — `jf/codehost_test.go` (FR-002, FR-003)
 - [ ] T046 Write the edge-case table: a host declared twice with two kinds (first wins, the second link is a page), an empty file, a non-text file, and a file above the size limit — `jf/codehost_test.go` (FR-005, FR-002)
 
-## Phase F — Gates
+## Phase G — Gates
 
 - [ ] T033 `gofmt -l .`, `go vet ./...`, `golangci-lint run` clean on the whole module; `gocognit` 15, `gocyclo` 10, `funlen` 100 respected by keeping one host per file — (quality gates)
 - [ ] T034 `make test` green with no live variable set, coverage ≥ 80% for `jf/` (the `internal/cli` exemption of the constitution stands) — (SC-001, SC-004, SC-005)
@@ -75,8 +77,8 @@ Paths are relative to the repository root. `jf/` is `jget/internal/fetch/`,
 
 - Phase A blocks B, C, D: the seam is what they implement.
 - Phase B blocks C and D: a kind cannot be declared before the list exists.
-- C and D are independent of each other; both block E.
-- E blocks F.
+- Phase C and D are independent of each other; both block E and F.
+- F blocks G.
 - T037 (sentinel) needs T013; T038 needs T012; T040 needs T013; T041 needs T006.
 - T039 needs T016 and lands with T018.
 - T042 needs T024 (all four kinds registered); T043 needs T013; T044 needs T024; T045 needs T018 and T024; T046 needs T011.
