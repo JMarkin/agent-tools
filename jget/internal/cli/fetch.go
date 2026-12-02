@@ -608,13 +608,15 @@ func credFingerprint(header http.Header, cookies []*http.Cookie) string {
 }
 
 // credFingerprintWith adds the code-host token to the header and cookie
-// fingerprint, so a token read never reuses an anonymous version.
+// fingerprint, so a token read never reuses an anonymous version. The token value
+// alone is hashed: the kind keeps deployments apart, and the scheme names no
+// secret, so folding it in would only split one credential into two entries.
 func credFingerprintWith(header http.Header, cookies []*http.Cookie, entry *fetch.Entry) string {
 	base := credFingerprint(header, cookies)
 	if entry == nil || entry.Token == "" {
 		return base
 	}
-	return cookiespkg.Fingerprint([]string{base, string(entry.Kind)}, valueHash("Bearer "+entry.Token)...)
+	return cookiespkg.Fingerprint([]string{base, string(entry.Kind)}, valueHash(entry.Token)...)
 }
 
 // valueHash keeps two credentials apart without carrying either of them: 12 hex

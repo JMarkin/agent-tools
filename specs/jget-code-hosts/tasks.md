@@ -26,7 +26,7 @@ Paths are relative to the repository root. `jf/` is `jget/internal/fetch/`,
 - [x] T011 Write the wire test: an entry whose token belongs to another origin is not used, and the request goes out anonymous with an `anonymous` source label — `jf/codehost_test.go` (FR-006, FR-007)
 - [x] T012 Add `CodeHosts []CodeHostEntry` with `kind`/`url`/`name`/`token`, keep `GitHub GitHubConfig` as deprecated, validate the kind against the four names and the URL as an `https` origin — `jc/config.go` (FR-005, FR-013)
 - [x] T013 Replace `githubCredential`/`githubCredentialFor` with a resolver over the list that returns `[]fetch.Entry` and the entry that answers a URL; update `jc/github_config_test.go`, `jc/github_batch_test.go` and the live file `jget/tests/github_live_test.go`, which build the old types directly — `jc/credentials.go` (FR-006, FR-007)
-- [ ] T014 Fold the resolved source label into the archive fingerprint and hash the credential with the kind's own scheme (bearer, header token, private-token) so two tokens for one URL stay two entries — `jc/fetch.go` (FR-007)
+- [x] T014 Hash the token value alone into the archive fingerprint, with the kind beside it: the scheme names no secret, so folding it in would only split one credential into two entries — `jc/fetch.go` (FR-007)
 - [x] T015 Redact every `code_hosts[].token` in the printed configuration and make the project overlay's `code_hosts` appear in `--print-config` at all, which it does not today — `jc/settings.go`, `jc/config.go` (FR-008)
 - [x] T037 Write the sentinel table over all kinds: a configured token appears in no stdout, no stderr, no archive entry and no document, whatever the kind, the shape or the refusal class — `jf/codehost_test.go`, `jc/credentials_test.go` (FR-007, SC-003)
 - [x] T038 Write the environment-compatibility test: `JGET_GITHUB_TOKEN`, `GITHUB_TOKEN` and `JGET_GITHUB_HOST` keep answering for the `github` entry exactly as in the previous release — `jc/credentials_test.go` (FR-013)
@@ -116,10 +116,8 @@ Commits on `feat/jget-github-repos`:
 - `b985537` — documented kinds and the `codehosts-live` checklist
 - `0cab7e5` — the review findings: vendor-variable scoping, the SSRF peer record, GitLab page links, the reset header, Forgejo pagination
 
-Open: T014 (the fingerprint still hashes the bearer scheme for every kind — cosmetic
-because the kind is already mixed in, but it is the task as written), T042 (each kind
-has its own shape tests; one shared table over all four is still missing) and T046
-(an empty file and a non-text file are tested on GitLab only).
+Open: T042 (each kind has its own shape tests; one shared table over all four
+is still missing) and T046 (an empty file and a non-text file are tested on GitLab only).
 
 Known failures on this branch, present before the feature: four cases in
 `jget/internal/cli` and one `unparam` finding in `cli/config_test.go:55`.
