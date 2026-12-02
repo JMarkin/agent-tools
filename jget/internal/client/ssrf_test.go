@@ -1,0 +1,166 @@
+package client
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+)
+
+// guardFor builds a guard the way the cli does, with the declared origins.
+func guardFor(t *testing.T, origins ...string) *Guard {
+	t.Helper()
+	guard, err := NewGuard(false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard.AllowOrigins(origins)
+	return guard
+}
+
+// TestGuardRefusesUndeclaredPrivateRanges covers FR-015 for a plain guard: no
+// declaration, no private address.
+func TestGuardRefusesUndeclaredPrivateRanges(t *testing.T) {
+	t.Parallel()
+	guard := guardFor(t)
+	cases := []struct {
+		ip      string
+		blocked bool
+	}{
+		{ip: "127.0.0.1", blocked: true},
+		{ip: "127.0.0.2", blocked: true},
+		{ip: "10.1.2.3", blocked: true},
+		{ip: "172.20.0.1", blocked: true},
+		{ip: "192.168.1.5", blocked: true},
+		{ip: "169.254.169.254", blocked: true},
+		{ip: "::1", blocked: true},
+		{ip: "fd00::1", blocked: true},
+		{ip: "93.184.216.34"},
+		{ip: "2606:2800:220:1::1"},
+	}
+	for _, tc := range cases {
+		err := guard.Check(net.ParseIP(tc.ip))
+		if tc.blocked && errs.CodeOf(err) != errs.Blocked {
+			t.Fatalf("%s: err = %v, want blocked", tc.ip, err)
+		}
+		if !tc.blocked && err != nil {
+			t.Fatalf("%s: err = %v, want nil", tc.ip, err)
+		}
+	}
+}
+
+// TestGuardAllowlistPermitsOneRange keeps the explicit CIDR escape working.
+func TestGuardAllowlistPermitsOneRange(t *testing.T) {
+	t.Parallel()
+	guard, err := NewGuard(false, []string{"10.1.2.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.Check(net.ParseIP("10.1.2.3")); err != nil {
+		t.Fatalf("allowlisted range refused: %v", err)
+	}
+	if err := guard.Check(net.ParseIP("10.1.3.3")); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("range outside the allowlist: err = %v, want blocked", err)
+	}
+}
+
+// TestGuardDeclaredOriginIsReachable covers FR-015 on the guard: the declared
+// origin passes, and no other private host or port of it does.
+func TestGuardDeclaredOriginIsReachable(t *testing.T) {
+	t.Parallel()
+	guard := guardFor(t, "https://127.0.0.1:8443")
+	cases := []struct {
+		raw     string
+		blocked bool
+	}{
+		{raw: "https://127.0.0.1:8443/api/v4/projects"},
+		{raw: "https://127.0.0.1:8443/owner/repo/blob/main/a.md"},
+		{raw: "https://127.0.0.1:9443/api/v4/projects", blocked: true},
+		{raw: "https://127.0.0.2:8443/api/v4/projects", blocked: true},
+		{raw: "https://10.0.0.5:8443/api/v4/projects", blocked: true},
+	}
+	for _, tc := range cases {
+		u, err := url.Parse(tc.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = guard.CheckURL(context.Background(), u)
+		if tc.blocked && errs.CodeOf(err) != errs.Blocked {
+			t.Fatalf("%s: err = %v, want blocked", tc.raw, err)
+		}
+		if !tc.blocked && err != nil {
+			t.Fatalf("%s: err = %v, want nil", tc.raw, err)
+		}
+	}
+	// The exemption is the named origin, not the address: a bare address check
+	// stays strict, so an undeclared host resolving there is still refused.
+	if err := guard.Check(net.ParseIP("127.0.0.1")); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("Check on a declared address = %v, want blocked", err)
+	}
+}
+
+// TestGuardControlExemptsTheDeclaredPeer covers the impersonated transport, where
+// the dialer hands the guard an address and no name.
+func TestGuardControlExemptsTheDeclaredPeer(t *testing.T) {
+	t.Parallel()
+	guard := guardFor(t, "https://127.0.0.1:8443")
+	if err := guard.Control("tcp", "127.0.0.1:8443", nil); err != nil {
+		t.Fatalf("declared peer refused: %v", err)
+	}
+	if err := guard.Control("tcp", "127.0.0.1:9443", nil); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("undeclared port: err = %v, want blocked", err)
+	}
+	if err := guard.Control("tcp", "127.0.0.2:8443", nil); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("undeclared host: err = %v, want blocked", err)
+	}
+
+	// A named declaration proves itself through the address it resolves to.
+	named := guardFor(t, "https://localhost:8443")
+	if err := named.Control("tcp", "127.0.0.1:8443", nil); err != nil {
+		t.Fatalf("peer of a declared name refused: %v", err)
+	}
+	if err := named.Control("tcp", "127.0.0.1:9443", nil); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("peer on an undeclared port: err = %v, want blocked", err)
+	}
+	if err := named.Control("tcp", "not-an-address", nil); err == nil {
+		t.Fatal("control accepted an unparsable peer")
+	}
+}
+
+// TestGuardDialReachesTheDeclaredOrigin covers the plain transport, where the
+// guard owns the dial and sees the name.
+func TestGuardDialReachesTheDeclaredOrigin(t *testing.T) {
+	t.Parallel()
+	reached := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+	}))
+	defer srv.Close()
+
+	fetch := func(guard *Guard) error {
+		c, err := New(Options{Timeout: time.Second, Guard: guard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Get(context.Background(), srv.URL, nil)
+		return err
+	}
+	if err := fetch(guardFor(t, srv.URL)); err != nil {
+		t.Fatalf("declared loopback refused: %v", err)
+	}
+	if !reached {
+		t.Fatal("the declared request never reached the server")
+	}
+	reached = false
+	if err := fetch(guardFor(t)); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("undeclared loopback: err = %v, want blocked", err)
+	}
+	if reached {
+		t.Fatal("the undeclared request reached the server")
+	}
+}

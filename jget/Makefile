@@ -5,7 +5,7 @@ COVER_MIN ?= 80
 COVER_EXEMPT := .*/internal/cli|.*/internal/browser|jget/cmd/jget
 
 # cgo: build/test/lint need pkg-config and yara_x_capi from the devShell (nix develop).
-.PHONY: build test lint cover live github-live clean
+.PHONY: build test lint cover live github-live codehosts-live clean
 
 build:
 	$(GO) build ./...
@@ -41,6 +41,11 @@ live:
 # JGET_LIVE_GITHUB_PRIVATE. Prints one line per check.
 github-live:
 	$(GO) test -tags=live -run TestManualGitHub -v ./tests/...
+
+# Owner-run checklist of every code host kind. Needs JGET_LIVE_<KIND>_URL and
+# JGET_LIVE_<KIND>_REPO; tokens come from JGET_<KIND>_TOKEN. One line per case.
+codehosts-live:
+	$(GO) test -tags=live -run TestManualCodeHosts -v ./tests/...
 
 clean:
 	rm -f coverage.out

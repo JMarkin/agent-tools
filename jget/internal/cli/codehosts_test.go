@@ -3,13 +3,18 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/client"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 )
@@ -517,9 +522,60 @@ func TestPrintConfigShowsProjectCodeHosts(t *testing.T) {
 }
 
 // TestDeclaredPrivateHostIsReachable covers FR-015: declaring an entry is what
-// makes a private address reachable, while an undeclared one stays refused. The
-// exemption belongs to the guard the fetcher builds, so the hook has to come
-// from the fetch track.
+// makes a private address reachable, while an undeclared one stays refused.
 func TestDeclaredPrivateHostIsReachable(t *testing.T) {
-	t.Skip("owned by the fetch track: the guard must exempt the origins of the declared entries")
+	clearTokenEnv(t)
+	var reached bool
+	serve := func() *httptest.Server {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			reached = true
+			fmt.Fprint(w, `{"version":"1.21.0"}`)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	declared, other := serve(), serve()
+	pool := x509.NewCertPool()
+	pool.AddCert(declared.Certificate())
+	pool.AddCert(other.Certificate())
+
+	resolved := func(a *app) *client.Guard {
+		t.Helper()
+		guard, err := a.guard()
+		if err != nil {
+			t.Fatalf("guard: %v", err)
+		}
+		return guard
+	}
+	get := func(guard *client.Guard, raw string) error {
+		t.Helper()
+		c, err := client.New(client.Options{Timeout: 5 * time.Second, Guard: guard, RootCAs: pool})
+		if err != nil {
+			t.Fatalf("client: %v", err)
+		}
+		_, err = c.Get(context.Background(), raw, nil)
+		return err
+	}
+
+	declaring := newTestApp(Config{CodeHosts: []CodeHostEntry{{Kind: "forgejo", URL: declared.URL}}}, ProjectSettings{})
+	if err := get(resolved(declaring), declared.URL+"/api/v1/version"); err != nil {
+		t.Fatalf("declared origin refused: %v", err)
+	}
+	if !reached {
+		t.Fatal("the declared request never reached the server")
+	}
+
+	// The declaration covers one origin: the same address undeclared, and every
+	// other private host, stay refused.
+	reached = false
+	undeclared := newTestApp(Config{}, ProjectSettings{})
+	if err := get(resolved(undeclared), declared.URL+"/api/v1/version"); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("undeclared loopback: err = %v, want blocked", err)
+	}
+	if err := get(resolved(declaring), other.URL+"/api/v1/version"); errs.CodeOf(err) != errs.Blocked {
+		t.Fatalf("undeclared private host: err = %v, want blocked", err)
+	}
+	if reached {
+		t.Fatal("a refused request reached a server")
+	}
 }

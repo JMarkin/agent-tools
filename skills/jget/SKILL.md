@@ -88,30 +88,70 @@ jget fetch <url> --header "Authorization: Bearer $TOKEN"
 
 Precedence: explicit header, then session, then browser profile.
 
-## Reading a GitHub repository
+## Reading a repository
 
-A repository link is answered from the repository itself, not from a rendered page: the file's
-stored bytes, the entries of a directory, or the description, default branch, top-level listing
-and README of a repository root.
-
-```bash
-jget https://github.com/<owner>/<repo>/blob/<ref>/<path>   # the file, verbatim
-jget https://github.com/<owner>/<repo>/tree/<ref>/<dir>    # one line per entry
-jget https://github.com/<owner>/<repo>                     # description, branch, listing, README
-```
-
-Set a token for private repositories and for the raised quota. Never put it in an argument:
+A repository link on a declared code host is answered from the repository itself, not from a
+rendered page: the file's stored bytes, the entries of a directory, or the description,
+default branch, top-level listing and README of a repository root.
 
 ```bash
-export JGET_GITHUB_TOKEN=...     # or [github] token in an owner-only settings file
+jget https://gitlab.example.com/team/app/-/blob/main/cmd/serve.go  # the file, verbatim
+jget https://gitlab.example.com/team/app/-/tree/main/internal      # one line per entry
+jget https://gitlab.example.com/team/app                           # description, branch, listing
+jget https://code.example.com/team/app/src/branch/main/README.md   # forgejo or gitea
 ```
 
-Order: `JGET_GITHUB_TOKEN`, `GITHUB_TOKEN`, the project `[github]`, the user `[github]`.
-`JGET_GITHUB_HOST` names an Enterprise deployment for the environment token. The token reaches
-only the hosts of that deployment, and the page cookies never travel with it. Without a token,
-public repository links still work at the anonymous quota.
+Four kinds are read — `github`, `gitlab`, `forgejo`, `gitea` — and all four answer the same
+three shapes, so read the answer, not the host.
 
-Issue, pull-request, wiki and gist links are unaffected and keep their page conversion.
+| Kind | File | Directory | Root |
+|---|---|---|---|
+| `github` | `/<o>/<r>/blob/<ref>/<path>` | `/<o>/<r>/tree/<ref>[/<path>]` | `/<o>/<r>` |
+| `gitlab` | `/<project>/-/blob/<ref>/<path>` | `/<project>/-/tree/<ref>[/<path>]` | `/<project>` |
+| `forgejo` | `/<o>/<r>/src/branch/<ref>/<path>` | `/<o>/<r>/src/branch/<ref>[/<path>]` | `/<o>/<r>` |
+| `gitea` | same as `forgejo` | same as `forgejo` | same as `forgejo` |
+
+`<project>` is the whole GitLab path, subgroups included.
+
+A link that names no ref takes the host's default branch and reports it in the document.
+Never prepend `main` yourself: a repository whose default is `master` or `develop` is read
+correctly only because the tool asks the host instead of guessing.
+
+### Declare a host
+
+One entry per deployment, in `~/.config/jget/settings.toml` or `.jget/settings.toml`:
+
+```toml
+[[code_hosts]]
+kind = "gitlab"
+url  = "https://gitlab.example.com"
+name = "corp"        # token from JGET_CORP_TOKEN
+```
+
+`kind` is one of the four names, and `url` is a bare `https://host[:port]` — no path, no
+query. A token never goes in the file, in an argument or in the URL; export the variable the
+entry names:
+
+```bash
+export JGET_CORP_TOKEN=...     # an unnamed entry uses JGET_GITLAB_TOKEN
+```
+
+Order: `JGET_<NAME>_TOKEN`, `JGET_<KIND>_TOKEN`, the vendor variable (`GITHUB_TOKEN` on
+github.com, `GITLAB_TOKEN` on gitlab.com), the project file, the user file. A token reaches
+only the hosts of its own entry, and the envelope's `credential_source` names the variable
+it came from, never the value.
+
+A host you have not declared is not a repository host: its link keeps the page conversion.
+Issue, pull-request, merge-request, wiki and gist links keep it too, on every kind.
+
+### A 404 on a private repository is not a permission error
+
+Every host answers `404`, not `403`, for a repository the credential cannot see, so the
+status cannot tell a missing repository from a forbidden one. Exit 4 with `or not visible to
+credential <source>` means exactly that: either, and the message names the credential it
+tried. Check the token on the host's own interface before blaming the read — a fine-grained
+GitHub token must select the repository, a GitLab token needs `read_repository`, a
+Forgejo or Gitea token needs `read:repository`.
 
 ## Non-GET
 
@@ -190,9 +230,9 @@ jget --print-config             # the resolved configuration
 | 0 | success |
 | 1 | generic failure, or a failed task in a batch |
 | 2 | usage error |
-| 4 | a GitHub repository, ref or path is absent, or invisible to this credential |
-| 5 | a credential was rejected |
-| 6 | the quota is exhausted; the message names the reset time |
+| 4 | a repository, ref or path is absent on any code host, or invisible to this credential (a 404 on a private repository is not a permission error) |
+| 5 | a credential was rejected, on any code host |
+| 6 | the quota is exhausted; the message names the reset time the host reported |
 | 8 | network failure, including a non-2xx status |
 | 9 | blocked: SSRF guard, challenge, or guard refusal |
 | 10 | unreadable: below the quality threshold, unsupported type |
