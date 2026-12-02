@@ -2,6 +2,16 @@
 
 CLI-инструменты для LLM-агентов: один Go-модуль, один flake, одна dev-shell.
 
+Скачать: [Releases](https://github.com/JMarkin/agent-tools/releases) — Linux (amd64, arm64),
+macOS (amd64, arm64), Windows (amd64).
+
+| тул | один пакет (пример) |
+| --- | --- |
+| `jmdb` | `gh release download --repo JMarkin/agent-tools --pattern 'jmdb-*-linux-amd64.tar.gz'` |
+| `jget` | `gh release download --repo JMarkin/agent-tools --pattern 'jget-*-darwin-arm64.tar.gz'` |
+| `jmmail` | `gh release download --repo JMarkin/agent-tools --pattern 'jmmail-*-linux-arm64.tar.gz'` |
+| `jconf` | `gh release download --repo JMarkin/agent-tools --pattern 'jconf-*-windows-amd64.zip'` |
+
 | тул | что делает | домен |
 | --- | --- | --- |
 | [`jmdb`](jmdb) | схема, запросы, запись для PostgreSQL, ClickHouse, SQLite | базы данных |
@@ -31,12 +41,18 @@ programs.jmdb.enable = true;
 
 ### Готовые бинари
 
-Тег в зеркале на GitHub собирает релиз: Linux (amd64, arm64), macOS (amd64, arm64),
-Windows (amd64) — по архиву на тул, плюс `checksums-sha256.txt`.
+Тег в [зеркале на GitHub](https://github.com/JMarkin/agent-tools/releases) собирает релиз:
+Linux (amd64, arm64), macOS (amd64, arm64), Windows (amd64) — по архиву на тул,
+плюс `checksums-sha256.txt`.
+
+Имя архива: `<тул>-<тег>-<os>-<arch>.tar.gz` (Windows — `.zip`), тег внутри имени.
+Скачать один пакет по шаблону:
 
 ```bash
-tar xzf jget-v1.0.0-linux-amd64.tar.gz
-./jget/bin/jget version
+gh release download --repo JMarkin/agent-tools --pattern 'jmdb-*-linux-amd64.tar.gz'
+tar xzf jmdb-*-linux-amd64.tar.gz
+./jmdb/bin/jmdb --version
+gh release download --repo JMarkin/agent-tools --pattern 'checksums-sha256.txt'
 sha256sum -c checksums-sha256.txt --ignore-missing
 ```
 
