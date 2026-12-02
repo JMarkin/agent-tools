@@ -232,22 +232,7 @@ func stripGitSuffix(seg string) string {
 // request addresses the commit, never the user's ref name.
 func (f *Fetcher) resolveRevision(ctx context.Context, link GitHubLink, get GitHubGet) (ResolvedRevision, error) {
 	if len(link.RefPath) == 0 {
-		repo, err := readJSON[githubRepo](ctx, get, f.githubAPI(link, ""), githubAccept)
-		if err != nil {
-			return ResolvedRevision{}, err
-		}
-		branch := strings.TrimSpace(repo.DefaultBranch)
-		if branch == "" {
-			return ResolvedRevision{}, errs.New(errs.Unreadable, "github: %s/%s names no default branch", link.Owner, link.Repo)
-		}
-		commit, err := readJSON[githubCommit](ctx, get, f.githubAPI(link, "/commits/"+escapeSegment(branch)), githubAccept)
-		if err != nil {
-			return ResolvedRevision{}, err
-		}
-		if commit.SHA == "" {
-			return ResolvedRevision{}, errs.New(errs.Unreadable, "github: %s/%s default branch %q has no commit", link.Owner, link.Repo, branch)
-		}
-		return ResolvedRevision{Commit: commit.SHA, Ref: branch, Branch: branch}, nil
+		return f.defaultRevision(ctx, link, get)
 	}
 	// A link that carries a commit id needs no resolution at all.
 	for i, seg := range link.RefPath {
@@ -255,7 +240,37 @@ func (f *Fetcher) resolveRevision(ctx context.Context, link GitHubLink, get GitH
 			return ResolvedRevision{Commit: seg, Ref: seg, Segments: i + 1}, nil
 		}
 	}
+	// HEAD is the web UI's alias for the default branch, not a ref the
+	// interface knows, so it resolves the same way a bare repository link does.
+	if strings.EqualFold(link.RefPath[0], "HEAD") {
+		rev, err := f.defaultRevision(ctx, link, get)
+		if err != nil {
+			return ResolvedRevision{}, err
+		}
+		rev.Segments = 1
+		return rev, nil
+	}
 	return f.resolveNamedRef(ctx, link, get)
+}
+
+// defaultRevision resolves the repository's default branch to its commit.
+func (f *Fetcher) defaultRevision(ctx context.Context, link GitHubLink, get GitHubGet) (ResolvedRevision, error) {
+	repo, err := readJSON[githubRepo](ctx, get, f.githubAPI(link, ""), githubAccept)
+	if err != nil {
+		return ResolvedRevision{}, err
+	}
+	branch := strings.TrimSpace(repo.DefaultBranch)
+	if branch == "" {
+		return ResolvedRevision{}, errs.New(errs.Unreadable, "github: %s/%s names no default branch", link.Owner, link.Repo)
+	}
+	commit, err := readJSON[githubCommit](ctx, get, f.githubAPI(link, "/commits/"+escapeSegment(branch)), githubAccept)
+	if err != nil {
+		return ResolvedRevision{}, err
+	}
+	if commit.SHA == "" {
+		return ResolvedRevision{}, errs.New(errs.Unreadable, "github: %s/%s default branch %q has no commit", link.Owner, link.Repo, branch)
+	}
+	return ResolvedRevision{Commit: commit.SHA, Ref: branch, Branch: branch}, nil
 }
 
 // resolveNamedRef resolves a branch, a tag or a short commit id. A branch needs

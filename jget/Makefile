@@ -5,7 +5,7 @@ COVER_MIN ?= 80
 COVER_EXEMPT := .*/internal/cli|.*/internal/browser|jget/cmd/jget
 
 # cgo: build/test/lint need pkg-config and yara_x_capi from the devShell (nix develop).
-.PHONY: build test lint cover live clean
+.PHONY: build test lint cover live github-live clean
 
 build:
 	$(GO) build ./...
@@ -35,6 +35,12 @@ cover:
 live:
 	# real network, real artifact: skipped without one (see specs/003-kitesurf-vm-engine/quickstart.md)
 	$(GO) test -tags=live ./tests/...
+
+# Owner-run checklist of the GitHub repository read path. Needs
+# JGET_LIVE_GITHUB_REPO and, for the private cases, JGET_GITHUB_TOKEN plus
+# JGET_LIVE_GITHUB_PRIVATE. Prints one line per check.
+github-live:
+	$(GO) test -tags=live -run TestManualGitHub -v ./tests/...
 
 clean:
 	rm -f coverage.out

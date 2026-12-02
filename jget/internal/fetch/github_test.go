@@ -257,6 +257,13 @@ func TestResolveRevision(t *testing.T) {
 			want:  ResolvedRevision{Commit: sha, Ref: "main", Segments: 3},
 		},
 		{
+			name:  "HEAD resolves the default branch",
+			url:   "https://github.com/acme/widgets/blob/HEAD/a.md",
+			repo:  fakeRepo{meta: `{"default_branch":"trunk"}`, branches: map[string]string{"trunk": sha}},
+			calls: 2,
+			want:  ResolvedRevision{Commit: sha, Ref: "trunk", Branch: "trunk", Segments: 1},
+		},
+		{
 			name:  "unknown ref is not found",
 			url:   "https://github.com/acme/widgets/blob/nope/a.md",
 			repo:  fakeRepo{branches: map[string]string{"main": sha}},

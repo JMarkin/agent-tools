@@ -76,13 +76,22 @@ nix build .#jget && ./result/bin/jget version
 
 ## Opt-in live check
 
+The owner-run checklist prints one line per check:
+
 ```bash
-export JGET_LIVE_GITHUB_REPO=<owner/repo>          # a repository the token can read
-export JGET_LIVE_GITHUB_PRIVATE=<owner/private>    # optional
-make jget-integration                              # from the repo root; `go test -tags=live ./tests/...`
+cd /projects/jmarkin/wt/jget-github-repos
+export JGET_GITHUB_TOKEN=...                  # read-only token, never in argv
+export JGET_LIVE_GITHUB_REPO=owner/repo        # a repository the token can read
+export JGET_LIVE_GITHUB_FILE=README.md         # optional, default README.md
+export JGET_LIVE_GITHUB_PRIVATE=owner/private  # optional, enables the 401 check
+nix develop --command make -C jget github-live
 ```
 
-Every case skips while its variable is empty.
+It covers the root, file and listing shapes, the JSON envelope, token absence in every
+payload, exit 4 for a missing repository and exit 5 for a rejected token. A check whose
+variable is unset prints `skipped` with the name to set.
+
+Whole live suite (`tests/...`, engine included): `make jget-integration` from the repository root.
 
 ## What must not happen
 

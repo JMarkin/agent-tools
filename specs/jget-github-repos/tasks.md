@@ -164,10 +164,15 @@ Dropped: T036 (an anonymous repository link now takes the repository path, which
 Remaining: T043, the opt-in live read, which needs a read-only token the owner must supply:
 
 ```bash
-export JGET_GITHUB_TOKEN=...                 # read-only token, never in argv
-export JGET_LIVE_GITHUB_REPO=<owner/repo>    # a repository the token can read
-export JGET_LIVE_GITHUB_PRIVATE=<owner/private>   # optional
-make jget-integration
+export JGET_GITHUB_TOKEN=...                       # read-only token, never in argv
+export JGET_LIVE_GITHUB_REPO=<owner/repo>          # a repository the token can read
+export JGET_LIVE_GITHUB_FILE=README.md             # optional
+export JGET_LIVE_GITHUB_PRIVATE=<owner/private>    # optional, enables the 401 check
+nix develop --command make -C jget github-live
 ```
+
+The checklist test is `TestManualGitHub` in `jget/tests/github_live_test.go`; it prints one
+line per check and skips a line whose variable is unset. Verified against `golang/go`
+anonymously before T043.
 
 Known failures, present on `master` before this feature: four cases in `jget/internal/cli` (`TestFetchOfflineDistinguishesStaleFromMiss`, `TestFetchDiff`, `TestCacheShowSeesCredentialedEntry`, `TestMaxStaleResolvesFromFileEnvAndFlag`) and one `unparam` lint finding in `jget/internal/cli/config_test.go:55`.

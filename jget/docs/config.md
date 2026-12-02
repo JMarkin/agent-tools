@@ -290,8 +290,20 @@ Only read by tests behind the `live` build tag; `go test ./...` never uses them.
 | `JGET_LIVE_AUTH_VALUE` | cookie value for that name |
 | `JGET_LIVE_CONFLUENCE_URL` | Confluence page for the live provider test; its credential comes from `.jget/settings.toml`, and the test skips when the variable is unset |
 | `JGET_LIVE_GITHUB_REPO` | `owner/repo` a token can read, for the live repository read |
+| `JGET_LIVE_GITHUB_FILE` | path inside that repository for the file check; `README.md` by default |
 | `JGET_LIVE_GITHUB_PRIVATE` | `owner/repo` that only a token can read; skipped when unset |
 | `JGET_GITHUB_TOKEN` | token for both GitHub live cases; the cases skip when it is unset |
+
+The owner-run checklist prints one line per check and needs only the live tag:
+
+```bash
+JGET_GITHUB_TOKEN=... JGET_LIVE_GITHUB_REPO=owner/repo JGET_LIVE_GITHUB_PRIVATE=owner/private \
+  make -C jget github-live
+```
+
+It covers the three document shapes, the JSON envelope, token absence in every
+payload, exit 4 for a repository that does not exist and exit 5 for a rejected
+token. A skipped line names the variable to set.
 
 ## See also
 
