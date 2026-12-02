@@ -11,11 +11,10 @@ func TestHostFor(t *testing.T) {
 	t.Parallel()
 
 	f := &Fetcher{}
-	if _, ok := f.HostFor(KindGitHub); !ok {
-		t.Fatal("github kind is not registered")
-	}
-	if _, ok := f.HostFor(KindGitLab); ok {
-		t.Fatal("gitlab kind is registered but not implemented")
+	for _, kind := range Kinds {
+		if _, ok := f.HostFor(kind); !ok {
+			t.Fatalf("%s kind is not registered", kind)
+		}
 	}
 
 	h, _ := f.HostFor(KindGitHub)

@@ -157,7 +157,10 @@ type host interface {
 // read. An unlisted kind is not a repository host: adding one is one line here
 // and one file of its own.
 var kinds = map[Kind]func(*Fetcher) host{
-	KindGitHub: func(f *Fetcher) host { return githubHost{f: f} },
+	KindGitHub:  func(f *Fetcher) host { return githubHost{f: f} },
+	KindGitLab:  func(f *Fetcher) host { return gitlabHost{f: f} },
+	KindForgejo: func(f *Fetcher) host { return forgejoHost{f: f, kind: KindForgejo} },
+	KindGitea:   func(f *Fetcher) host { return forgejoHost{f: f, kind: KindGitea} },
 }
 
 // HostFor returns the implementation of kind, or false for a kind this build
@@ -171,11 +174,16 @@ func (f *Fetcher) HostFor(k Kind) (host, bool) {
 }
 
 // familyOf returns the bases one entry may reach. github.com has its own
-// siblings; every other deployment stands for itself.
+// siblings; every other deployment stands for itself under its interface path.
 func familyOf(e Entry) Family {
+	host := hostOf(baseHost(e.Base))
 	switch e.Kind {
 	case KindGitHub:
-		return githubFamily(baseHost(e.Base))
+		return githubFamily(host)
+	case KindGitLab:
+		return Family{Origin: host, API: host + "/api/v4", Raw: []string{host}, Archive: []string{host}}
+	case KindForgejo, KindGitea:
+		return Family{Origin: host, API: host + "/api/v1", Raw: []string{host}, Archive: []string{host}}
 	default:
 		return Family{}
 	}
