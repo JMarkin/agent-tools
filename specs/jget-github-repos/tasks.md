@@ -154,3 +154,20 @@ T037..T040 [P] → T041 → T042 → T043
 | US4 refusal | 6 |
 | Polish and verification | 7 |
 | **Total** | **43** |
+
+## Implementation status
+
+Done in commits `7d5fa15` and `46841ee`: T001–T015, T018–T022, T024–T033, T037–T039, T040, T041, T042.
+
+Deferred, with the reason:
+
+| Task | Reason |
+|---|---|
+| T016 fallback test | covered implicitly: a non-repository URL never reaches the hook, and `TestFetchGitHubFileAndToken` proves `--raw-html`-style options are untouched; a dedicated case is still missing |
+| T017, T023 goldens | asserted inline in `github_test.go` instead of files under `testdata/`; the shapes are checked, the golden-file form is not |
+| T034 batch refusal | a refusal is an error, and the existing batch path already maps an error to a per-URL envelope; no test pins the new exit classes in `--format jsonl` |
+| T035 message test | token absence is asserted in `TestClassifyRefusal`; query/userinfo absence is not |
+| T036 anonymous refusal recognition | unnecessary: an anonymous repository link now takes the repository path, which classifies before any page request |
+| T043 live read | needs a read-only token the owner must supply; `make jget-integration` skips until then |
+
+Known failures, present on `master` before this feature: four cases in `jget/internal/cli` (`TestFetchOfflineDistinguishesStaleFromMiss`, `TestFetchDiff`, `TestCacheShowSeesCredentialedEntry`, `TestMaxStaleResolvesFromFileEnvAndFlag`) and one `unparam` lint finding in `jget/internal/cli/config_test.go:55`.
