@@ -35,6 +35,8 @@ jmdb/testdata/sqlite/
 # Spec Kit runtime cache (regenerated)
 .specify/extensions/.cache/
 .specify/workflows/runs
+# current feature pointer, per-session
+.specify/feature.json
 .specify/extensions/**/*-config.local.yml
 .specify/extensions/**/*.local.yml
 

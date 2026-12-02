@@ -27,7 +27,7 @@ flowchart TD
     RES["8b. /gitlab-review-resolve<br/>закрыть треды"]
 
     Q --> S
-    S -. "hook: agent-context.update<br/>(mandatory)" .-> CL
+    S --> CL
     CL --> P
     P -. "hook: wiki.ingest<br/>(optional)" .-> T
     T --> A
@@ -51,7 +51,7 @@ flowchart TD
 | # | Команда | Артефакт | Хук после |
 | --- | --- | --- | --- |
 | 0 | `/speckit.wiki.query` | ответ с цитатами из `wiki/pages/*` | — |
-| 1 | `/speckit-specify` | `specs/<task-name>/spec.md` + `checklists/requirements.md` | `agent-context.update` (mandatory) |
+| 1 | `/speckit-specify` | `specs/<task-name>/spec.md` + `checklists/requirements.md` | — |
 | 2 | `/speckit-clarify` | апдейт `spec.md`, секция `## Clarifications` | — |
 | 3 | `/speckit-plan` | `plan.md` | `wiki.ingest` (optional) |
 | 4 | `/speckit-tasks` | `tasks.md` (dependency-ordered) | — |
@@ -150,7 +150,6 @@ specify workflow run conflict-resolve -i spec="описание ситуации
 ├── templates/                шаблоны spec/plan/tasks/checklist/...
 ├── workflows/                воркфлоу speckit (workflow.yml)
 ├── extensions/               установленные расширения
-│   ├── agent-context/        обновление AGENTS.md после specify/plan
 │   ├── artifacts/            генерация review.md, testing.md
 │   ├── cleanup/              post-implement ревью tech debt
 │   ├── gitlab-review/        интеграция с GitLab MR (glab)

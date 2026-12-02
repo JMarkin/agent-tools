@@ -1,21 +1,11 @@
 installed:
-- agent-context
 - artifacts
 - cleanup
-- wiki
 - gitlab-review
+- wiki
 settings:
   auto_execute_hooks: true
 hooks:
-  after_specify:
-  - extension: agent-context
-    command: speckit.agent-context.update
-    enabled: true
-    optional: false
-    priority: 10
-    prompt: Execute speckit.agent-context.update?
-    description: Refresh agent context after specification
-    condition: null
   after_plan:
   - extension: wiki
     command: speckit.wiki.ingest
