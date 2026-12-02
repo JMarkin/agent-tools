@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -20,7 +22,7 @@ import (
 )
 
 // manualOrder is the order the report prints its lines in.
-var manualOrder = []string{"token", "root", "file", "tree", "json", "leak", "notfound", "private-root", "private-file", "bad-token"}
+var manualOrder = []string{"token", "whoami", "private-meta", "root", "file", "tree", "json", "leak", "notfound", "private-root", "private-file", "bad-token"}
 
 // manualResult is one line of the report.
 type manualResult struct {
@@ -208,10 +210,18 @@ func TestManualGitHub(t *testing.T) {
 	// A missing repository is a classified refusal, not a page.
 	missing := fmt.Sprintf("%s-nosuchrepo-%d", base, time.Now().UnixNano())
 	_, err = read(t, f, missing, token)
-	if code := errs.CodeOf(err); code != errs.NotFound {
-		err = fmt.Errorf("code %d, want 4 (not found): %s", code, errorText(err))
-	} else {
+	switch code := errs.CodeOf(err); code {
+	case errs.OK: // a page answered where a refusal was expected
+		err = errors.New("no refusal for a repository that does not exist")
+	case errs.Busy:
+		// The anonymous ceiling is shared, so a spent quota says nothing about
+		// the classifier; a token removes the ambiguity.
+		r.skip("notfound", "the quota is exhausted, so the refusal cannot be told apart; rerun with JGET_GITHUB_TOKEN")
 		err = nil
+	case errs.NotFound:
+		err = nil
+	default:
+		err = fmt.Errorf("code %d, want 4 (not found): %s", code, errorText(err))
 	}
 	r.add("notfound", err, "exit 4 for a repository that does not exist")
 
@@ -219,18 +229,32 @@ func TestManualGitHub(t *testing.T) {
 	private := strings.TrimSpace(os.Getenv("JGET_LIVE_GITHUB_PRIVATE"))
 	switch {
 	case private == "":
+		r.skip("whoami", "JGET_GITHUB_TOKEN or JGET_LIVE_GITHUB_PRIVATE is unset")
+		r.skip("private-meta", "JGET_LIVE_GITHUB_PRIVATE is unset")
 		r.skip("private-root", "JGET_LIVE_GITHUB_PRIVATE is unset")
 		r.skip("private-file", "JGET_LIVE_GITHUB_PRIVATE is unset")
 		r.skip("bad-token", "JGET_LIVE_GITHUB_PRIVATE is unset, so a 401 cannot be provoked")
 	case token == "":
+		r.skip("whoami", "JGET_GITHUB_TOKEN is unset")
+		r.skip("private-meta", "JGET_GITHUB_TOKEN is unset")
 		r.skip("private-root", "JGET_GITHUB_TOKEN is unset")
 		r.skip("private-file", "JGET_GITHUB_TOKEN is unset")
 		r.skip("bad-token", "JGET_GITHUB_TOKEN is unset")
 	default:
+		// Who the token is, and what scopes it carries: a valid token with no
+		// access to the repository explains a 404 without blaming the read.
+		detail, whoErr := whoami(t, f, token)
+		r.add("whoami", whoErr, detail)
+		meta, metaErr := privateMeta(t, f, private, token)
+		r.add("private-meta", metaErr, meta)
+
 		privateBase := "https://github.com/" + private
 		priv, perr := read(t, f, privateBase, token)
 		if perr == nil {
 			perr = wantsProvider(t, priv)
+		}
+		if errs.CodeOf(perr) == errs.NotFound {
+			perr = fmt.Errorf("%w (the interface says this repository is not visible to the token; see private-meta)", perr)
 		}
 		r.add("private-root", perr, describe(priv, perr))
 
@@ -252,6 +276,77 @@ func TestManualGitHub(t *testing.T) {
 	}
 
 	r.print()
+}
+
+// apiCall performs one interface request with the token, bypassing the read path.
+func apiCall(t *testing.T, f *fetch.Fetcher, raw, token string) (*client.Response, error) {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	header := http.Header{}
+	header.Set("Accept", "application/vnd.github+json")
+	if token != "" {
+		header.Set("Authorization", "Bearer "+token)
+	}
+	return f.Client.Do(context.Background(), &client.Request{Method: http.MethodGet, URL: u, Header: header})
+}
+
+// whoami reports which account the token belongs to and what it may do.
+func whoami(t *testing.T, f *fetch.Fetcher, token string) (string, error) {
+	t.Helper()
+	resp, err := apiCall(t, f, "https://api.github.com/user", token)
+	if err != nil {
+		return "", err
+	}
+	if resp.Status != http.StatusOK {
+		return "", fmt.Errorf("/user answers http %d", resp.Status)
+	}
+	var body struct {
+		Login string `json:"login"`
+	}
+	if err := json.Unmarshal(resp.Body, &body); err != nil {
+		return "", fmt.Errorf("/user answered no readable JSON: %w", err)
+	}
+	return fmt.Sprintf("token of %s, scopes: %s", body.Login, scopesOf(resp.Header)), nil
+}
+
+// scopesOf names the permission list the interface reported.
+func scopesOf(header http.Header) string {
+	if scopes := strings.TrimSpace(header.Get("X-OAuth-Scopes")); scopes != "" {
+		return scopes + " (classic)"
+	}
+	if perms := strings.TrimSpace(header.Get("X-Accepted-GitHub-Permissions")); perms != "" {
+		return perms + " (fine-grained, accepted)"
+	}
+	return "none reported (a fine-grained token reports permissions, not scopes)"
+}
+
+// privateMeta asks the interface about the private repository directly, so a
+// refusal is separated from a read that never reached it.
+func privateMeta(t *testing.T, f *fetch.Fetcher, repo, token string) (string, error) {
+	t.Helper()
+	if strings.Contains(repo, "://") || strings.Count(repo, "/") != 1 {
+		return "", fmt.Errorf("JGET_LIVE_GITHUB_PRIVATE = %q, want owner/repo", repo)
+	}
+	resp, err := apiCall(t, f, "https://api.github.com/repos/"+repo, token)
+	if err != nil {
+		return "", err
+	}
+	switch resp.Status {
+	case http.StatusOK:
+		var body struct {
+			Private bool `json:"private"`
+		}
+		_ = json.Unmarshal(resp.Body, &body)
+		return fmt.Sprintf("/repos/%s answers 200, private=%v", repo, body.Private), nil
+	case http.StatusNotFound:
+		return "", fmt.Errorf("/repos/%s answers 404: the token authenticates but does not see the repository "+
+			"(a fine-grained token must select it and, for an organization, be approved; a classic one needs the repo scope)", repo)
+	default:
+		return "", fmt.Errorf("/repos/%s answers http %d", repo, resp.Status)
+	}
 }
 
 // describe names what a read answered, or the error.
