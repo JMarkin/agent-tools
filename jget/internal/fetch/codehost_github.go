@@ -884,3 +884,33 @@ func shapeOf(u *url.URL) string {
 func notFoundf(format string, args ...any) error {
 	return errs.New(errs.NotFound, format, args...)
 }
+
+// githubHost is the seam adapter of the GitHub kind. Every method delegates to
+// the code that existed before the seam, so the answers stay identical.
+type githubHost struct{ f *Fetcher }
+
+// Kind names the kind this adapter implements.
+func (githubHost) Kind() Kind { return KindGitHub }
+
+// Parse reads the GitHub URL grammar.
+func (githubHost) Parse(u *url.URL, family Family) (Link, bool) {
+	return ParseGitHubRepo(u, family)
+}
+
+// Resolve turns the link's ref and path tail into one commit.
+func (h githubHost) Resolve(ctx context.Context, _ Entry, l Link, get Get) (Revision, error) {
+	return h.f.resolveRevision(ctx, l, get)
+}
+
+// Read builds the document for the resolved revision.
+func (h githubHost) Read(ctx context.Context, _ Entry, l Link, _ Revision, get Get, limit int64) (content.Document, *client.Response, error) {
+	return h.f.readRepository(ctx, l, get, limit)
+}
+
+// Scheme is the authorization form GitHub requires; an empty token sends none.
+func (githubHost) Scheme(token string) (header, value string) {
+	if token == "" {
+		return "", ""
+	}
+	return "Authorization", "Bearer " + token
+}

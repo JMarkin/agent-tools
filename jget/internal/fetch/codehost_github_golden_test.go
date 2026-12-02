@@ -19,7 +19,7 @@ var updateGoldens = flag.Bool("update", false, "rewrite the golden files")
 // checkGolden compares one rendition with its snapshot.
 func checkGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("testdata", "github", name)
+	path := filepath.Join("testdata", "codehost", "github", name)
 	if *updateGoldens {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatal(err)
