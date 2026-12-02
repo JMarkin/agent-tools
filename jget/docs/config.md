@@ -279,6 +279,24 @@ archive stores the rendition under the existing credential-scoped key.
 
 A refusal is never stored, so it is never served from the archive as content.
 
+### A private repository answers 404
+
+GitHub answers `404` instead of `403` for a repository the credential cannot
+see, so it cannot be used to probe for private repositories. The message says
+"or not visible to this credential", exit 4, and nothing is stored.
+
+Check the credential outside the tool before blaming the read:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $JGET_GITHUB_TOKEN" \
+  https://api.github.com/repos/<owner>/<repo>
+```
+
+A `200` here with a refusal in the tool is a defect worth reporting. A `404`
+means the token does not see the repository: a fine-grained token must select it
+in *Repository access* and be approved by its organization, a classic one needs
+the `repo` scope and an SSO authorization.
+
 ## Live test suite
 
 Only read by tests behind the `live` build tag; `go test ./...` never uses them.
