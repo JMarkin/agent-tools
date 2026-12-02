@@ -1,0 +1,10 @@
+# Pinned YARA-X engine inputs. YARA_TAG must equal the version of
+# github.com/VirusTotal/yara-x/go in go.mod, otherwise the C API and the Go
+# binding drift apart. Update this file in the same commit that bumps the module.
+YARA_TAG=v1.16.0
+
+# Upstream source tarball, built on Linux and macOS.
+SOURCE_SHA256=28c60e1e7f4e60d2fca648c92da3a617ae2da7841165c309d111ac7230bd823f
+
+# Upstream prebuilt Windows C API archive (header, .def, import libs, DLL).
+WINDOWS_SHA256=d9fff45807f752333138b8959f16c0e68d6603f08e161f254cf1e95cf725ecc4
