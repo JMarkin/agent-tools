@@ -16,8 +16,8 @@ description: "Task list for the cross-tool bug batch (18 candidate defects)"
 
 ## Phase 1: Setup
 
-- [ ] T001 Review the 18-row skeleton already present in `contracts/triage-table.md`, and record the reproduction protocol above it: how a candidate is confirmed, refuted or marked unverified, and where the failing output is kept (FR-019, SC-003)
-- [ ] T002 Record the clean baseline in `quickstart.md` §0 — `gofmt -l .`, `go vet ./...`, `golangci-lint run` and `go test ./... -count=1` with `CGO_ENABLED=0` and the live-service variables blanked by `env -u JMDB_TEST_PG_URL -u JMDB_TEST_CH_URL -u JMDB_TEST_SQLITE_PATH -u JMMMAIL_TEST_EWS_URL -u JMMMAIL_TEST_IMAP_HOST`, all green with no changes applied (FR-020)
+- [X] T001 Review the 18-row skeleton already present in `contracts/triage-table.md`, and record the reproduction protocol above it: how a candidate is confirmed, refuted or marked unverified, and where the failing output is kept (FR-019, SC-003)
+- [X] T002 Record the clean baseline in `quickstart.md` §0 — `gofmt -l .`, `go vet ./...`, `golangci-lint run` and `go test ./... -count=1` with `CGO_ENABLED=0` and the live-service variables blanked by `env -u JMDB_TEST_PG_URL -u JMDB_TEST_CH_URL -u JMDB_TEST_SQLITE_PATH -u JMMMAIL_TEST_EWS_URL -u JMMMAIL_TEST_IMAP_HOST`, all green with no changes applied (FR-020)
 
 ## Phase 2: US1 — Credentials never reach the output (P1)
 
@@ -111,9 +111,9 @@ Independent test: read the filled triage table and check every `confirmed` row n
 - [X] T050 Run the concurrency suites under the race detector with cgo enabled inside `nix develop`: `CGO_ENABLED=1 go test -race ./jget/internal/client ./jmmail/internal/sync -count=1` (FR-008, FR-003, SC-005)
 - [X] T051 Check coverage against the 80% floor for every changed package — `lib/errs`, `jconf/internal/config`, `jconf/internal/confluence`, `jconf/internal/output`, `jget/internal/client`, `jmdb/internal/driver`, `jmdb/internal/cli`, `jmmail/internal/sync`, `jmmail/internal/config`, `jmmail/internal/mime` — with `cmd/*` and `internal/cli` wiring exempt (SC-005)
 - [X] T052 Verify the contract fence: build the four binaries from `master` and from `fix/shared-bugs`, then diff their `--help` flag lists, exit-code tables and `-f json` keys; only AC-01…AC-08 may differ (FR-020, SC-004)
-- [ ] T053 Run `nix build .#jget` and then `./result/bin/jget version`, to prove the cgo path still builds and the version probe still reports after touching jget (SC-005)
-- [ ] T054 Walk [quickstart.md](./quickstart.md) §0–§11 end to end on a clean checkout (`git clean -xdn` first to confirm nothing untracked is required) and fix any step that does not work as written (SC-007)
-- [ ] T055 Hand `git diff master...fix/shared-bugs` to a reviewer for a read-only pass over the changed packages, then fix every blocker and high finding (SC-001, SC-002)
+- [X] T053 Run `nix build .#jget` and then `./result/bin/jget version`, to prove the cgo path still builds and the version probe still reports after touching jget (SC-005)
+- [X] T054 Walk [quickstart.md](./quickstart.md) §0–§11 end to end on a clean checkout (`git clean -xdn` first to confirm nothing untracked is required) and fix any step that does not work as written (SC-007)
+- [X] T055 Hand `git diff master...fix/shared-bugs` to a reviewer for a read-only pass over the changed packages, then fix every blocker and high finding (SC-001, SC-002)
 
 ## Dependencies and parallelism
 
