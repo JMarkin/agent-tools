@@ -59,11 +59,13 @@ error:sql_error|connection "prod" is read-only by configuration in "/home/u/.con
 
 ```sh
 jmdb tables                       # список таблиц
+jmdb find order                   # где встречается имя: таблицы, вьюхи, колонки
 jmdb schema users                 # users(id:INTEGER PK, …)
 jmdb describe users               # счётчик, индексы, FK
 jmdb q "SELECT * FROM users" -f json --limit 0
 jmdb q --file report.sql          # "-" читает stdin
 jmdb exec "INSERT INTO users (name) VALUES ('Alice')"
+jmdb exec --file migrations/001.sql  # "-" читает stdin
 jmdb exec-file migrations/001.sql
 jmdb diff --from staging --to prod   # схемы двух коннектов
 jmdb audit                        # пропавшие PK, индексы, фантомные FK

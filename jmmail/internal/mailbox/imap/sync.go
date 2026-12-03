@@ -176,6 +176,14 @@ func summaries(folder string, messages []*imapclient.FetchMessageBuffer) []mailb
 			row.Sender = senderOf(envelope)
 			row.Recipients = addressesOf(envelope.To)
 			row.Date = envelope.Date
+			row.MessageID = envelope.MessageID
+			if len(envelope.InReplyTo) > 0 {
+				// Only the direct parent is a thread anchor; older references are history.
+				// shortcut: go-imap exposes no References list, so a thread whose parent
+				// was never captured falls back to its own anchor, upgrade when the client
+				// grows a header fetch for it.
+				row.InReplyTo = envelope.InReplyTo[0]
+			}
 		}
 		for _, flag := range message.Flags {
 			if flag == imapv2.FlagSeen {

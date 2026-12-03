@@ -55,6 +55,7 @@ macOS keychain (`security add-generic-password -s jmmail -a user@example.com -w`
 jmmail sync --resync                          # пересобрать кэш
 jmmail list --unread --limit 10               # заголовки, без сети
 jmmail read 9f3c2a1                           # письмо, тело plain text
+jmmail conversation 9f3c2a1                   # вся переписка из кэша, без сети
 jmmail attachment 9f3c2a1 report.pdf          # вложение текстом или файлом
 jmmail folders                                # папки и счётчики
 jmmail calendar --start 2026-11-01 --end 2026-11-30   # только EWS

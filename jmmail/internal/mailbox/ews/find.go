@@ -125,6 +125,8 @@ func summarize(items []rawItem, folder string) []mailbox.Summary {
 			IsRead:         item.IsRead,
 			Size:           item.Size,
 			HasAttachments: item.HasAttachments,
+			ConversationID: item.ConversationID,
+			MessageID:      item.InternetID,
 		})
 	}
 	return out

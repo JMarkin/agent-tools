@@ -1,8 +1,10 @@
 package ews
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
 )
@@ -69,5 +71,49 @@ func TestParseFolderPages(t *testing.T) {
 	}
 	if page.done {
 		t.Fatal("empty answer is not a page")
+	}
+}
+
+// conversationFixture carries the conversation identity on one item and nothing
+// on the other: an absent field must stay empty, not fail the sync.
+const conversationFixture = `<Envelope><Body><FindItemResponse><ResponseMessages>
+	<FindItemResponseMessage><ResponseCode>NoError</ResponseCode>
+	<RootFolder TotalItemsInView="2"><Items>
+		<Message><ItemId Id="item-1"/><Subject>Re: стенд</Subject>
+			<InternetMessageId>&lt;b@example.com&gt;</InternetMessageId>
+			<ConversationId>AAQkAGU2YmM0</ConversationId></Message>
+		<Message><ItemId Id="item-2"/><Subject>без идентификаторов</Subject></Message>
+	</Items></RootFolder></FindItemResponseMessage>
+	</ResponseMessages></FindItemResponse></Body></Envelope>`
+
+func TestSyncCapturesConversationIdentity(t *testing.T) {
+	backend := newBackend(&fakeTransport{responses: []string{conversationFixture}})
+
+	rows, err := backend.Sync(context.Background(), "Inbox", mailboxMarker(time.Time{}))
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	if rows[0].ConversationID != "AAQkAGU2YmM0" {
+		t.Fatalf("conversation id = %q", rows[0].ConversationID)
+	}
+	if rows[0].MessageID != "<b@example.com>" {
+		t.Fatalf("message id = %q", rows[0].MessageID)
+	}
+	if rows[1].ConversationID != "" || rows[1].MessageID != "" || rows[1].InReplyTo != "" {
+		t.Fatalf("an item without ids = %+v", rows[1])
+	}
+}
+
+// TestItemShapeRequestsTheConversationID pins the Default shape the sync asks for.
+func TestItemShapeRequestsTheConversationID(t *testing.T) {
+	query := findItemEnvelope(folderRef{ID: "folder-inbox"}, "", 0, pageSize)
+	if !strings.Contains(query, `FieldURI="message:ConversationId"`) {
+		t.Fatalf("the item shape lost the conversation id: %s", query)
+	}
+	if !strings.Contains(query, "<t:BaseShape>Default</t:BaseShape>") {
+		t.Fatalf("the item shape must stay on Default: %s", query)
 	}
 }

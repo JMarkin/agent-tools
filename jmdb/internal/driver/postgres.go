@@ -45,6 +45,17 @@ const (
 		JOIN information_schema.constraint_column_usage ccu
 			ON ccu.constraint_name = tc.constraint_name
 		WHERE tc.table_name = $1 AND tc.constraint_type = 'FOREIGN KEY'`
+
+	// pgCatalogSQL joins from the objects, not from the columns: a table with no
+	// columns has no information_schema.columns row and would otherwise vanish.
+	pgCatalogSQL = `SELECT CASE t.table_type WHEN 'VIEW' THEN 'view' ELSE 'table' END,
+		t.table_schema, t.table_name, c.column_name, c.data_type
+		FROM information_schema.tables t
+		LEFT JOIN information_schema.columns c
+			ON c.table_schema = t.table_schema AND c.table_name = t.table_name
+		WHERE t.table_type IN ('BASE TABLE', 'VIEW')
+			AND t.table_schema NOT IN ('pg_catalog', 'information_schema')
+		ORDER BY t.table_schema, t.table_name, c.ordinal_position`
 )
 
 // PostgresDriver talks to PostgreSQL through database/sql and pgx's stdlib adapter.
@@ -103,13 +114,7 @@ func (d *PostgresDriver) conn() (*sql.DB, error) {
 }
 
 // limitPool caps this instance's pool; maxConns < 1 keeps the database/sql defaults.
-func (d *PostgresDriver) limitPool(maxConns int) {
-	if d.db == nil || maxConns < 1 {
-		return
-	}
-	d.db.SetMaxOpenConns(maxConns)
-	d.db.SetMaxIdleConns(maxConns)
-}
+func (d *PostgresDriver) limitPool(maxConns int) { capPool(d.db, maxConns) }
 
 func (d *PostgresDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
 
@@ -138,6 +143,14 @@ func (d *PostgresDriver) Tables() ([]string, error) {
 		return nil, err
 	}
 	return queryStrings(handle, pgTablesSQL)
+}
+
+func (d *PostgresDriver) Catalog() ([]Object, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	return catalog(handle, pgCatalogSQL)
 }
 
 func (d *PostgresDriver) Columns(table string) ([]ColumnInfo, error) {

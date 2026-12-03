@@ -13,13 +13,18 @@ import (
 )
 
 func newExecCmd() *cobra.Command {
-	return &cobra.Command{
+	var file string
+	cmd := &cobra.Command{
 		Use:   "exec <sql>",
 		Short: "Execute a non-SELECT SQL statement",
-		Args:  usageArgs(cobra.MinimumNArgs(1)),
+		Args:  usageArgs(cobra.ArbitraryArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			statements, err := sqlSource(cmd, args, file)
+			if err != nil {
+				return err
+			}
 			return activeDriver(cmd, func(d driver.Driver) error {
-				affected, err := d.Exec(strings.Join(args, " "))
+				affected, err := execStatements(d, statements)
 				if err != nil {
 					return err
 				}
@@ -27,6 +32,22 @@ func newExecCmd() *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().StringVar(&file, "file", "", "Read SQL from a file, - for stdin")
+	return cmd
+}
+
+// execStatements runs statements in order and stops at the first failure, which it
+// reports untouched so no statement body (which may carry credentials) is echoed.
+func execStatements(d driver.Driver, statements []string) (int64, error) {
+	var total int64
+	for _, statement := range statements {
+		affected, err := d.Exec(statement)
+		if err != nil {
+			return 0, err
+		}
+		total += affected
+	}
+	return total, nil
 }
 
 func newExecFileCmd() *cobra.Command {
@@ -59,9 +80,10 @@ func newExecFileCmd() *cobra.Command {
 	}
 }
 
-// splitSQL splits on ';' outside '...' literals, -- and /* */ comments.
-// shortcut: comments (optimizer hints included) are dropped and `\` is not an escape,
-// both fixed only by a dialect-aware parser.
+// splitSQL splits on ';' outside '...' literals, $tag$...$tag$ bodies, -- and /* */ comments.
+// An unclosed $tag$ body is a syntax error, so a script that cannot be split reaches no
+// database. shortcut: comments (optimizer hints included) are dropped, `\` is no escape and
+// a ';' inside "ident" still splits; upgrade to a dialect-aware parser when that matters.
 func splitSQL(text string) ([]string, error) {
 	var (
 		statements []string

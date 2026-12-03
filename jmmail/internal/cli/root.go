@@ -66,6 +66,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		newStatusCmd(),
 		newListCmd(),
 		newReadCmd(),
+		newConversationCmd(),
 		newSearchCmd(),
 		newSyncCmd(),
 		newFoldersCmd(),

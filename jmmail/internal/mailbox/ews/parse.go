@@ -61,6 +61,8 @@ type rawItem struct {
 	} `xml:"ItemId"`
 	Subject          string `xml:"Subject"`
 	DateTimeReceived string `xml:"DateTimeReceived"`
+	ConversationID   string `xml:"ConversationId"`
+	InternetID       string `xml:"InternetMessageId"`
 	IsRead           bool   `xml:"IsRead"`
 	Size             int    `xml:"Size"`
 	HasAttachments   bool   `xml:"HasAttachments"`

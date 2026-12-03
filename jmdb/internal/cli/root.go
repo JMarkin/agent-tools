@@ -68,7 +68,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		"connections file; default: ./.jmdb/connections.json, then the XDG config dir")
 	root.AddCommand(
 		newConnectCmd(), newUseCmd(), newStatusCmd(), newTablesCmd(),
-		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(),
+		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(), newFindCmd(),
 		newQueryCmd("q", "Execute a SELECT query (alias for query)"),
 		newQueryCmd("query", "Execute a SELECT query"),
 		newSampleCmd(), newCountCmd(),
@@ -114,8 +114,10 @@ func active(cmd *cobra.Command) (store.Info, bool, error) {
 	return store.Active()
 }
 
-// activeDriver opens the active connection, runs fn and always closes the driver.
-func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) {
+// openActiveDriver resolves the active connection, opens it with open and always closes it.
+// open sees the whole connection, so the read-only policy and the pool cap stay one decision.
+func openActiveDriver(cmd *cobra.Command, open func(store.Info) (driver.Driver, error),
+	fn func(driver.Driver) error) (err error) {
 	info, ok, err := active(cmd)
 	if err != nil {
 		return err
@@ -123,7 +125,7 @@ func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) 
 	if !ok {
 		return dberr.NoConn()
 	}
-	d, err := driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly})
+	d, err := open(info)
 	if err != nil {
 		return dberr.Conn(err)
 	}
@@ -135,25 +137,22 @@ func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) 
 	return readOnlyRefusal(info, d.Name(), fn(d))
 }
 
+// activeDriver opens the active connection, runs fn and always closes the driver.
+func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) error {
+	return openActiveDriver(cmd, openActive, fn)
+}
+
 // activeDriverLimited is activeDriver with this invocation's pool capped at limit.
-func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) error) (err error) {
-	info, ok, err := active(cmd)
-	if err != nil {
-		return err
+func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) error) error {
+	open := func(info store.Info) (driver.Driver, error) {
+		return driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly, MaxConns: limit})
 	}
-	if !ok {
-		return dberr.NoConn()
-	}
-	d, err := driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly, MaxConns: limit})
-	if err != nil {
-		return dberr.Conn(err)
-	}
-	defer func() {
-		if closeErr := d.Close(); closeErr != nil && err == nil {
-			err = dberr.Conn(closeErr)
-		}
-	}()
-	return readOnlyRefusal(info, d.Name(), fn(d))
+	return openActiveDriver(cmd, open, fn)
+}
+
+// openActive opens info under its read-only policy with the pool left at the defaults.
+func openActive(info store.Info) (driver.Driver, error) {
+	return driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly})
 }
 
 // readOnlyRefusal renders a write the engine refused on a protected connection as the

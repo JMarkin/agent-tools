@@ -88,6 +88,21 @@ func (d *SQLiteDriver) Tables() ([]string, error) {
 		"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
 }
 
+// sqliteCatalogSQL reads objects and their columns in one pass; SQLite has no schemas,
+// so the schema column is the empty literal the other engines fill.
+const sqliteCatalogSQL = `SELECT m.type, '', m.name, ti.name, ti.type
+	FROM sqlite_master m JOIN pragma_table_info(m.name) ti
+	WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%'
+	ORDER BY m.name, ti.cid`
+
+func (d *SQLiteDriver) Catalog() ([]Object, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	return catalog(handle, sqliteCatalogSQL)
+}
+
 func (d *SQLiteDriver) Columns(table string) ([]ColumnInfo, error) {
 	handle, err := d.conn()
 	if err != nil {

@@ -28,6 +28,23 @@ type Message struct {
 	Converted      bool
 	MIME           []byte // nil when the raw message was not cached
 	SyncedAt       time.Time
+	// Conversation identity captured at sync time; any of them may be empty.
+	ConversationID string
+	MessageID      string
+	InReplyTo      string
+}
+
+// Thread is one stored message's conversation links: no body, no MIME.
+// Grouping a conversation needs every row, so it must not carry payload bytes.
+type Thread struct {
+	ShortID        string
+	Folder         string
+	Subject        string
+	Sender         string
+	Date           time.Time
+	ConversationID string
+	MessageID      string
+	InReplyTo      string
 }
 
 // ListFilter narrows a listing; zero values mean "no restriction".
@@ -41,7 +58,8 @@ type ListFilter struct {
 }
 
 const messageColumns = `short_id, id, folder, subject, sender, recipients_json, date,` +
-	` is_read, size, has_attachments, body_text, converted, mime, synced_at`
+	` is_read, size, has_attachments, body_text, converted, mime, synced_at,` +
+	` conversation_id, message_id, in_reply_to`
 
 // Message returns one cached header, or nil when it is absent.
 func (c *Cache) Message(ctx context.Context, folder, serverID string) (*Message, error) {
@@ -135,6 +153,36 @@ func (c *Cache) CountMessages(ctx context.Context, folder string) (int, error) {
 	return count, nil
 }
 
+// Threads returns every cached message's conversation links, in output order.
+func (c *Cache) Threads(ctx context.Context) ([]Thread, error) {
+	rows, err := c.DB.QueryContext(ctx, `SELECT short_id, folder, subject, sender, date,
+		conversation_id, message_id, in_reply_to FROM messages ORDER BY date, folder, short_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation links: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Thread
+	for rows.Next() {
+		var (
+			thread                             Thread
+			date                               string
+			conversationID, messageID, replyTo sql.NullString
+		)
+		if err := rows.Scan(&thread.ShortID, &thread.Folder, &thread.Subject, &thread.Sender, &date,
+			&conversationID, &messageID, &replyTo); err != nil {
+			return nil, fmt.Errorf("scan conversation links: %w", err)
+		}
+		thread.Date = parseDate(date)
+		thread.ConversationID, thread.MessageID, thread.InReplyTo =
+			conversationID.String, messageID.String, replyTo.String
+		out = append(out, thread)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("scan conversation links: %w", err)
+	}
+	return out, nil
+}
+
 func scanMessages(rows *sql.Rows) ([]Message, error) {
 	defer func() { _ = rows.Close() }()
 	var out []Message
@@ -155,18 +203,21 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanMessage(s scanner) (*Message, error) {
 	var (
-		msg        Message
-		recipients string
-		date       string
-		syncedAt   string
-		body       sql.NullString
+		msg                                Message
+		recipients, date, syncedAt         string
+		body                               sql.NullString
+		conversationID, messageID, replyTo sql.NullString
 	)
 	err := s.Scan(&msg.ShortID, &msg.ServerID, &msg.Folder, &msg.Subject, &msg.Sender, &recipients,
-		&date, &msg.IsRead, &msg.Size, &msg.HasAttachments, &body, &msg.Converted, &msg.MIME, &syncedAt)
+		&date, &msg.IsRead, &msg.Size, &msg.HasAttachments, &body, &msg.Converted, &msg.MIME, &syncedAt,
+		&conversationID, &messageID, &replyTo)
 	if err != nil {
 		return nil, err
 	}
 	msg.BodyText = body.String
+	msg.ConversationID = conversationID.String
+	msg.MessageID = messageID.String
+	msg.InReplyTo = replyTo.String
 	if err := json.Unmarshal([]byte(recipients), &msg.Recipients); err != nil {
 		msg.Recipients = nil
 	}

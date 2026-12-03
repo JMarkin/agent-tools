@@ -28,6 +28,15 @@ const (
 	// gets indexed, and they are never unique.
 	chIndexesSQL = `SELECT name, expr FROM system.data_skipping_indices
 		WHERE database = ? AND table = ?`
+
+	// ClickHouse classes a view by engine, the catalog's own answer to table_type. The
+	// system databases are the pg_catalog equivalent and would drown every search.
+	chCatalogSQL = `SELECT if(t.engine IN ('View', 'MaterializedView'), 'view', 'table'),
+		c.database, c.table, c.name, c.type
+		FROM system.columns c
+		JOIN system.tables t ON t.database = c.database AND t.name = c.table
+		WHERE c.database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
+		ORDER BY c.database, c.table, c.position`
 )
 
 // chHTTPPorts names the native port replacing each HTTP(S) port clickhouse_connect used.
@@ -138,13 +147,7 @@ func (d *ClickHouseDriver) conn() (*sql.DB, error) {
 }
 
 // limitPool caps this instance's pool; maxConns < 1 keeps the database/sql defaults.
-func (d *ClickHouseDriver) limitPool(maxConns int) {
-	if d.db == nil || maxConns < 1 {
-		return
-	}
-	d.db.SetMaxOpenConns(maxConns)
-	d.db.SetMaxIdleConns(maxConns)
-}
+func (d *ClickHouseDriver) limitPool(maxConns int) { capPool(d.db, maxConns) }
 
 func (d *ClickHouseDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
 
@@ -159,6 +162,14 @@ func (d *ClickHouseDriver) Tables() ([]string, error) {
 	}
 	sort.Strings(tables)
 	return tables, nil
+}
+
+func (d *ClickHouseDriver) Catalog() ([]Object, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	return catalog(handle, chCatalogSQL)
 }
 
 func (d *ClickHouseDriver) Columns(table string) ([]ColumnInfo, error) {

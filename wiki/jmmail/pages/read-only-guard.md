@@ -1,8 +1,8 @@
 ---
 title: Read-only by construction
 type: decision
-sources: [S004]
-updated: 2026-11-14
+sources: [S004, S005, S006]
+updated: 2026-12-03
 ---
 
 # Read-only by construction
@@ -23,6 +23,21 @@ structural and tested twice (S004).
 - EWS builds only `FindItem`, `GetItem`, `FindFolder`, `CalendarView` and
   `FindPeople` envelopes (S004).
 
+## The conversation view keeps it
+
+`jmmail conversation` reads the cache only: it resolves the id, reads the stored
+links, groups and renders, with no provider call and no flag change (S006 —
+`jmmail/internal/cli/conversation.go:47-75`). `mailbox.Backend` gained no method
+— still `Folders`, `Sync`, `FetchMIME` — so the interface reflection test keeps
+holding (S006 — `jmmail/internal/mailbox/mailbox.go:43-50`,
+`mailbox/guard_test.go`). `TestConversationIsReadOnlyAndOffline` asserts the cache
+bytes are unchanged and the backend is never called, in every output format
+(S006 — `cli/conversation_test.go:337`).
+
+Reading a message still writes locally: `read` and `attachment` store the body or
+payload best-effort through the cache's write handle, which is local state, not
+server state (S005).
+
 ## What the guard cannot see
 
 The wire test catches the IMAP client's commands, not a future vendor helper
@@ -33,3 +48,4 @@ its own guard.
 
 - [Short id handles](./short-id-handles.md)
 - [Sync marker](./sync-marker.md)
+- [Conversation grouping](./conversation-grouping.md)

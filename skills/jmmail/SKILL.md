@@ -104,6 +104,30 @@ Text/HTML, `pandoc` documents and `pdftotext` PDFs come back as text. Without a
 converter, or for binary types, the answer is `convertible: false` with a
 reason. `--to` writes the raw bytes instead.
 
+### One conversation: `conversation`
+
+```
+jmmail conversation 9f3c2a1 [--limit 20] [-f text|json|jsonl]
+```
+
+Every cached member of the conversation, oldest first, then folder, then short
+id, with members from all folders. The first line is a summary, always printed:
+
+```
+conversation 3 members, omitted:0, fallback:false, resync_required:false
+9f3c2a1 inbox  Re: доступ к стенду  Ivan Petrov <ip@example.com>  2026-11-12T09:14
+```
+
+`omitted` counts members the cap cut (`--limit` default 20, hard maximum 100).
+`fallback:true` means the providers carry no relationship identity for this
+message, so only it is shown. `resync_required:true` means the cache was upgraded
+from an older schema and a `jmmail sync` is needed to group older messages.
+
+Grouping: the Exchange conversation id when present, otherwise a visited-set walk of
+`In-Reply-To` against cached `Message-ID`s. A chain is returned whole whichever
+member you ask from. The command answers from the cache only — it never contacts
+the server, never marks mail read and needs no network.
+
 ### Cache: `sync`, `folders`, `status`
 
 ```

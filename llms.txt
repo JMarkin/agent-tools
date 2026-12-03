@@ -48,7 +48,7 @@ sha256sum -c checksums-sha256.txt --ignore-missing
   `/dev/kvm` on Linux or Hypervisor.framework on macOS arm64.
 - jget on macOS is unsigned: `xattr -d com.apple.quarantine jget/bin/jget`.
 - jget on Windows keeps `yara_x_capi.dll` beside `jget.exe`; unpack the whole archive.
-- jmmail answers `status`, `folders`, `list`, `read` and `search` from the local cache,
+- jmmail answers `status`, `folders`, `list`, `read`, `conversation` and `search` from the cache,
   so they work offline; `sync` is the only command that needs the server.
 - jconf needs the server for every command; there is no local cache.
 

@@ -362,6 +362,7 @@ func newDiffCmd() *cobra.Command {
 }
 
 // openSaved opens one saved connection, reporting an unknown alias.
+// It takes an explicit alias, so it never bootstraps or falls back to the active one.
 // shortcut: errors here bypass readOnlyRefusal, fine while diff/erd only read metadata.
 func openSaved(alias string) (driver.Driver, error) {
 	conn, ok, err := store.Lookup(alias)

@@ -2,6 +2,7 @@
 package driver
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -40,6 +41,16 @@ func (f FKInfo) String() string {
 	return f.Column + "->" + f.RefTable + "." + f.RefColumn
 }
 
+// Object is one catalog row: an object row when Column is empty, else one of its columns.
+// Kind is "table" or "view", taken from the catalog rather than guessed from the name.
+type Object struct {
+	Schema string
+	Object string
+	Kind   string
+	Column string
+	Type   string
+}
+
 // Driver is one connected database. Implementations are not safe for concurrent use.
 type Driver interface {
 	Name() string
@@ -47,6 +58,7 @@ type Driver interface {
 	Close() error
 	Tables() ([]string, error)
 	Columns(table string) ([]ColumnInfo, error)
+	Catalog() ([]Object, error)
 	Indexes(table string) ([]IndexInfo, error)
 	ForeignKeys(table string) ([]FKInfo, error)
 	RowCount(table string) (int64, error)
@@ -100,15 +112,24 @@ type poolLimiter interface {
 	limitPool(maxConns int)
 }
 
+// capPool caps db at maxConns open and idle; maxConns < 1 keeps the database/sql defaults.
+func capPool(db *sql.DB, maxConns int) {
+	if db == nil || maxConns < 1 {
+		return
+	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
+}
+
 // policySetter is the per-driver hook Open uses to hand the read-only policy over
 // before Connect, so a driver never opens writable when it was asked for read-only.
 type policySetter interface {
 	setReadOnly(readOnly bool)
 }
 
-// Open connects a driver for url. opt.MaxConns >= 1 caps this instance's pool at that
-// many open and idle connections; a lower value keeps the database/sql defaults.
-// SQLite always ends at one connection once capped.
+// Open connects a driver for url. opt.ReadOnly is set before Connect; opt.MaxConns >= 1
+// caps this instance's pool at that many open and idle connections, a lower value keeps
+// the database/sql defaults. SQLite always ends at one connection once capped.
 func Open(url string, opt Options) (Driver, error) {
 	name := Detect(url)
 	if name == "" {

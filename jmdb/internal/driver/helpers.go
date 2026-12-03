@@ -25,15 +25,15 @@ type querier interface {
 
 // queryRows runs query and returns column names plus rows of plain values:
 // []byte becomes string, nil stays nil, time.Time is left for the format layer.
-func queryRows(q querier, query string, args ...any) (columns []string, rows [][]any, err error) {
-	columns, _, result, err := queryRowsWithTypes(q, query, args...)
+func queryRows(q querier, query string) (columns []string, rows [][]any, err error) {
+	columns, _, result, err := queryRowsWithTypes(q, query)
 	return columns, result, err
 }
 
 // queryRowsWithTypes is queryRows plus the driver's column types, which ClickHouse
 // needs to recover the scale dropped from a Decimal.
-func queryRowsWithTypes(q querier, query string, args ...any) (columns []string, types []*sql.ColumnType, rows [][]any, err error) {
-	handle, err := q.Query(query, args...)
+func queryRowsWithTypes(q querier, query string) (columns []string, types []*sql.ColumnType, rows [][]any, err error) {
+	handle, err := q.Query(query)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -105,4 +105,24 @@ func explainLines(q querier, query string) ([]string, error) {
 		lines[i] = strings.Join(cells, " | ")
 	}
 	return lines, nil
+}
+
+// catalog runs one 5-column catalog query (kind, schema, object, column, type) and
+// returns the rows as objects; every engine shares the shape so "find" reads one form.
+func catalog(db *sql.DB, query string) ([]Object, error) {
+	_, rows, err := queryRows(db, query)
+	if err != nil {
+		return nil, err
+	}
+	objects := make([]Object, 0, len(rows))
+	for _, row := range rows {
+		objects = append(objects, Object{
+			Kind:   text(row[0]),
+			Schema: text(row[1]),
+			Object: text(row[2]),
+			Column: text(row[3]),
+			Type:   text(row[4]),
+		})
+	}
+	return objects, nil
 }

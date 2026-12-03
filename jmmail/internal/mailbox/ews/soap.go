@@ -106,9 +106,12 @@ func getMIMEnvelope(serverID string) string {
 // Some Exchange farms reject item:IsRead as an explicit FieldURI; BaseShape Default
 // carries it (with Subject/From/Size/HasAttachments). It never returns
 // ToRecipients at all, so Recipients stays empty. DateTimeReceived is missing
-// from Default and must be added explicitly.
+// from Default and must be added explicitly, and so is the threaded identity:
+// message:ConversationId is the only grouping key Exchange offers.
 const itemShape = `<m:ItemShape><t:BaseShape>Default</t:BaseShape><t:AdditionalProperties>` +
-	`<t:FieldURI FieldURI="item:DateTimeReceived"/></t:AdditionalProperties></m:ItemShape>`
+	`<t:FieldURI FieldURI="item:DateTimeReceived"/>` +
+	`<t:FieldURI FieldURI="message:ConversationId"/>` +
+	`</t:AdditionalProperties></m:ItemShape>`
 
 const sortByReceived = `<m:SortOrder><t:FieldOrder Order="Descending">` +
 	`<t:FieldURI FieldURI="item:DateTimeReceived"/></t:FieldOrder></m:SortOrder>`

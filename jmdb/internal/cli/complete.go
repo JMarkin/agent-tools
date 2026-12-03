@@ -70,6 +70,7 @@ func completeNoFiles(_ *cobra.Command, _ []string, _ string) ([]string, cobra.Sh
 }
 
 // tableNames serves a fresh cache entry, else a bounded live fetch, else stale names.
+// Unlike active it never prompts or bootstraps: completion stays silent on a missing store.
 func tableNames() []string {
 	info, ok, err := store.Active()
 	if err != nil || !ok {
