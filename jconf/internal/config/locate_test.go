@@ -127,8 +127,13 @@ func TestLocateUnresolvableCwd(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 	defer func() { _ = os.Chdir(orig) }()
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatalf("remove: %v", err)
+	// Unreadable, not deleted: Darwin keeps reporting a cwd that was removed.
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	defer func() { _ = os.Chmod(dir, 0o700) }()
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("cwd stays readable, probably running as root")
 	}
 	if _, err := Locate(""); err == nil {
 		t.Fatal("Locate hid a working-directory failure as a missing config")
