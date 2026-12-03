@@ -141,13 +141,7 @@ func (d *ClickHouseDriver) conn() (*sql.DB, error) {
 }
 
 // limitPool caps this instance's pool; maxConns < 1 keeps the database/sql defaults.
-func (d *ClickHouseDriver) limitPool(maxConns int) {
-	if d.db == nil || maxConns < 1 {
-		return
-	}
-	d.db.SetMaxOpenConns(maxConns)
-	d.db.SetMaxIdleConns(maxConns)
-}
+func (d *ClickHouseDriver) limitPool(maxConns int) { capPool(d.db, maxConns) }
 
 func (d *ClickHouseDriver) Tables() ([]string, error) {
 	handle, err := d.conn()

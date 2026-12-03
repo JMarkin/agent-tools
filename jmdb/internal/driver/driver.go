@@ -2,6 +2,7 @@
 package driver
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -96,6 +97,15 @@ func Detect(url string) string {
 // poolLimiter is the per-driver hook OpenWithLimit uses; nothing else calls it.
 type poolLimiter interface {
 	limitPool(maxConns int)
+}
+
+// capPool caps db at maxConns open and idle; maxConns < 1 keeps the database/sql defaults.
+func capPool(db *sql.DB, maxConns int) {
+	if db == nil || maxConns < 1 {
+		return
+	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
 }
 
 // Open connects a driver for url.

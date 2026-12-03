@@ -114,8 +114,9 @@ func active(cmd *cobra.Command) (store.Info, bool, error) {
 	return store.Active()
 }
 
-// activeDriver opens the active connection, runs fn and always closes the driver.
-func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) {
+// openActiveDriver resolves the active connection, opens it with open and always closes it.
+func openActiveDriver(cmd *cobra.Command, open func(string) (driver.Driver, error),
+	fn func(driver.Driver) error) (err error) {
 	info, ok, err := active(cmd)
 	if err != nil {
 		return err
@@ -123,7 +124,7 @@ func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) 
 	if !ok {
 		return dberr.NoConn()
 	}
-	d, err := driver.Open(info.URL)
+	d, err := open(info.URL)
 	if err != nil {
 		return dberr.Conn(err)
 	}
@@ -135,25 +136,16 @@ func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) 
 	return fn(d)
 }
 
-// activeDriverLimited is activeDriver with this invocation's pool capped at limit.
-func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) error) (err error) {
-	info, ok, err := active(cmd)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return dberr.NoConn()
-	}
-	d, err := driver.OpenWithLimit(info.URL, limit)
-	if err != nil {
-		return dberr.Conn(err)
-	}
-	defer func() {
-		if closeErr := d.Close(); closeErr != nil && err == nil {
-			err = dberr.Conn(closeErr)
-		}
-	}()
-	return fn(d)
+// activeDriver opens the active connection, runs fn and always closes the driver.
+func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) error {
+	return openActiveDriver(cmd, driver.Open, fn)
+}
+
+// activeDriverLimited is activeDriver with this invocation's pool capped at limit;
+// OpenWithLimit, not Open, keeps SQLite at its single connection.
+func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) error) error {
+	open := func(url string) (driver.Driver, error) { return driver.OpenWithLimit(url, limit) }
+	return openActiveDriver(cmd, open, fn)
 }
 
 // emit writes one newline-terminated item.

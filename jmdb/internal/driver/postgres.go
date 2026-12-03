@@ -111,13 +111,7 @@ func (d *PostgresDriver) conn() (*sql.DB, error) {
 }
 
 // limitPool caps this instance's pool; maxConns < 1 keeps the database/sql defaults.
-func (d *PostgresDriver) limitPool(maxConns int) {
-	if d.db == nil || maxConns < 1 {
-		return
-	}
-	d.db.SetMaxOpenConns(maxConns)
-	d.db.SetMaxIdleConns(maxConns)
-}
+func (d *PostgresDriver) limitPool(maxConns int) { capPool(d.db, maxConns) }
 
 func (d *PostgresDriver) Tables() ([]string, error) {
 	handle, err := d.conn()

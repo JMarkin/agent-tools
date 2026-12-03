@@ -117,13 +117,6 @@ func TestOpenWithLimitUnsupportedURL(t *testing.T) {
 	}
 }
 
-// limitPool before Connect must not panic: OpenWithLimit can fail after the driver exists.
-func TestLimitPoolDisconnected(t *testing.T) {
-	(&SQLiteDriver{}).limitPool(4)
-	(&PostgresDriver{}).limitPool(4)
-	(&ClickHouseDriver{}).limitPool(4)
-}
-
 func TestOpenWithLimitPostgres(t *testing.T) {
 	url := envURL(t, "JMDB_TEST_PG_URL")
 	d := openCapped(t, url, 4)

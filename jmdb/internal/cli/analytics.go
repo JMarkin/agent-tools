@@ -362,6 +362,7 @@ func newDiffCmd() *cobra.Command {
 }
 
 // openSaved opens one saved connection, reporting an unknown alias.
+// It takes an explicit alias, so it never bootstraps or falls back to the active one.
 func openSaved(alias string) (driver.Driver, error) {
 	conn, ok, err := store.Lookup(alias)
 	if err != nil {
