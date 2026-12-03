@@ -37,6 +37,29 @@ programs.jmdb.enable = true;
 nix profile install github:JMarkin/agent-tools#jmdb
 ```
 
+### Бинарный кэш
+
+Сборки по тегам выгружаются в Cachix, поэтому `nix build` берёт готовые пути вместо
+компиляции:
+
+```sh
+cachix use jmarkin-agent-tools
+```
+
+Без `cachix` — в `~/.config/nix/nix.conf` (или `nix.settings` в NixOS):
+
+```ini
+extra-substituters = https://jmarkin-agent-tools.cachix.org
+extra-trusted-public-keys = jmarkin-agent-tools.cachix.org-1:8b3YSXkdglGAYBpp6WUj42WOEl3YjMxQ8TU/lMoCJAE=
+```
+
+Флейк объявляет кэш в `nixConfig`: `nix build github:JMarkin/agent-tools#jmdb` один раз
+спросит, доверять ли подстановке. Если флейк подключён как input чужого флейка, его
+`nixConfig` не применяется — нужен один из способов выше.
+
+Кэш наполняется только по тегам. В `nix-cache` джобе версия не подменяется тегом,
+поэтому пути совпадают с `nix build` на том же коммите.
+
 ### Готовые бинари
 
 Тег в [зеркале на GitHub](https://github.com/JMarkin/agent-tools/releases) собирает релиз:

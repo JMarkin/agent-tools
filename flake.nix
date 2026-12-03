@@ -1,5 +1,12 @@
 {
   description = "Agent-facing CLI tools: jmdb, jget, jmmail";
+  # Tag builds publish here, so consumers substitute instead of compiling.
+  nixConfig = {
+    extra-substituters = [ "https://jmarkin-agent-tools.cachix.org" ];
+    extra-trusted-public-keys = [
+      "jmarkin-agent-tools.cachix.org-1:8b3YSXkdglGAYBpp6WUj42WOEl3YjMxQ8TU/lMoCJAE="
+    ];
+  };
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     flake-parts = {
