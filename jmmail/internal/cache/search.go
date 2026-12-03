@@ -22,7 +22,8 @@ func (c *Cache) Search(ctx context.Context, f SearchFilter) ([]Message, error) {
 		return nil, err
 	}
 	query := `SELECT m.short_id, m.id, m.folder, m.subject, m.sender, m.recipients_json, m.date,
-		m.is_read, m.size, m.has_attachments, m.body_text, m.converted, m.mime, m.synced_at
+		m.is_read, m.size, m.has_attachments, m.body_text, m.converted, m.mime, m.synced_at,
+		m.conversation_id, m.message_id, m.in_reply_to
 		FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid
 		WHERE messages_fts MATCH ?`
 	params := []any{match}

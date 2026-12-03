@@ -2,6 +2,7 @@
 package cache
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -18,8 +19,13 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/sqlcache"
 )
 
-// SchemaVersion bumps drop the cache: it is rebuildable, so no migrations.
-const SchemaVersion = 2
+// SchemaVersion is the layout this binary writes. A version 2 file is upgraded in
+// place; anything else still follows the rebuild policy.
+const SchemaVersion = 3
+
+// MetaUpgraded records the version a file was upgraded from, so a command can warn
+// that older rows are not grouped yet. Only the migration writes it.
+const MetaUpgraded = "schema_upgraded"
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -47,6 +53,9 @@ CREATE TABLE IF NOT EXISTS messages (
   converted INTEGER NOT NULL DEFAULT 0,
   mime BLOB,
   synced_at TEXT,
+  conversation_id TEXT,
+  message_id TEXT,
+  in_reply_to TEXT,
   UNIQUE (id, folder)
 );
 CREATE INDEX IF NOT EXISTS idx_msg_folder_date ON messages (folder, date DESC);
@@ -99,14 +108,19 @@ func DefaultPath(account string) string {
 	return filepath.Join(base, "jmmail", account+".db")
 }
 
-// Open returns the read-only handle. It creates, alters and removes nothing, so
-// a missing cache reports ErrNotSynced instead of building one.
+// Open returns the read-only handle. It creates and removes nothing, so a missing
+// cache reports ErrNotSynced instead of building one. An older cache is upgraded
+// in place first: the file is local state, and no query may run on a half-upgraded
+// schema.
 func Open(path string, busy time.Duration) (*Cache, error) {
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrNotSynced
 		}
 		return nil, fmt.Errorf("stat cache: %w", err)
+	}
+	if err := upgradeFile(context.Background(), path, busy); err != nil {
+		return nil, err
 	}
 	db, err := sql.Open("sqlite", sqlcache.ReadDSN(path, busy))
 	if err != nil {

@@ -125,6 +125,9 @@ func storeSummaries(ctx context.Context, store *cache.Writer, folder string,
 			IsRead:         summary.IsRead,
 			Size:           summary.Size,
 			HasAttachments: summary.HasAttachments,
+			ConversationID: summary.ConversationID,
+			MessageID:      summary.MessageID,
+			InReplyTo:      summary.InReplyTo,
 		}); err != nil {
 			return 0, 0, nil, err
 		}

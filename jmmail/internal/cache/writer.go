@@ -45,6 +45,11 @@ func openWriter(ctx context.Context, path string, timeout time.Duration, rebuild
 	if err != nil {
 		return nil, err
 	}
+	// The lock is ours, so the upgrade can run before any query sees the schema.
+	if err := upgradeHeld(ctx, path, timeout); err != nil {
+		_ = lock.Unlock()
+		return nil, err
+	}
 	stale, err := probeStale(ctx, path, timeout)
 	if err != nil {
 		_ = lock.Unlock()
@@ -96,6 +101,138 @@ func (c *Cache) WithWrite(ctx context.Context, timeout time.Duration, fn func(*W
 	}
 	defer func() { _ = writer.Close() }()
 	return fn(writer)
+}
+
+// migrations is the statement list that takes one stored version to the next.
+// Var, not const, so a test can inject a failing step and prove the rollback.
+var migrations = map[int][]string{
+	2: {
+		`ALTER TABLE messages ADD COLUMN conversation_id TEXT`,
+		`ALTER TABLE messages ADD COLUMN message_id TEXT`,
+		`ALTER TABLE messages ADD COLUMN in_reply_to TEXT`,
+	},
+}
+
+// upgradeFile upgrades an older cache in place under the writer's lock. A current
+// file is read once and left byte-identical.
+func upgradeFile(ctx context.Context, path string, busy time.Duration) error {
+	from, err := storedVersion(ctx, path, busy)
+	if err != nil || from == 0 || from == SchemaVersion {
+		return err
+	}
+	if from > SchemaVersion {
+		return newerCache(from)
+	}
+	lock, err := lockFile(path, busy)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
+	return upgradeHeld(ctx, path, busy) // re-reads under the lock: another process may have won
+}
+
+// upgradeHeld applies the upgrade while the caller holds the cache lock.
+func upgradeHeld(ctx context.Context, path string, busy time.Duration) error {
+	from, err := storedVersion(ctx, path, busy)
+	if err != nil || from == 0 || from == SchemaVersion {
+		return err
+	}
+	if from > SchemaVersion {
+		return newerCache(from)
+	}
+	db, err := sql.Open("sqlite", sqlcache.WriteDSN(path, busy, true))
+	if err != nil {
+		return fmt.Errorf("open cache for upgrade: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	if err := applyMigrations(ctx, db, from); err != nil {
+		return errs.Config("cache upgrade failed: %v", err)
+	}
+	return nil
+}
+
+// applyMigrations runs every step to SchemaVersion in one transaction, so a
+// failure stores neither a column nor a new version and the next start retries.
+func applyMigrations(ctx context.Context, db *sql.DB, from int) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin upgrade: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // a committed transaction ignores this
+	for version := from; version < SchemaVersion; version++ {
+		steps, ok := migrations[version]
+		if !ok {
+			return fmt.Errorf("no migration from version %d", version)
+		}
+		for _, step := range steps {
+			if _, err := tx.ExecContext(ctx, step); err != nil {
+				return fmt.Errorf("migrate to version %d: %w", version+1, err)
+			}
+		}
+	}
+	if err := stampTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := markUpgraded(ctx, tx, from); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func stampTx(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO meta(key, value) VALUES('schema_version', ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.Itoa(SchemaVersion)); err != nil {
+		return fmt.Errorf("stamp schema version: %w", err)
+	}
+	return nil
+}
+
+func markUpgraded(ctx context.Context, tx *sql.Tx, from int) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO meta(key, value) VALUES(?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		MetaUpgraded, strconv.Itoa(from)+"->"+strconv.Itoa(SchemaVersion))
+	if err != nil {
+		return fmt.Errorf("stamp upgrade marker: %w", err)
+	}
+	return nil
+}
+
+// storedVersion reads the stamped version without writing anything; 0 is a file
+// with no stamp yet (or none at all), which stays on the rebuild policy.
+func storedVersion(ctx context.Context, path string, busy time.Duration) (int, error) {
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("probe cache: %w", err)
+	}
+	db, err := sql.Open("sqlite", sqlcache.ReadDSN(path, busy))
+	if err != nil {
+		return 0, fmt.Errorf("probe cache: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	raw, err := sqlcache.SchemaVersion(ctx, db)
+	if errors.Is(err, sqlcache.ErrNoMeta) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, probeError(err, path)
+	}
+	version, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, nil
+	}
+	return version, nil
+}
+
+// newerCache refuses a file this binary cannot understand, and never deletes it.
+func newerCache(from int) error {
+	return errs.Config("cache schema version %d is newer than this jmmail supports (%d): upgrade jmmail",
+		from, SchemaVersion)
 }
 
 // probeStale reports whether the stored schema version differs. It never
@@ -181,6 +318,7 @@ func (w *Writer) UpsertMessage(ctx context.Context, m Message) (string, error) {
 	args := []any{
 		m.Folder, m.ServerID, m.Subject, m.Sender, string(recipients), formatDate(m.Date),
 		m.IsRead, m.Size, m.HasAttachments, nullText(m.BodyText), m.Converted, m.MIME, formatRFC3339(stamp),
+		nullText(m.ConversationID), nullText(m.MessageID), nullText(m.InReplyTo),
 	}
 	for salt := 0; salt < 8; salt++ {
 		query := upsertMessageSQL
@@ -197,11 +335,13 @@ func (w *Writer) UpsertMessage(ctx context.Context, m Message) (string, error) {
 	return "", fmt.Errorf("allocshort id for %s/%s: too many collisions", m.Folder, m.ServerID)
 }
 
-// An empty body in a later sync must not erase a cached one.
+// An empty body in a later sync must not erase a cached one; the same holds for
+// the conversation ids a provider may omit on an incremental pass.
 const upsertMessageSQL = `
 INSERT INTO messages (short_id, folder, id, subject, sender, recipients_json, date,
-  is_read, size, has_attachments, body_text, converted, mime, synced_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  is_read, size, has_attachments, body_text, converted, mime, synced_at,
+  conversation_id, message_id, in_reply_to)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id, folder) DO UPDATE SET
   subject = excluded.subject,
   sender = excluded.sender,
@@ -214,7 +354,10 @@ ON CONFLICT (id, folder) DO UPDATE SET
   converted = CASE WHEN excluded.body_text IS NULL OR excluded.body_text = ''
                    THEN messages.converted ELSE excluded.converted END,
   mime = COALESCE(excluded.mime, messages.mime),
-  synced_at = excluded.synced_at
+  synced_at = excluded.synced_at,
+  conversation_id = COALESCE(NULLIF(excluded.conversation_id, ''), messages.conversation_id),
+  message_id = COALESCE(NULLIF(excluded.message_id, ''), messages.message_id),
+  in_reply_to = COALESCE(NULLIF(excluded.in_reply_to, ''), messages.in_reply_to)
 RETURNING short_id`
 
 func isShortIDCollision(err error) bool {

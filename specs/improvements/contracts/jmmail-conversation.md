@@ -20,12 +20,12 @@ Members are ordered by date, then folder, then short id, and include every folde
 
 ```
 conversation 3 members, omitted:0, fallback:false, resync_required:false
-a1b2c3d inbox   Re: invoice 2026-01  alice@example.com  2026-01-12
-e4f5a6b sent    Re: invoice 2026-01  me@example.com     2026-01-12
+a1b2c3d inbox   Re: invoice 2026-01  alice@example.com  2026-01-12T09:14
+e4f5a6b sent    Re: invoice 2026-01  me@example.com     2026-01-12T09:14
 ...
 ```
 
-The summary line is always printed, including for a one-member answer. `omitted>0` means the cap cut members; `fallback:true` means no relationship identity existed and only the requested message is shown; `resync_required:true` means the cache was upgraded and older messages are not yet grouped.
+Dates use the same layout every other jmmail command prints. The summary line is always printed, including for a one-member answer. `omitted>0` means the cap cut members; `fallback:true` means no relationship identity existed and only the requested message is shown; `resync_required:true` means the cache was upgraded and older messages are not yet grouped.
 
 **json**
 
@@ -44,7 +44,8 @@ The summary line is always printed, including for a one-member answer. `omitted>
 | success, including a single-member fallback | 0 | — |
 | missing or ambiguous id, no cached message | not found | — |
 | cache upgrade failed | config | — |
-| unknown format | usage | — |
+| another process holds the cache lock | busy | — |
+| format outside `text`, `json`, `jsonl` | accepted, rendered as `text` (every jmmail command does this) | — |
 
 ## Invariants
 

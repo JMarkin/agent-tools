@@ -33,6 +33,10 @@ type Summary struct {
 	IsRead         bool
 	Size           int
 	HasAttachments bool
+	// Conversation identity; a provider that has none leaves them empty.
+	ConversationID string
+	MessageID      string
+	InReplyTo      string
 }
 
 // Backend is the read-only surface both protocols implement.

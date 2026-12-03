@@ -59,6 +59,8 @@ Migration 2 → 3:
 | 4 | stamp version 3 in `meta` |
 | 5 | commit |
 
+- `meta.schema_upgraded` records `2->3` on success. It is the only new persisted value: `resync_required` is still derived per answer (marker present and a member has none of the three ids), not stored.
+
 - Any failure rolls back and leaves version 2 intact; the next start retries.
 - A version lower than 2 keeps today's policy: rebuildable → rebuild. A version *newer* than 3 is never deleted — the tool reports an error and leaves the file untouched.
 - Migration runs on open, for every command, before the first query: the cache file is local state, so a read command may migrate it (the read-only rule in `jmmail/CONSTITUTION.md` binds server traffic, not the local file). If the exclusive lock cannot be taken, the command reports an error and leaves version 2 intact — it never queries a half-upgraded schema. A command that runs after a successful upgrade reports `resync_required` until the next sync fills the new columns.

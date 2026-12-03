@@ -83,7 +83,7 @@ func TestStampWritesSchemaVersion(t *testing.T) {
 		t.Fatalf("stamp: %v", err)
 	}
 	value, err := store.Meta("schema_version")
-	if err != nil || value != "2" {
+	if err != nil || value != "3" {
 		t.Fatalf("version = %q, %v", value, err)
 	}
 }
