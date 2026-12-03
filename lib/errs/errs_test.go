@@ -3,6 +3,7 @@ package errs
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +26,61 @@ func TestCodeOf(t *testing.T) {
 				t.Fatalf("CodeOf(%v) = %d, want %d", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestScrubMasksRegisteredValue(t *testing.T) {
+	ResetSecrets()
+	t.Cleanup(ResetSecrets)
+	Register("hunter2-secret")
+
+	got := Scrub("GET failed for hunter2-secret on the instance")
+	if strings.Contains(got, "hunter2-secret") {
+		t.Fatalf("secret leaked: %q", got)
+	}
+	if want := "GET failed for ******** on the instance"; got != want {
+		t.Fatalf("Scrub() = %q, want %q", got, want)
+	}
+}
+
+func TestScrubKeepsHostForURLUserinfo(t *testing.T) {
+	ResetSecrets()
+	t.Cleanup(ResetSecrets)
+
+	got := Scrub("dial https://user:pa55@wiki.example.com/rest/api failed")
+	if want := "dial https://***@wiki.example.com/rest/api failed"; got != want {
+		t.Fatalf("Scrub() = %q, want %q", got, want)
+	}
+}
+
+func TestScrubIgnoresShortAndEmptyValues(t *testing.T) {
+	ResetSecrets()
+	t.Cleanup(ResetSecrets)
+	Register("ab")
+	Register("")
+
+	if got, want := Scrub("about ab"), "about ab"; got != want {
+		t.Fatalf("Scrub() = %q, want %q", got, want)
+	}
+}
+
+func TestResetSecretsDropsTheRegistry(t *testing.T) {
+	ResetSecrets()
+	t.Cleanup(ResetSecrets)
+	Register("hunter2-secret")
+	ResetSecrets()
+
+	if got, want := Scrub("hunter2-secret"), "hunter2-secret"; got != want {
+		t.Fatalf("stale registry still masked: %q", got)
+	}
+}
+
+func TestScrubMasksUserinfoWithoutRegistry(t *testing.T) {
+	ResetSecrets()
+	t.Cleanup(ResetSecrets)
+
+	if got, want := Scrub("https://admin:s3cret@wiki.example.com/x"), "https://***@wiki.example.com/x"; got != want {
+		t.Fatalf("Scrub() = %q, want %q", got, want)
 	}
 }
 

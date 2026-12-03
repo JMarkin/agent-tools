@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
 // write puts a config file into a temp dir and returns its path.
@@ -276,5 +277,73 @@ func TestResolveTokenKeepsTheFileTokenOutsideTheKeychain(t *testing.T) {
 	}
 	if len(*asked) != 1 {
 		t.Fatalf("keychain asked %d times, want it as the second source", len(*asked))
+	}
+}
+
+// TestShortTokenIsAConfigError covers FR-001/AC-08: no credential exists that the
+// scrubber cannot mask, so a token under the floor fails before any request.
+func TestShortTokenIsAConfigError(t *testing.T) {
+	defer liberrs.ResetSecrets()
+	cases := []struct {
+		name  string
+		token string
+		setup func(t *testing.T, target *Target)
+	}{
+		{"file token", "", func(t *testing.T, target *Target) {
+			t.Helper()
+			t.Setenv(TokenEnv("unit"), "")
+			target.Token = "ab"
+			if err := target.ResolveToken("", true); err != nil {
+				t.Fatalf("ResolveToken: %v", err)
+			}
+		}},
+		{"env token", "", func(t *testing.T, target *Target) {
+			t.Helper()
+			t.Setenv(TokenEnv("unit"), "ab")
+			if err := target.ResolveToken("", true); err != nil {
+				t.Fatalf("ResolveToken: %v", err)
+			}
+		}},
+		{"flag token", "", func(t *testing.T, target *Target) {
+			t.Helper()
+			t.Setenv(TokenEnv("unit"), "")
+			if err := target.ResolveToken("ab", false); err != nil {
+				t.Fatalf("ResolveToken: %v", err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			target := &Target{Name: "unit", URL: "https://example.com"}
+			tc.setup(t, target)
+
+			err := target.Validate()
+			if code := errs.CodeOf(err); code != errs.Config {
+				t.Fatalf("code = %d, want %d (%v)", code, errs.Config, err)
+			}
+			for _, fragment := range []string{"2 characters", "redaction floor", "at least 3"} {
+				if !strings.Contains(err.Error(), fragment) {
+					t.Fatalf("error %q does not name %q", err, fragment)
+				}
+			}
+		})
+	}
+}
+
+// TestValidateRegistersTheToken pins the scrubber side of AC-08: a token at the
+// floor is accepted and masked, never carried into a diagnostic.
+func TestValidateRegistersTheToken(t *testing.T) {
+	liberrs.ResetSecrets()
+	defer liberrs.ResetSecrets()
+	t.Setenv(TokenEnv("unit"), "")
+	target := &Target{Name: "unit", URL: "https://example.com", Token: "abc"}
+	if err := target.ResolveToken("", false); err != nil {
+		t.Fatalf("ResolveToken: %v", err)
+	}
+	if err := target.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if got, want := liberrs.Scrub("bearer abc sent"), "bearer ******** sent"; got != want {
+		t.Fatalf("Scrub() = %q, want %q", got, want)
 	}
 }

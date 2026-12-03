@@ -64,3 +64,25 @@ func TestScrubMasksURLUserinfo(t *testing.T) {
 		t.Fatalf("host lost: %q", got)
 	}
 }
+
+// TestScrubPinsTheMaskBytes ratifies the masking jmmail shipped before the rules
+// moved to lib/errs: agents match the eight-asterisk mask and the ***@ replacement.
+func TestScrubPinsTheMaskBytes(t *testing.T) {
+	ResetSecrets()
+	t.Cleanup(ResetSecrets)
+	Register("hunter2-secret")
+
+	cases := []struct{ name, in, want string }{
+		{"token", "auth failed for hunter2-secret", "auth failed for ********"},
+		{"userinfo", "https://user:hunter2-secret@imap.example.com/INBOX",
+			"https://***@imap.example.com/INBOX"},
+		{"both", "hunter2-secret at https://u:p@imap.example.com", "******** at https://***@imap.example.com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Scrub(tc.in); got != tc.want {
+				t.Fatalf("Scrub() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

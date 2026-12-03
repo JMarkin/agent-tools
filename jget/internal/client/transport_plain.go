@@ -25,6 +25,10 @@ import (
 // maxRedirects caps one fetch. More than this is a loop, not a redirect chain.
 const maxRedirects = 10
 
+// compressedReadFactor bounds the compressed input one budgeted decode may consume,
+// so a decompression bomb cannot outrun the decoded cap.
+const compressedReadFactor = 16
+
 // plainTransport is the --no-impersonate path: stock net/http.
 type plainTransport struct {
 	http    *http.Client
@@ -149,12 +153,18 @@ func networkError(u *url.URL, err error) error {
 	return errs.Wrap(errs.Network, err, "request to %s failed", u.Host)
 }
 
-// readCapped reads at most limit bytes, decompressing afterwards.
+// readCapped reads at most limit decoded bytes. A compressed body is read wider
+// than the budget and decoded under it, because the caller's budget counts the
+// bytes it receives.
 func readCapped(r io.Reader, limit int64, encoding string) (data []byte, truncated bool, err error) {
 	if limit <= 0 {
 		limit = DefaultMaxBody
 	}
-	raw, truncated, err := textcap.Read(r, limit)
+	input := limit
+	if decodable(encoding) {
+		input = limit * compressedReadFactor
+	}
+	raw, cut, err := textcap.Read(r, input)
 	if err != nil {
 		return nil, false, err
 	}
@@ -162,11 +172,25 @@ func readCapped(r io.Reader, limit int64, encoding string) (data []byte, truncat
 		// A bodiless 304 or HEAD still carries Content-Encoding; gzip on zero bytes is io.EOF.
 		return nil, false, nil
 	}
-	decoded, cut, err := decompress(raw, encoding, limit)
+	decoded, cutDecoded, err := decompress(raw, encoding, limit)
 	if err != nil {
+		if cut {
+			// We stopped feeding the decoder, so the archive ended early by design.
+			return decoded, true, nil
+		}
 		return nil, false, err
 	}
-	return decoded, truncated || cut, nil
+	return decoded, cut || cutDecoded, nil
+}
+
+// decodable reports whether decompress decodes an encoding, which is what earns
+// the wider compressed input cap: a pass-through body is already the answer.
+func decodable(encoding string) bool {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "gzip", "x-gzip", "deflate", "br", "zstd":
+		return true
+	}
+	return false
 }
 
 // decompress decodes the encodings the fingerprint advertises.
@@ -203,12 +227,21 @@ func decompress(body []byte, encoding string, limit int64) (data []byte, truncat
 		// identity, empty, or an encoding we cannot read: pass the bytes through.
 		return body, false, nil
 	}
-	out, err := io.ReadAll(io.LimitReader(reader, limit+1))
-	if err != nil {
-		return nil, false, err
-	}
+	return cappedRead(reader, limit)
+}
+
+// cappedRead reads at most limit decoded bytes and reports whether the stream had
+// more. Bytes that arrived before a decoder error are kept: a cut decode is the
+// caller's truncation to judge, not corruption to discard.
+func cappedRead(r io.Reader, limit int64) (data []byte, truncated bool, err error) {
+	var buf bytes.Buffer
+	_, err = io.CopyN(&buf, r, limit+1)
+	out := buf.Bytes()
 	if int64(len(out)) > limit {
 		return out[:limit], true, nil
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return out, false, err
 	}
 	return out, false, nil
 }

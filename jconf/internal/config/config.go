@@ -14,6 +14,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -117,12 +118,31 @@ func (t *Target) Validate() error {
 		return errs.New(errs.Config, "target %q has no token", t.Name).
 			WithHint("set %s or add token to the config", TokenEnv(t.Name))
 	}
+	if err := t.adoptToken(); err != nil {
+		return err
+	}
 	if _, err := t.Duration(); err != nil {
 		return errs.Wrap(errs.Config, err, "target %q timeout", t.Name)
 	}
 	if _, err := t.DownloadCap(); err != nil {
 		return errs.Wrap(errs.Config, err, "target %q max_download", t.Name)
 	}
+	return nil
+}
+
+// adoptToken rejects a credential the scrubber cannot mask and registers the rest,
+// so no diagnostic can print it.
+func (t *Target) adoptToken() error {
+	token := t.Secret()
+	if token == "" {
+		return nil
+	}
+	if len(token) < liberrs.RedactionFloor {
+		return errs.New(errs.Config, "target %q token is %d characters, shorter than the %d character redaction floor",
+			t.Name, len(token), liberrs.RedactionFloor).
+			WithHint("use a token of at least %d characters, so diagnostics can mask it", liberrs.RedactionFloor)
+	}
+	liberrs.Register(token)
 	return nil
 }
 

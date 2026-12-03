@@ -168,12 +168,34 @@ func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
 	return raw, nil
 }
 
-// crossHostRedirect stops off-site redirects so a bearer token never leaves its host (D3).
+// crossHostRedirect stops off-origin redirects so a bearer token never leaves its origin (D3).
 func crossHostRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= maxRedirects || req.URL.Host != via[0].URL.Host {
+	if len(via) >= maxRedirects || !sameOrigin(via[0].URL, req.URL) {
 		return http.ErrUseLastResponse
 	}
 	return nil
+}
+
+// sameOrigin compares scheme, case-folded host and effective port; every other
+// part of a redirect target may differ without moving the origin.
+func sameOrigin(from, to *url.URL) bool {
+	return strings.EqualFold(from.Scheme, to.Scheme) &&
+		strings.EqualFold(from.Hostname(), to.Hostname()) &&
+		effectivePort(from) == effectivePort(to)
+}
+
+// effectivePort fills in the scheme's default, so :443 and no port agree on https.
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 // statusError maps one non-2xx answer onto the documented exit codes.

@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -14,7 +16,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -901,5 +905,289 @@ func TestAzureProxyHonoursTheEnvironment(t *testing.T) {
 				t.Fatalf("session proxy = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// stubResolver points host names at fixed addresses, so no test resolves a name.
+func stubResolver(answers map[string][]string) func(context.Context, string) ([]net.IPAddr, error) {
+	return func(_ context.Context, host string) ([]net.IPAddr, error) {
+		addrs, ok := answers[host]
+		if !ok {
+			return nil, fmt.Errorf("no fixture answer for %s", host)
+		}
+		out := make([]net.IPAddr, 0, len(addrs))
+		for _, addr := range addrs {
+			out = append(out, net.IPAddr{IP: net.ParseIP(addr)})
+		}
+		return out, nil
+	}
+}
+
+// TestGuardDialFallsBackToTheNextAddress covers FR-016: an unreachable first
+// answer must not end the fetch when a later answer the guard allows works.
+func TestGuardDialFallsBackToTheNextAddress(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Store(true)
+		fmt.Fprint(w, "fallback")
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	guard, err := NewGuard(false, []string{"127.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing listens on 127.0.0.2, so the first answer refuses the connection.
+	guard.lookup = stubResolver(map[string][]string{"fallback.test": {"127.0.0.2", "127.0.0.1"}})
+	c, err := New(Options{Timeout: 2 * time.Second, MaxBody: 1024, Guard: guard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Get(context.Background(), "http://fallback.test:"+port+"/", nil)
+	if err != nil {
+		t.Fatalf("the reachable second address was not tried: %v", err)
+	}
+	if string(resp.Body) != "fallback" || !reached.Load() {
+		t.Fatalf("body = %q reached = %v", resp.Body, reached.Load())
+	}
+}
+
+// TestGuardDialRefusesAMixedAddressSet keeps the documented rule: one refused
+// address refuses the set, and the allowed one is never dialed.
+func TestGuardDialRefusesAMixedAddressSet(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Store(true)
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	guard, err := NewGuard(false, []string{"127.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard.lookup = stubResolver(map[string][]string{"mixed.test": {"10.0.0.5", "127.0.0.1"}})
+	c, err := New(Options{Timeout: time.Second, MaxBody: 1024, Guard: guard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Get(context.Background(), "http://mixed.test:"+port+"/", nil)
+	if code := errs.CodeOf(err); code != errs.Blocked {
+		t.Fatalf("code = %d, want blocked: %v", code, err)
+	}
+	if reached.Load() {
+		t.Fatal("an allowed address of a refused set was dialed")
+	}
+}
+
+// TestGuardDialRefusesEveryRefusedSet covers the edge case: a set with no allowed
+// address fails as blocked, not as a network error.
+func TestGuardDialRefusesEveryRefusedSet(t *testing.T) {
+	t.Parallel()
+	guard, err := NewGuard(false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard.lookup = stubResolver(map[string][]string{"blocked.test": {"10.0.0.5", "192.168.1.5"}})
+	c, err := New(Options{Timeout: time.Second, MaxBody: 1024, Guard: guard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Get(context.Background(), "http://blocked.test:8080/", nil)
+	if code := errs.CodeOf(err); code != errs.Blocked {
+		t.Fatalf("code = %d, want blocked: %v", code, err)
+	}
+}
+
+// incompressibleBody is a body no compressor shrinks, so its compressed form is
+// larger than the cap and a compressed-first read cuts the archive.
+func incompressibleBody(t *testing.T, size int) []byte {
+	t.Helper()
+	body := make([]byte, size)
+	if _, err := rand.Read(body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// encodeBody compresses a body with the encoding a compliant server would send.
+func encodeBody(t *testing.T, encoding string, body []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	var w io.WriteCloser
+	switch encoding {
+	case "gzip":
+		w = gzip.NewWriter(&buf)
+	case "deflate":
+		w = zlib.NewWriter(&buf)
+	case "zstd":
+		zw, err := zstd.NewWriter(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w = zw
+	case "br":
+		w = brotli.NewWriter(&buf)
+	default:
+		return body
+	}
+	if _, err := w.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// TestOversizedCompressedBodyTruncates covers FR-007: the budget counts decoded
+// bytes, so a compressed body over the budget is a truncation, not a network
+// failure.
+func TestOversizedCompressedBodyTruncates(t *testing.T) {
+	t.Parallel()
+	payload := incompressibleBody(t, 4096)
+	for _, encoding := range []string{"identity", "gzip", "deflate", "br", "zstd"} {
+		body := encodeBody(t, encoding, payload)
+		if encoding != "identity" && len(body) <= 1024 {
+			t.Fatalf("%s: the fixture compressed to %d bytes, inside the budget", encoding, len(body))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if encoding != "identity" {
+				w.Header().Set("Content-Encoding", encoding)
+			}
+			_, _ = w.Write(body)
+		}))
+		c := newTestClient(t, func(o *Options) { o.MaxBody = 1024 })
+		resp, err := c.Get(context.Background(), srv.URL, nil)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", encoding, err)
+		}
+		if !resp.Truncated {
+			t.Fatalf("%s: the budget was not reported as truncation", encoding)
+		}
+		if len(resp.Body) != 1024 {
+			t.Fatalf("%s: retained %d bytes, want the budget", encoding, len(resp.Body))
+		}
+	}
+}
+
+// TestCorruptCompressedBodyIsANetworkError keeps real corruption a failure: the
+// archive arrived whole and does not decode.
+func TestCorruptCompressedBodyIsANetworkError(t *testing.T) {
+	t.Parallel()
+	body := encodeBody(t, "gzip", []byte("hello world"))
+	body[len(body)-6] ^= 0xff
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	_, err := newTestClient(t, nil).Get(context.Background(), srv.URL, nil)
+	if code := errs.CodeOf(err); code != errs.Network {
+		t.Fatalf("code = %d, want network: %v", code, err)
+	}
+}
+
+// TestDecompressionBombStaysBounded keeps the decoded read capped: a tiny archive
+// that expands past the budget costs the budget, not its expansion.
+func TestDecompressionBombStaysBounded(t *testing.T) {
+	payload := make([]byte, 4<<20)
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	compressed := buf.Bytes()
+	if len(compressed) > 1024*16 {
+		t.Fatalf("the fixture is %d bytes, too large to exercise the decoded cap", len(compressed))
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	body, truncated, err := readCapped(bytes.NewReader(compressed), 1024, "gzip")
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !truncated || len(body) != 1024 {
+		t.Fatalf("retained %d bytes truncated %v", len(body), truncated)
+	}
+	if delta := after.TotalAlloc - before.TotalAlloc; delta > 1<<20 {
+		t.Fatalf("decoding allocated %d bytes for a %d byte budget", delta, 1024)
+	}
+}
+
+// TestConcurrentFetchesKeepTheirOwnSessionConfig covers FR-008: the batch shares
+// one transport, so the HTTP/3 fallback of one fetch must not rewrite session
+// state another fetch reads, and each fetch keeps the behavior it was given.
+func TestConcurrentFetchesKeepTheirOwnSessionConfig(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chrome, err := fingerprint.Generate(fingerprint.BrowserChrome, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firefox, err := fingerprint.Generate(fingerprint.BrowserFirefox, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One worker asks for HTTP/3 against a server that speaks HTTP/1.1 only, so
+	// every request takes the fallback path; the other never asks for it.
+	http3, err := newAzureTransport(Options{Timeout: time.Second, Profile: &chrome[0], Guard: mustGuard(t), HTTP3: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	http2, err := newAzureTransport(Options{Timeout: time.Second, Profile: &firefox[0], Guard: mustGuard(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	failures := make(chan error, 8)
+	for range 4 {
+		for _, tr := range []*azureTransport{http3, http2} {
+			wg.Add(1)
+			go func(tr *azureTransport) {
+				defer wg.Done()
+				resp, err := tr.Do(context.Background(), &Request{URL: target})
+				if err != nil {
+					failures <- err
+					return
+				}
+				if string(resp.Body) != "ok" {
+					failures <- fmt.Errorf("body = %q", resp.Body)
+				}
+			}(tr)
+		}
+	}
+	wg.Wait()
+	close(failures)
+	for err := range failures {
+		t.Fatalf("a concurrent fetch failed: %v", err)
+	}
+	if http3.session.HTTP3Config == nil || !http3.session.HTTP3Config.Enabled {
+		t.Fatal("the HTTP/3 session state was rewritten by another worker")
 	}
 }

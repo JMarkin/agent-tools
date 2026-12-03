@@ -39,6 +39,12 @@ func Wrap(code Code, err error, format string, args ...any) *Error {
 // CodeOf returns the exit code for err; an unclassified error is a plain failure.
 func CodeOf(err error) Code { return liberrs.CodeOf(err) }
 
+// Scrub masks registered secrets and URL credentials in one pass.
+func Scrub(text string) string { return liberrs.Scrub(text) }
+
+// ResetSecrets drops the registry; one run never scrubs with another's secret.
+func ResetSecrets() { liberrs.ResetSecrets() }
+
 // Render formats err for stderr; a nil error renders as an empty string.
 func Render(err error) string {
 	if err == nil {
