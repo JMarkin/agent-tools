@@ -67,7 +67,7 @@ check_deps() {
 		windows)
 			case "$dep" in
 			yara_x_capi.dll) ;;
-			KERNEL32.dll|USER32.dll|ADVAPI32.dll|WS2_32.dll|bcrypt.dll|ntdll.dll|SHELL32.dll|OLE32.dll|msvcrt.dll|api-ms-win-*|RPCRT4.dll|CRYPT32.dll|Secur32.dll|IPHLPAPI.dll|USERENV.dll|WINMM.dll) ;;
+			KERNEL32.dll|USER32.dll|ADVAPI32.dll|WS2_32.dll|bcrypt.dll|ntdll.dll|SHELL32.dll|OLE32.dll|msvcrt.dll|ucrtbase.dll|api-ms-win-*|RPCRT4.dll|CRYPT32.dll|Secur32.dll|IPHLPAPI.dll|USERENV.dll|WINMM.dll) ;;
 			*) fail "$name imports unsupported $dep" ;;
 			esac
 			;;
@@ -86,7 +86,13 @@ for tool in jmdb jmmail jconf jget; do
 	rm -rf "$unpack"
 	mkdir -p "$unpack"
 	case "$goos" in
-	windows) unzip -q "$dist/$archive" -d "$unpack" ;;
+	windows)
+		if command -v unzip >/dev/null 2>&1; then
+			unzip -q "$dist/$archive" -d "$unpack"
+		else
+			7z x -y "$(cygpath -w "$dist/$archive")" "-o$(cygpath -w "$unpack")" >/dev/null
+		fi
+		;;
 	*) tar -xzf "$dist/$archive" -C "$unpack" ;;
 	esac
 

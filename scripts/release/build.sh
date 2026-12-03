@@ -54,12 +54,18 @@ for tool in jmdb jmmail jconf jget; do
 		cgo=1
 	fi
 
+	extra=""
+	if [ "$goos" = "windows" ] && [ "$cgo" = "1" ]; then
+		# Dynamic mingw runtime means shipping libwinpthread and libgcc DLLs.
+		extra=" -linkmode external -extldflags -static"
+	fi
+
 	stage="$work/stage/$tool"
 	mkdir -p "$stage/bin" "$stage/share/$tool/skills/$tool"
 	# CGO_LDFLAGS comes from the engine provisioning step, so tests, lint and
 	# this build all link the same way.
 	CGO_ENABLED=$cgo GOOS=$goos GOARCH=$goarch \
-		go build -trimpath -ldflags "-s -w $flags" -o "$stage/bin/$tool$ext" "./$tool/cmd/$tool"
+		go build -trimpath -ldflags "-s -w $flags$extra" -o "$stage/bin/$tool$ext" "./$tool/cmd/$tool"
 	cp "skills/$tool/SKILL.md" "$stage/share/$tool/skills/$tool/SKILL.md"
 	chmod 0644 "$stage/share/$tool/skills/$tool/SKILL.md"
 

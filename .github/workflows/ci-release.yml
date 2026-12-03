@@ -113,6 +113,16 @@ jobs:
           path=$(nix build --inputs-from . nixpkgs#golangci-lint --no-link --print-out-paths)
           echo "$path/bin" >>"$GITHUB_PATH"
 
+      # windows-latest ships MSYS2 without a compiler; cgo needs one.
+      - name: Install the MinGW toolchain on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed \
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
+          echo 'C:\msys64\ucrt64\bin' >>"$GITHUB_PATH"
+
       # Restore before provisioning: a warm prefix skips the whole Rust build.
       - uses: actions/cache@v4
         with:
@@ -122,12 +132,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Only KEY=VALUE lines may reach $GITHUB_ENV; a stray line fails the job.
           if [ "$RUNNER_OS" = "Windows" ]; then
-            scripts/release/yara-windows.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" >>"$GITHUB_ENV"
+            scripts/release/yara-windows.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" \
+              | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' >>"$GITHUB_ENV"
           else
-            scripts/release/yara-unix.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" >>"$GITHUB_ENV"
+            scripts/release/yara-unix.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" \
+              | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' >>"$GITHUB_ENV"
           fi
-          command -v pkg-config >/dev/null || brew install pkg-config
+          if [ "$RUNNER_OS" = "macOS" ] && ! command -v pkg-config >/dev/null; then
+            brew install pkg-config
+          fi
 
       # The gate row runs tests, lint and the packaging path against the same
       # pinned engine the tag rows ship, so a packaging bug cannot hide until the tag.

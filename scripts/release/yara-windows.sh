@@ -17,13 +17,14 @@ asset="yara-x-capi-${YARA_TAG}-x86_64-pc-windows-msvc.zip"
 curl -fLSs --retry 3 --max-time 600 \
 	"https://github.com/VirusTotal/yara-x/releases/download/${YARA_TAG}/${asset}" \
 	-o "$work/$asset"
-printf '%s  %s\n' "$WINDOWS_SHA256" "$work/$asset" | sha256sum -c -
+# Verification chatter goes to stderr: stdout is the $GITHUB_ENV payload.
+printf '%s  %s\n' "$WINDOWS_SHA256" "$work/$asset" | sha256sum -c - >&2
 
 unpacked="$work/unpacked"
 rm -rf "$unpacked"
 mkdir -p "$unpacked"
 if command -v 7z >/dev/null 2>&1; then
-	7z x -y "$work/$asset" "-o$unpacked" >/dev/null
+	7z x -y "$work/$asset" "-o$(cygpath -w "$unpacked")" >/dev/null
 else
 	unzip -q -o "$work/$asset" -d "$unpacked"
 fi
@@ -46,22 +47,24 @@ pick yara_x_capi.dll "$prefix/bin/yara_x_capi.dll"
 
 # Go on Windows links with mingw gcc, which cannot consume the MSVC import
 # library; dlltool rebuilds one from the published exports.
-mingw=${MINGW_PREFIX:-/c/mingw64}
+mingw=${MINGW_PREFIX:-/c/msys64/ucrt64}
 "$mingw/bin/dlltool.exe" -m i386:x86-64 -D yara_x_capi.dll \
 	-d "$prefix/lib/yara_x_capi.def" \
 	-l "$prefix/lib/libyara_x_capi.dll.a"
 
+# pkgconf and gcc are native Windows binaries with no MSYS path translation, so
+# the paths they receive must be Windows ones.
+win_prefix=$(cygpath -m "$prefix")
 version=${YARA_TAG#v}
 cat >"$prefix/lib/pkgconfig/yara_x_capi.pc" <<EOF
 Name: yara_x_capi
 Description: pinned YARA-X C API built for windows-amd64
 Version: $version
-Cflags: -I$prefix/include
-Libs: -L$prefix/lib -lyara_x_capi
+Cflags: -I$win_prefix/include
+Libs: -L$win_prefix/lib -lyara_x_capi
 EOF
 
-echo "PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig"
+echo "PKG_CONFIG_LIBDIR=$(cygpath -w "$prefix/lib/pkgconfig")"
 echo "PKG_CONFIG_PATH="
-echo "CC=$mingw/bin/gcc.exe"
-echo "PATH=$prefix/bin:$mingw/bin:$PATH"
-echo "YARA_PREFIX=$prefix"
+echo "CC=$(cygpath -w "$mingw/bin/gcc.exe")"
+echo "YARA_PREFIX=$win_prefix"

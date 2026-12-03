@@ -12,11 +12,12 @@ work=${1:?usage: yara-unix.sh <workdir> <prefix>}
 prefix=${2:?usage: yara-unix.sh <workdir> <prefix>}
 mkdir -p "$work" "$prefix"
 
+# Verification chatter goes to stderr: stdout is the $GITHUB_ENV payload.
 sha_check() {
 	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum -c -
+		sha256sum -c - >&2
 	else
-		shasum -a 256 -c -
+		shasum -a 256 -c - >&2
 	fi
 }
 
