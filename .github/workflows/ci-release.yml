@@ -47,6 +47,10 @@ jobs:
             is_tag=true
             matrix=$(cat <<'JSON'
           {"include":[
+            {"goos":"linux","goarch":"amd64","runner":"ubuntu-latest","nix_system":"x86_64-linux","gate":true},
+            {"goos":"linux","goarch":"arm64","runner":"ubuntu-24.04-arm","nix_system":"aarch64-linux","gate":false},
+            {"goos":"darwin","goarch":"arm64","runner":"macos-15","nix_system":"aarch64-darwin","gate":false},
+            {"goos":"darwin","goarch":"amd64","runner":"macos-15-intel","nix_system":"","gate":false},
             {"goos":"windows","goarch":"amd64","runner":"windows-latest","nix_system":"","gate":false}
           ]}
           JSON
@@ -177,8 +181,7 @@ jobs:
 
   publish:
     needs: [meta, build]
-    # temporary: windows-only while the cgo build is fixed, restore before merge.
-    if: false && needs.meta.outputs.is_tag == 'true'
+    if: needs.meta.outputs.is_tag == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -201,8 +204,7 @@ jobs:
 
   nix-cache:
     needs: meta
-    # temporary: windows-only while the cgo build is fixed, restore before merge.
-    if: false && needs.meta.outputs.is_tag == 'true'
+    if: needs.meta.outputs.is_tag == 'true'
     strategy:
       fail-fast: false
       matrix:
