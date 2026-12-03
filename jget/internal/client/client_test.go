@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -924,36 +926,33 @@ func stubResolver(answers map[string][]string) func(context.Context, string) ([]
 }
 
 // TestGuardDialFallsBackToTheNextAddress covers FR-016: an unreachable first
-// answer must not end the fetch when a later answer the guard allows works.
+// answer must not end the fetch when a later answer the guard allows works. The
+// dialer is stubbed: a refused address answers at once on Linux but hangs inside
+// the darwin sandbox, where only localhost is reachable.
 func TestGuardDialFallsBackToTheNextAddress(t *testing.T) {
 	t.Parallel()
-	var reached atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		reached.Store(true)
-		fmt.Fprint(w, "fallback")
-	}))
-	defer srv.Close()
-	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	guard, err := NewGuard(false, []string{"127.0.0.0/8"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Nothing listens on 127.0.0.2, so the first answer refuses the connection.
 	guard.lookup = stubResolver(map[string][]string{"fallback.test": {"127.0.0.2", "127.0.0.1"}})
-	c, err := New(Options{Timeout: 2 * time.Second, MaxBody: 1024, Guard: guard})
-	if err != nil {
-		t.Fatal(err)
+	var tried []string
+	guard.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+		tried = append(tried, addr)
+		if addr == "127.0.0.2:80" {
+			return nil, errors.New("connection refused")
+		}
+		conn, peer := net.Pipe()
+		defer peer.Close()
+		return conn, nil
 	}
-	resp, err := c.Get(context.Background(), "http://fallback.test:"+port+"/", nil)
+	conn, err := guard.DialContext(context.Background(), "tcp", "fallback.test:80")
 	if err != nil {
 		t.Fatalf("the reachable second address was not tried: %v", err)
 	}
-	if string(resp.Body) != "fallback" || !reached.Load() {
-		t.Fatalf("body = %q reached = %v", resp.Body, reached.Load())
+	defer conn.Close()
+	if want := []string{"127.0.0.2:80", "127.0.0.1:80"}; !slices.Equal(tried, want) {
+		t.Fatalf("tried %v, want %v", tried, want)
 	}
 }
 

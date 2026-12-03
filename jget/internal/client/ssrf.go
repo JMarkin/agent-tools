@@ -26,6 +26,8 @@ type Guard struct {
 	peers map[string]struct{}
 	// lookup resolves a host name; nil means the system resolver.
 	lookup func(ctx context.Context, host string) ([]net.IPAddr, error)
+	// dial connects to one checked literal; nil means a plain net.Dialer.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // origin is one declared code-host origin, split so a check stays a compare.
@@ -221,10 +223,14 @@ func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn
 	if err != nil {
 		return nil, err
 	}
-	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	dial := g.dial
+	if dial == nil {
+		d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		dial = d.DialContext
+	}
 	var first error
 	for _, target := range targets {
-		conn, err := d.DialContext(ctx, network, target)
+		conn, err := dial(ctx, network, target)
 		if err == nil {
 			return conn, nil
 		}
