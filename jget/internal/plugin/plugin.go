@@ -158,6 +158,8 @@ func binaryDocument(ex Extractor, u *url.URL, body []byte) (content.Document, er
 	// shortcut: the command runs through sh -c, so a plugin may pass a whole
 	// command line; add cmd /c when Windows support is required.
 	cmd := exec.CommandContext(ctx, "sh", "-c", ex.Command) //nolint:gosec // the command is the user's own plugins.toml entry
+	// A plugin that spawns children keeps the pipes open after the kill.
+	cmd.WaitDelay = Timeout
 	cmd.Stdin = strings.NewReader(u.String())
 	f, err := bodyFile(body)
 	if err != nil {
