@@ -2,7 +2,9 @@ package driver_test
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -383,6 +385,153 @@ func TestDetect(t *testing.T) {
 		if got := driver.Detect(tc.url); got != tc.want {
 			t.Errorf("Detect(%q) = %q, want %q", tc.url, got, tc.want)
 		}
+	}
+}
+
+// sqliteReadOnly opens the seeded file through the shipped read-only policy, so the test
+// exercises the same DSN the CLI builds.
+func sqliteReadOnly(t *testing.T, path string) driver.Driver {
+	t.Helper()
+	d, err := driver.Open("sqlite://"+filepath.ToSlash(path), driver.Options{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("Open read-only: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := d.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return d
+}
+
+// sqliteReadWrite opens the same file without the policy: the only honest witness that a
+// refused write left the file alone.
+func sqliteReadWrite(t *testing.T, path string) driver.Driver {
+	t.Helper()
+	d, err := driver.Open("sqlite://"+filepath.ToSlash(path), driver.Options{})
+	if err != nil {
+		t.Fatalf("Open read-write: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := d.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return d
+}
+
+// sqliteSnapshot captures the row counts and the catalog, so SC-001 is proven by an
+// unchanged pair rather than by the error text alone.
+func sqliteSnapshot(t *testing.T, d driver.Driver) []string {
+	t.Helper()
+	snapshot := make([]string, 0, 3)
+	for _, table := range []string{"users", "orders"} {
+		count, err := d.RowCount(table)
+		if err != nil {
+			t.Fatalf("RowCount(%s): %v", table, err)
+		}
+		snapshot = append(snapshot, fmt.Sprintf("%s:%d", table, count))
+	}
+	_, rows, err := d.Query("SELECT type || '=' || name FROM sqlite_master ORDER BY name")
+	if err != nil {
+		t.Fatalf("Query catalog: %v", err)
+	}
+	for _, row := range rows {
+		snapshot = append(snapshot, fmt.Sprint(row[0]))
+	}
+	return snapshot
+}
+
+// TestSQLiteReadOnlyRefusesWrites is SC-001 on SQLite: reads work, every write class the
+// engine distinguishes is refused, and a control connection sees the same data afterwards.
+func TestSQLiteReadOnlyRefusesWrites(t *testing.T) {
+	path := sqliteSeedPath(t)
+	before := sqliteSnapshot(t, sqliteReadWrite(t, path))
+
+	d := sqliteReadOnly(t, path)
+	columns, rows, err := d.Query("SELECT name FROM users ORDER BY id")
+	if err != nil {
+		t.Fatalf("Query on a read-only connection: %v", err)
+	}
+	if want := []string{"name"}; !reflect.DeepEqual(columns, want) || len(rows) != 4 {
+		t.Errorf("Query = %v and %d rows, want %v and 4 rows", columns, len(rows), want)
+	}
+
+	for _, statement := range []string{
+		`INSERT INTO users(id, name) VALUES (99, 'readonly')`,
+		`CREATE TABLE refused_ro(id INTEGER PRIMARY KEY)`,
+		`DROP TABLE orders`,
+	} {
+		_, err := d.Exec(statement)
+		if err == nil {
+			t.Fatalf("%s succeeded on a read-only connection", statement)
+		}
+		if !driver.ReadOnlyViolation("sqlite", err) {
+			t.Errorf("%s: %q is not a read-only violation", statement, err)
+		}
+	}
+
+	if after := sqliteSnapshot(t, sqliteReadWrite(t, path)); !reflect.DeepEqual(after, before) {
+		t.Errorf("snapshot after the refused writes = %v, want %v", after, before)
+	}
+}
+
+// TestSQLiteReadOnlyEscapeAttempt is the regression the first design failed: query_only is
+// a session setting a script can lower, mode=ro is a file-open flag it cannot.
+func TestSQLiteReadOnlyEscapeAttempt(t *testing.T) {
+	path := sqliteSeedPath(t)
+	before := sqliteSnapshot(t, sqliteReadWrite(t, path))
+
+	// One pooled connection, so the pragma lands in the session that then tries the write.
+	d, err := driver.Open("sqlite://"+filepath.ToSlash(path), driver.Options{ReadOnly: true, MaxConns: 1})
+	if err != nil {
+		t.Fatalf("Open read-only: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := d.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+
+	if _, err := d.Exec("PRAGMA query_only = OFF"); err != nil {
+		t.Fatalf("PRAGMA query_only = OFF: %v", err)
+	}
+	_, err = d.Exec(`INSERT INTO users(id, name) VALUES (99, 'escape')`)
+	if err == nil {
+		t.Fatal("INSERT succeeded after PRAGMA query_only = OFF")
+	}
+	if !driver.ReadOnlyViolation("sqlite", err) {
+		t.Errorf("INSERT after PRAGMA query_only = OFF: %q is not a read-only violation", err)
+	}
+
+	// Documented limit (contracts/cli-output.md), confirmed live: mode=ro is per file, so
+	// ATTACH succeeds here and CREATE in the attached file succeeds too. Logged, never
+	// asserted — jmdb does not open ATTACH paths itself.
+	attached := filepath.ToSlash(filepath.Join(t.TempDir(), "attached.db"))
+	if _, err := d.Exec("ATTACH DATABASE '" + attached + "' AS o"); err != nil {
+		t.Logf("limit: ATTACH on a read-only connection failed: %v", err)
+	} else if _, err := d.Exec("CREATE TABLE o.probe(id INTEGER)"); err != nil {
+		t.Logf("limit: ATTACH succeeded, write to the attached database failed: %v", err)
+	} else {
+		t.Logf("limit: ATTACH succeeded, write to the attached database succeeded")
+	}
+
+	if after := sqliteSnapshot(t, sqliteReadWrite(t, path)); !reflect.DeepEqual(after, before) {
+		t.Errorf("snapshot after the escape attempt = %v, want %v", after, before)
+	}
+}
+
+// TestSQLiteReadOnlyMissingPath pins the consequence of mode=ro: a read-only connection
+// must not create the database it was pointed at.
+func TestSQLiteReadOnlyMissingPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "absent.db")
+	d, err := driver.Open("sqlite://"+filepath.ToSlash(path), driver.Options{ReadOnly: true})
+	if err == nil {
+		_ = d.Close()
+		t.Fatal("Open on a missing file succeeded, want a connect error")
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("stat %s = %v, want the file to stay absent (open error %v)", path, statErr, err)
 	}
 }
 

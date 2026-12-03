@@ -185,6 +185,113 @@ func TestPostgres(t *testing.T) {
 	}
 }
 
+// TestPostgresReadOnly proves the per-statement read-only transaction: reads pass, every write
+// shape is refused with SQLSTATE 25006, and a preceding SET cannot lift the barrier.
+func TestPostgresReadOnly(t *testing.T) {
+	url := pgURL(t)
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	table, attempted := "jmdb_pg_ro_"+suffix, "jmdb_pg_ro_created_"+suffix
+
+	// The control handle is read-write: it owns the fixture table and reports what changed.
+	control, err := driver.Open(url, driver.Options{})
+	if err != nil {
+		t.Fatalf("Open control: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := control.Close(); err != nil {
+			t.Errorf("Close control: %v", err)
+		}
+	})
+	t.Cleanup(func() {
+		// Drop must run before the control handle closes, and t.Cleanup is LIFO.
+		if _, err := control.Exec("DROP TABLE IF EXISTS " + control.Quote(table) + " CASCADE"); err != nil {
+			t.Errorf("drop %s: %v", table, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE " + control.Quote(table) + " (id integer PRIMARY KEY)",
+		"INSERT INTO " + control.Quote(table) + " (id) VALUES (1)",
+	} {
+		if _, err := control.Exec(stmt); err != nil {
+			t.Fatalf("control exec %q: %v", stmt, err)
+		}
+	}
+
+	// One pooled connection, so the escape attempt and the INSERT after it share a session.
+	readOnly, err := driver.Open(url, driver.Options{ReadOnly: true, MaxConns: 1})
+	if err != nil {
+		t.Fatalf("Open read-only: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := readOnly.Close(); err != nil {
+			t.Errorf("Close read-only: %v", err)
+		}
+	})
+
+	names, rows, err := readOnly.Query("SELECT id FROM " + readOnly.Quote(table))
+	if err != nil {
+		t.Fatalf("Query on a read-only connection: %v", err)
+	}
+	if fmt.Sprint(names) != "[id]" || len(rows) != 1 || fmt.Sprint(rows[0][0]) != "1" {
+		t.Errorf("Query = %v %v, want one row holding id 1", names, rows)
+	}
+
+	writes := []string{
+		"INSERT INTO " + readOnly.Quote(table) + " (id) VALUES (2)",
+		"UPDATE " + readOnly.Quote(table) + " SET id = 3",
+		"DELETE FROM " + readOnly.Quote(table),
+		"CREATE TABLE " + readOnly.Quote(attempted) + " (id integer)",
+		"TRUNCATE " + readOnly.Quote(table),
+	}
+	for _, stmt := range writes {
+		_, err := readOnly.Exec(stmt)
+		if err == nil {
+			t.Errorf("Exec %q on a read-only connection succeeded", stmt)
+			continue
+		}
+		if !driver.ReadOnlyViolation("postgres", err) {
+			t.Errorf("Exec %q error = %v, want SQLSTATE 25006", stmt, err)
+		}
+	}
+
+	// The escape that falsified the session-GUC design: the SET succeeds, the write after it does not.
+	if _, err := readOnly.Exec("SET default_transaction_read_only = off"); err != nil {
+		t.Fatalf("SET default_transaction_read_only = off: %v", err)
+	}
+	if _, err := readOnly.Exec(writes[0]); err == nil {
+		t.Error("INSERT after SET default_transaction_read_only = off succeeded")
+	} else if !driver.ReadOnlyViolation("postgres", err) {
+		t.Errorf("INSERT after the SET: error = %v, want SQLSTATE 25006", err)
+	}
+
+	// Explain is the third door and must take the same guarded handle.
+	lines, err := readOnly.Explain("SELECT * FROM " + readOnly.Quote(table))
+	if err != nil {
+		t.Fatalf("Explain on a read-only connection: %v", err)
+	}
+	if len(lines) == 0 || !strings.Contains(strings.Join(lines, "\n"), table) {
+		t.Errorf("Explain = %v, want plan lines naming %s", lines, table)
+	}
+
+	count, err := control.RowCount(table)
+	if err != nil {
+		t.Fatalf("control RowCount: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("row count after the refused writes = %d, want 1", count)
+	}
+	tables, err := control.Tables()
+	if err != nil {
+		t.Fatalf("control Tables: %v", err)
+	}
+	if !slices.Contains(tables, table) {
+		t.Errorf("Tables() = %v, want it to contain %s", tables, table)
+	}
+	if slices.Contains(tables, attempted) {
+		t.Errorf("Tables() = %v, want no %s", tables, attempted)
+	}
+}
+
 // TestPostgresHooks covers what needs no server: quoting and type classes.
 func TestPostgresHooks(t *testing.T) {
 	d := &driver.PostgresDriver{}

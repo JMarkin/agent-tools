@@ -163,6 +163,87 @@ func TestClickHouse(t *testing.T) {
 	}
 }
 
+// TestClickHouseReadOnly proves the handshake setting refuses writes with code 164, and records
+// the open question from research R5: can a session at readonly=1 raise the setting to 0?
+func TestClickHouseReadOnly(t *testing.T) {
+	url := chURL(t)
+
+	control, err := driver.Open(url, driver.Options{})
+	if err != nil {
+		t.Fatalf("Open control: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := control.Close(); err != nil {
+			t.Errorf("Close control: %v", err)
+		}
+	})
+	before, err := control.RowCount("users")
+	if err != nil {
+		t.Fatalf("control RowCount users: %v", err)
+	}
+
+	readOnly, err := driver.Open(url, driver.Options{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("Open read-only: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := readOnly.Close(); err != nil {
+			t.Errorf("Close read-only: %v", err)
+		}
+	})
+
+	names, rows, err := readOnly.Query("SELECT count() FROM " + readOnly.Quote("users"))
+	if err != nil {
+		t.Fatalf("Query on a read-only connection: %v", err)
+	}
+	if len(names) != 1 || len(rows) != 1 || fmt.Sprint(rows[0][0]) != fmt.Sprint(before) {
+		t.Errorf("Query = %v %v, want one row holding %d", names, rows, before)
+	}
+
+	table, insert := "jmdb_ch_ro_"+strconv.FormatInt(time.Now().UnixNano(), 36),
+		"INSERT INTO "+readOnly.Quote("users")+" (id, name, email, role) VALUES (999999, 'x', 'x', 'user')"
+	for _, stmt := range []string{
+		"CREATE TABLE " + readOnly.Quote(table) + " (id UInt64) ENGINE = Memory",
+		insert,
+	} {
+		_, err := readOnly.Exec(stmt)
+		if err == nil {
+			t.Errorf("Exec %q on a read-only connection succeeded", stmt)
+			continue
+		}
+		if !driver.ReadOnlyViolation("clickhouse", err) {
+			t.Errorf("Exec %q error = %v, want code 164", stmt, err)
+		}
+	}
+
+	// R5: clickhouse-go sends the connection settings with every query, so the SET itself carries
+	// readonly=1 and the write after it is refused again. Record the answer the server gave.
+	_, setErr := readOnly.Exec("SET readonly = 0")
+	t.Logf("SET readonly = 0 on a read-only connection returned: %v", setErr)
+	_, retryErr := readOnly.Exec(insert)
+	t.Logf("INSERT after SET readonly = 0 returned: %v", retryErr)
+	if retryErr == nil {
+		t.Error("INSERT succeeded after SET readonly = 0")
+	} else if !driver.ReadOnlyViolation("clickhouse", retryErr) {
+		t.Errorf("INSERT after SET readonly = 0: error = %v, want code 164", retryErr)
+	}
+
+	after, err := control.RowCount("users")
+	if err != nil {
+		t.Fatalf("control RowCount users after: %v", err)
+	}
+	if after != before {
+		t.Errorf("users row count = %d after the refused writes, want %d", after, before)
+	}
+	tables, err := control.Tables()
+	if err != nil {
+		t.Fatalf("control Tables: %v", err)
+	}
+	if slices.Contains(tables, table) {
+		t.Errorf("Tables() = %v, want no %s", tables, table)
+	}
+}
+
 // TestClickHouseURL pins the URL rules, including the HTTP port refusal, without a server.
 func TestClickHouseURL(t *testing.T) {
 	opts, err := driver.ClickHouseOptions("clickhouse://alice:s3cret@example.com/shop?secure=true", false)

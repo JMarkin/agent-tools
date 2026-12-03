@@ -96,20 +96,20 @@ refused gracefully yet.
       on a read-only `Info` into one `dberr.SQL` whose message is
       `connection "<alias>" is read-only by configuration in "<config path>"` plus `\n  > ` and the engine's
       verbatim text; leave every other error untouched — `jmdb/internal/cli/root.go`
-- [ ] T016 [P] [US1] [FR-003, FR-007, FR-009, SC-001] Live SQLite, added to the env-gated suite: read
+- [x] T016 [P] [US1] [FR-003, FR-007, FR-009, SC-001] Live SQLite, added to the env-gated suite: read
       succeeds; `INSERT`/`CREATE`/`DROP` refused; `PRAGMA query_only=OFF; INSERT …` still refused; row count
       and schema unchanged via a control read-write connection; a read-only connection to a missing path fails
       to connect and creates no file — `jmdb/internal/driver/sqlite_test.go`
-- [ ] T017 [P] [US1] [FR-003, FR-013, SC-001] Live Postgres, added to the env-gated suite: read succeeds;
+- [x] T017 [P] [US1] [FR-003, FR-013, SC-001] Live Postgres, added to the env-gated suite: read succeeds;
       `INSERT`/`UPDATE`/`DELETE`/`CREATE`/`TRUNCATE` refused; `SET default_transaction_read_only = off;
       INSERT …` refused at the INSERT; `Explain` on a read-only connection returns a plan (proving it takes
       the same guarded path); a control read-write connection confirms no change —
       `jmdb/internal/driver/postgres_test.go`
-- [ ] T018 [P] [US1] [FR-003, FR-009, SC-001] Live ClickHouse, added to the env-gated suite: `SELECT`
+- [x] T018 [P] [US1] [FR-003, FR-009, SC-001] Live ClickHouse, added to the env-gated suite: `SELECT`
       succeeds; `INSERT`/`CREATE` refused with code 164; then `SET readonly = 0` and a write — record whether
       the write is still refused; if it is not, update `research.md` R5 and require a read-only server user in
       the docs before release — `jmdb/internal/driver/clickhouse_test.go`
-- [ ] T019 [P] [US1] [FR-003] Multi-statement: `q` and `exec-file` stop at the first refused statement, the
+- [x] T019 [P] [US1] [FR-003] Multi-statement: `q` and `exec-file` stop at the first refused statement, the
       statements before it leave nothing behind, and stdout holds only their output —
       `jmdb/internal/cli/write_test.go`
 

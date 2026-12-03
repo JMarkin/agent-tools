@@ -123,10 +123,9 @@ handshake (`conn.go:171-196`); the driver's `Options.fromDSN` would already turn
 `ParseDSN` explicitly, so setting the map directly is the deterministic path. Writes fail with
 `code: 164, message: Cannot execute query in readonly mode`.
 
-Unverified: whether a session at `readonly=1` can raise it back to `0`. The setting's documented semantics
-(0/1/2) say level `1` is fixed for the session, but no live cluster was reachable during research. The first
-task for this engine proves or disproves it against `jmdb/docker-compose.yml`; if a raise is possible, the
-docs require a read-only server user instead of claiming the setting is enough.
+Verified live (clickhouse 24.8 in `jmdb/docker-compose.yml`): a session at `readonly=1` cannot raise it —
+`SET readonly = 0` itself fails with `code: 164, message: Cannot modify 'readonly' setting in readonly mode`,
+and a write sent afterwards is still refused. So the setting is a real barrier for this engine too.
 
 **Alternatives considered**:
 - Append `readonly=1` to the URL string — works only while the parse path keeps forwarding unknown

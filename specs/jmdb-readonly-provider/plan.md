@@ -136,9 +136,9 @@ Two pieces of complexity are deliberate:
 
 ## Risks
 
-- **ClickHouse `readonly=1`** is server-side: level `1` forbids writes and should be fixed for the session,
-  but this was not verified against a live cluster. The first ClickHouse task proves it; the fallback is a
-  documented read-only server user.
+- **ClickHouse `readonly=1`** — verified live: `SET readonly = 0` fails with code 164 and a later write is
+  still refused, so the setting is a real barrier on this cluster. Still worth re-checking on a proxy-fronted
+  cluster at release time.
 - **SQLite `mode=ro`** changes one behaviour on purpose: a read-only connection to a non-existent path now
   fails to connect instead of creating a file. Contract and docs state this.
 - **Postgres metadata reads and `Explain`**: `Explain` runs inside the same read-only transaction as
@@ -147,7 +147,8 @@ Two pieces of complexity are deliberate:
 - **Session settings do not survive on a read-only Postgres connection**: each statement gets a fresh
   transaction, so `SET search_path = …; SELECT …` in one run no longer works there. Documented in
   `contracts/cli-output.md` §4 as a stated limitation, because a barrier no statement can lift costs this.
-- **SQLite `ATTACH`** opens an extra database that `mode=ro` does not cover. Stated as a limit in the
+- **SQLite `ATTACH`** opens an extra database that `mode=ro` does not cover — confirmed live: `ATTACH` and a
+  `CREATE TABLE` inside the attached file both succeed on a read-only connection. Stated as a limit in the
   contract rather than claimed closed.
 - **`JMDB_URL`** resolves a connection with no config entry, so it is unprotected by design; the skill doc
   and contract say so explicitly, because the spec's "no bypass" claim is scoped to config connections.
