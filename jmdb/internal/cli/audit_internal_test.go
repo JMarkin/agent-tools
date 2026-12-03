@@ -294,35 +294,20 @@ func TestAuditProbeReportsEmptyTable(t *testing.T) {
 	}
 }
 
+// TestAuditTableQuotedName pins that the name reaches the driver on both engines; the
+// sqlite refusal existed only because RowCount quoted it wrongly (AC-07).
 func TestAuditTableQuotedName(t *testing.T) {
 	table := `we"ird`
-	for _, test := range []struct {
-		name    string
-		engine  string
-		wantErr bool
-	}{
-		{name: "sqlite-rejected", engine: "sqlite", wantErr: true},
-		{name: "postgres-allowed", engine: "postgres"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
+	for _, engine := range []string{"sqlite", "postgres"} {
+		t.Run(engine, func(t *testing.T) {
 			d := &fakeDriver{
-				name:    test.engine,
+				name:    engine,
 				tables:  []string{table},
 				columns: map[string][]driver.ColumnInfo{table: pkColumns()},
 				indexes: map[string][]driver.IndexInfo{table: {{Name: "idx_weird"}}},
 				probes:  map[string][][]any{},
 			}
-			_, err := runAuditOn(t, d)
-			if test.wantErr {
-				if err == nil {
-					t.Fatal("runAudit: want an error, got nil")
-				}
-				if hasCall(d.calls, "Columns:"+table) || hasCall(d.calls, "Query:") {
-					t.Errorf("calls = %v, want no table-specific SQL before the name is rejected", d.calls)
-				}
-				return
-			}
-			if err != nil {
+			if _, err := runAuditOn(t, d); err != nil {
 				t.Fatalf("runAudit: %v", err)
 			}
 			if !hasCall(d.calls, "Query:"+probeQuery(d, table)) {

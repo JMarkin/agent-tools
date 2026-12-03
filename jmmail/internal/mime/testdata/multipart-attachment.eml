@@ -1,0 +1,25 @@
+From: Ivan Petrov <ip@example.com>
+To: me@example.com
+Subject: forwarded mail
+Date: Thu, 12 Nov 2026 09:14:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: text/plain; charset=utf-8
+
+see the forwarded message
+--outer
+Content-Type: multipart/alternative; boundary="inner"; name="forwarded.eml"
+Content-Disposition: attachment; filename="forwarded.eml"
+
+--inner
+Content-Type: text/plain; charset=utf-8
+
+inner plain text
+--inner
+Content-Type: text/html; charset=utf-8
+
+<p>inner html</p>
+--inner--
+--outer--

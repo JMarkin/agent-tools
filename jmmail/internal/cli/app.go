@@ -69,7 +69,7 @@ func openApp(cmd *cobra.Command, needBackend bool) (*app, error) {
 		stderr:   cmd.ErrOrStderr(),
 		account:  acc,
 		format:   normaliseFormat(formatName),
-		syncMode: normaliseSync(syncMode),
+		syncMode: syncMode,
 		trusted:  location.Trusted,
 	}
 	if warning := cfg.PlaintextPasswordWarning(location.Path); warning != "" {
@@ -141,22 +141,13 @@ func locate(cmd *cobra.Command) (libconfig.Location, error) {
 	return config.Locate(explicit)
 }
 
+// normaliseFormat defaults only an absent flag: validateEnumFlags rejects
+// every other value before the command runs.
 func normaliseFormat(name string) string {
-	switch name {
-	case formatJSON, formatJSONL:
-		return name
-	default:
+	if name == "" {
 		return formatText
 	}
-}
-
-func normaliseSync(mode string) string {
-	switch mode {
-	case syncNever, syncForce:
-		return mode
-	default:
-		return syncAuto
-	}
+	return name
 }
 
 // note writes one scrubbed diagnostic line to stderr; stdout stays data only.

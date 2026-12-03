@@ -221,6 +221,22 @@ func TestCommands(t *testing.T) {
 		{name: "query-semicolon-literal", args: []string{"q", "SELECT ';' AS x"}, wantOut: "x\n;\n"},
 		{name: "query-limit-semicolon", args: []string{"q", "SELECT id FROM users ORDER BY id LIMIT 1;", "--limit", "100"}, wantOut: "id\n1\n"},
 		{name: "query-limit-inline", args: []string{"q", "SELECT 1 LIMIT 5"}, wantOut: "1\n1\n"},
+		{
+			name:    "query-limit-offset",
+			args:    []string{"q", "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET 1", "--limit", "100"},
+			wantOut: "id\n2\n",
+		},
+		{
+			name:    "query-limit-trailing-comment",
+			args:    []string{"q", "SELECT id FROM users ORDER BY id LIMIT 1 -- tail", "--limit", "100"},
+			wantOut: "id\n1\n",
+		},
+		{
+			name:    "query-appended-limit-before-comment",
+			args:    []string{"q", "SELECT id FROM users ORDER BY id -- tail", "--limit", "1"},
+			wantOut: "id\n1\n",
+			wantErr: "note:rows 1+ (limit)\n",
+		},
 		{name: "query-tsv", args: []string{"q", "SELECT id, name FROM users ORDER BY id", "-f", "tsv"}, wantOut: "id\tname\n1\talice\n2\tbob\n"},
 		{name: "count", args: []string{"count", "users"}, wantOut: "2\n"},
 		{name: "count-where", args: []string{"count", "users", "id > 1"}, wantOut: "1\n"},

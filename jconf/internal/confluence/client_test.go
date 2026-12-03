@@ -323,3 +323,71 @@ func TestAttachmentWireFlattening(t *testing.T) {
 		t.Fatalf("attachment = %+v, want %+v", attachment, want)
 	}
 }
+
+// TestRedirectOriginComparison covers FR-015: the credential survives a redirect
+// that stays on the origin, under host-case folding and default-port notation.
+func TestRedirectOriginComparison(t *testing.T) {
+	cases := []struct {
+		name string
+		from string
+		to   string
+		keep bool
+	}{
+		{"same origin", "https://wiki.example.com/a", "https://wiki.example.com/b", true},
+		{"case-only host", "https://wiki.example.com/a", "https://Wiki.Example.COM/b", true},
+		{"explicit 443 on https", "https://wiki.example.com/a", "https://wiki.example.com:443/b", true},
+		{"explicit 80 on http", "http://wiki.example.com/a", "http://wiki.example.com:80/b", true},
+		{"port change", "https://wiki.example.com/a", "https://wiki.example.com:8443/b", false},
+		{"scheme downgrade", "https://wiki.example.com/a", "http://wiki.example.com/b", false},
+		{"other 443 host", "https://wiki.example.com/a", "https://evil.example.com:443/b", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := crossHostRedirect(requestTo(t, tc.to), []*http.Request{requestTo(t, tc.from)})
+			if kept := err == nil; kept != tc.keep {
+				t.Fatalf("credential kept = %v, want %v (%v)", kept, tc.keep, err)
+			}
+		})
+	}
+}
+
+// requestTo builds the request a redirect hop would send.
+func requestTo(t *testing.T, raw string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		t.Fatalf("NewRequest(%q): %v", raw, err)
+	}
+	return req
+}
+
+// TestRedirectAcrossOriginsDropsTheCredential covers AC-06 end to end: two fake
+// instances, and only the first ever sees the bearer token.
+func TestRedirectAcrossOriginsDropsTheCredential(t *testing.T) {
+	var stolen []string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stolen = append(stolen, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer elsewhere.Close()
+	var first []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		first = append(first, r.Header.Get("Authorization"))
+		http.Redirect(w, r, elsewhere.URL+"/stolen", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	_, err := testClient(t, srv.URL, Options{}).Do(context.Background(), http.MethodGet, "/content/1", nil, nil)
+	if errs.CodeOf(err) != errs.Upstream {
+		t.Fatalf("code = %d, want %d (%v)", errs.CodeOf(err), errs.Upstream, err)
+	}
+	if !strings.Contains(err.Error(), "redirect not followed") {
+		t.Fatalf("error %q does not name the refused redirect", err)
+	}
+	if len(first) != 1 || first[0] != "Bearer s3cr3t" {
+		t.Fatalf("first hop headers = %v, want the credential", first)
+	}
+	if len(stolen) != 0 {
+		t.Fatalf("off-origin instance saw headers = %v, want none", stolen)
+	}
+}

@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
 // Version is set at build time with -ldflags.
@@ -49,6 +52,9 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		},
 	}
 	root.SetOut(stdout)
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		return validateEnumFlags(cmd)
+	}
 	root.PersistentFlags().StringVarP(&account, "account", "a", "", "account name from the config")
 	root.PersistentFlags().StringVar(&syncMode, "sync", syncAuto, "sync policy: auto|never|force")
 	root.PersistentFlags().StringVar(&configPath, "config", "",
@@ -75,4 +81,29 @@ func newRoot(stdout io.Writer) *cobra.Command {
 // report writes one line to stderr; a failing stderr has nowhere left to report.
 func report(w io.Writer, err error) {
 	_, _ = fmt.Fprintf(w, "jmmail: %s\n", errs.Scrub(err.Error()))
+}
+
+// enumFlags are the enumerated flags, checked before any command does work.
+var enumFlags = []struct {
+	name     string
+	accepted []string
+}{
+	{"sync", []string{syncAuto, syncNever, syncForce}},
+	{"format", []string{formatText, formatJSON, formatJSONL}},
+}
+
+// validateEnumFlags rejects a value outside its accepted set: a silent default
+// would answer a different command than the agent asked for.
+func validateEnumFlags(cmd *cobra.Command) error {
+	for _, flag := range enumFlags {
+		if cmd.Flags().Lookup(flag.name) == nil {
+			continue // this command does not offer the flag
+		}
+		value, _ := cmd.Flags().GetString(flag.name)
+		if !slices.Contains(flag.accepted, value) {
+			return liberrs.New(liberrs.Usage, "invalid --%s %q (want %s)",
+				flag.name, value, strings.Join(flag.accepted, "|"))
+		}
+	}
+	return nil
 }

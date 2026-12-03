@@ -18,6 +18,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
 )
 
 // run is one ExecuteArgs call with captured streams.
@@ -161,6 +162,43 @@ func wantMissing(t *testing.T, what, got string, fragments ...string) {
 			t.Fatalf("%s = %q, want it to miss %q", what, got, fragment)
 		}
 	}
+}
+
+// TestFailureDiagnosticsCarryNoToken covers FR-001: an instance that echoes the
+// bearer token back must not get it into either stream, in any format.
+func TestFailureDiagnosticsCarryNoToken(t *testing.T) {
+	const token = "sentinel-token-0123"
+	for _, format := range []string{output.Text, output.JSON, output.JSONL} {
+		t.Run(format, func(t *testing.T) {
+			newCanned(t, func(w http.ResponseWriter, r *http.Request) {
+				failJSON(w, http.StatusInternalServerError, "rejected bearer "+r.Header.Get("Authorization"))
+			})
+			t.Setenv("JCONF_UNIT_TOKEN", token)
+
+			code, stdout, stderr := run(t, "page", "get", "1", "-f", format)
+			if code != int(errs.Upstream) {
+				t.Fatalf("code = %d, want %d (%q)", code, errs.Upstream, stderr)
+			}
+			wantMissing(t, "stdout", stdout, token)
+			wantMissing(t, "stderr", stderr, token)
+			wantContains(t, "stderr", stderr, "500", "rejected bearer")
+		})
+	}
+}
+
+// TestPreConfigFailureScrubsURLUserinfo covers FR-001/R2: an error raised before the
+// config loads carries no configured token, but it can carry the command line's URL.
+func TestPreConfigFailureScrubsURLUserinfo(t *testing.T) {
+	const password = "s3cret-speak-friend"
+	t.Setenv(config.EnvPath, filepath.Join(t.TempDir(), "absent.toml"))
+
+	code, stdout, stderr := run(t, "page", "get", "https://agent:"+password+"@wiki.example.com/nope")
+	if code != int(errs.Usage) {
+		t.Fatalf("code = %d, want %d (%q)", code, errs.Usage, stderr)
+	}
+	wantMissing(t, "stdout", stdout, password)
+	wantMissing(t, "stderr", stderr, password)
+	wantContains(t, "stderr", stderr, "https://***@wiki.example.com/nope")
 }
 
 func TestBareInvocationIsUsage(t *testing.T) {
@@ -703,4 +741,20 @@ func TestPaginationStopsAtTheCap(t *testing.T) {
 	if got := len(c.requests()); got != 11 {
 		t.Fatalf("requests = %d, want 11 (the page and ten batches): %v", got, c.requests())
 	}
+}
+
+// TestFlagTokenIsMaskedBeforeConfigLoad covers the one window where a flag value
+// can reach a diagnostic: validation runs before the config is read, so the
+// --token value has to be registered first.
+func TestFlagTokenIsMaskedBeforeConfigLoad(t *testing.T) {
+	const secret = "flag-sentinel-token"
+	t.Setenv(config.EnvPath, filepath.Join(t.TempDir(), "absent.toml"))
+
+	code, stdout, stderr := run(t, "page", "get", "1", "--token", secret, "--format", secret)
+	if code != int(errs.Usage) {
+		t.Fatalf("code = %d, want %d (%q)", code, errs.Usage, stderr)
+	}
+	wantMissing(t, "stdout", stdout, secret)
+	wantMissing(t, "stderr", stderr, secret)
+	wantContains(t, "stderr", stderr, "unknown format")
 }

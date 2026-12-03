@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -38,9 +39,14 @@ func newExecFileCmd() *cobra.Command {
 			if err != nil {
 				return dberr.Usage(err.Error())
 			}
+			// Split before connecting: a script that cannot be split reaches no database.
+			statements, err := splitSQL(string(text))
+			if err != nil {
+				return dberr.SQL(err)
+			}
 			return activeDriver(cmd, func(d driver.Driver) error {
 				var total int64
-				for _, statement := range splitSQL(string(text)) {
+				for _, statement := range statements {
 					affected, err := d.Exec(statement)
 					if err != nil {
 						return err
@@ -56,7 +62,7 @@ func newExecFileCmd() *cobra.Command {
 // splitSQL splits on ';' outside '...' literals, -- and /* */ comments.
 // shortcut: comments (optimizer hints included) are dropped and `\` is not an escape,
 // both fixed only by a dialect-aware parser.
-func splitSQL(text string) []string {
+func splitSQL(text string) ([]string, error) {
 	var (
 		statements []string
 		current    strings.Builder
@@ -65,6 +71,12 @@ func splitSQL(text string) []string {
 		switch {
 		case text[i] == '\'':
 			i = copyQuoted(&current, text, i)
+		case text[i] == '$':
+			next, err := copyDollarQuoted(&current, text, i)
+			if err != nil {
+				return nil, err
+			}
+			i = next
 		case strings.HasPrefix(text[i:], "--"):
 			current.WriteByte(' ') // keeps tokens apart when a comment sits between them
 			i = skipLineComment(text, i)
@@ -80,7 +92,7 @@ func splitSQL(text string) []string {
 			i++
 		}
 	}
-	return appendStatement(statements, current.String())
+	return appendStatement(statements, current.String()), nil
 }
 
 // copyQuoted copies a '...' literal, including ” escapes, and returns the next index.
@@ -102,6 +114,46 @@ func copyQuoted(b *strings.Builder, text string, i int) int {
 		return i + 1
 	}
 	return i
+}
+
+// copyDollarQuoted copies a $$...$$ or $tag$...$tag$ body verbatim; a lone '$' such as the
+// $1 placeholder is copied as one byte and never opens a body.
+func copyDollarQuoted(b *strings.Builder, text string, i int) (int, error) {
+	delim, ok := dollarDelimiter(text, i)
+	if !ok {
+		b.WriteByte(text[i])
+		return i + 1, nil
+	}
+	end := strings.Index(text[i+len(delim):], delim)
+	if end < 0 {
+		return 0, fmt.Errorf("unterminated dollar-quoted string %s at byte %d", delim, i)
+	}
+	stop := i + len(delim) + end + len(delim)
+	b.WriteString(text[i:stop])
+	return stop, nil
+}
+
+// dollarDelimiter reads the $tag$ opener at i; an empty or identifier-shaped tag only.
+func dollarDelimiter(text string, i int) (string, bool) {
+	j := i + 1
+	if j < len(text) && isTagStart(text[j]) {
+		j++
+		for j < len(text) && isTagByte(text[j]) {
+			j++
+		}
+	}
+	if j >= len(text) || text[j] != '$' {
+		return "", false
+	}
+	return text[i : j+1], true
+}
+
+func isTagStart(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isTagByte(c byte) bool {
+	return isTagStart(c) || c >= '0' && c <= '9'
 }
 
 func skipLineComment(text string, i int) int {

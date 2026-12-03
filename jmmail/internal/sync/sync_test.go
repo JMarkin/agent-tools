@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ type fakeBackend struct {
 	data      map[string][]mailbox.Summary
 	raw       map[string][]byte
 	markers   map[string]mailbox.Marker
+	fullSync  map[string]bool
 	gotMarker []mailbox.Marker
 	fetchErr  error
 	syncErr   error
@@ -49,6 +51,16 @@ func (f *fakeBackend) Marker(folder string) (mailbox.Marker, bool) {
 	return marker, ok
 }
 
+func (f *fakeBackend) TookFullSync(folder string) bool { return f.fullSync[folder] }
+
+// renumber plays the IMAP layer after a UIDVALIDITY change: the folder keeps
+// only the messages in kept and the validity identifier moves to epoch.
+func (f *fakeBackend) renumber(folder string, epoch uint32, kept int) {
+	f.data[folder] = f.data[folder][:kept]
+	f.markers[folder] = mailbox.Marker{UIDValidity: epoch, UIDNext: uint32(kept + 1)}
+	f.fullSync[folder] = true
+}
+
 // openStore opens one temp cache as a write session, which also serves the reads.
 func openStore(t *testing.T) *cache.Writer {
 	t.Helper()
@@ -76,8 +88,9 @@ func newFake() *fakeBackend {
 		data: map[string][]mailbox.Summary{
 			"Inbox": {summary("1", now.Add(-time.Hour)), summary("2", now.Add(-48*time.Hour))},
 		},
-		raw:     map[string][]byte{"1": []byte("Subject: s\r\nDate: Mon, 2 Jan 2006 15:04:05 -0700\r\n\r\nbody")},
-		markers: map[string]mailbox.Marker{"Inbox": {UIDValidity: 10, UIDNext: 3}},
+		raw:      map[string][]byte{"1": []byte("Subject: s\r\nDate: Mon, 2 Jan 2006 15:04:05 -0700\r\n\r\nbody")},
+		markers:  map[string]mailbox.Marker{"Inbox": {UIDValidity: 10, UIDNext: 3}},
+		fullSync: map[string]bool{},
 	}
 }
 
@@ -155,6 +168,118 @@ func TestRunResyncDropsVanishedMessages(t *testing.T) {
 	}
 	if gone != nil {
 		t.Fatalf("message removed on the server survived the resync: %+v", gone)
+	}
+}
+
+func TestRunDropsVanishedMessagesAfterAValidityChange(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	backend := newFake()
+	opts := Options{Folders: []string{"Inbox"}, BodyDays: 0}
+	if _, err := Run(ctx, store, backend, opts); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	backend.renumber("Inbox", 20, 1)
+
+	results, err := Run(ctx, store, backend, opts)
+	if err != nil {
+		t.Fatalf("pass after the validity change: %v", err)
+	}
+	gone, err := store.Message(ctx, "Inbox", "2")
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if gone != nil {
+		t.Fatalf("message of the old epoch survived: %+v", gone)
+	}
+	if results[0].Total != 1 {
+		t.Fatalf("total = %d, want the one message the server reports", results[0].Total)
+	}
+	state, ok, err := store.Folder(ctx, "Inbox")
+	if err != nil || !ok {
+		t.Fatalf("folder = %+v ok=%v err=%v", state, ok, err)
+	}
+	if !state.FullSyncDone || state.Marker.UIDValidity != 20 {
+		t.Fatalf("marker must carry the new epoch: %+v", state)
+	}
+}
+
+func TestRunDoesNotAttributeTheOldEpochContentToAReusedUID(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	backend := newFake()
+	backend.raw["1"] = multipartRaw("first body", "old.pdf")
+	opts := Options{Folders: []string{"Inbox"}, BodyDays: 30, MaxCachedMIME: 1 << 20}
+	if _, err := Run(ctx, store, backend, opts); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	if list, err := store.Attachments(ctx, "1"); err != nil || len(list) != 1 {
+		t.Fatalf("first epoch attachments = %+v (%v)", list, err)
+	}
+
+	// The new epoch reuses UID 1 for a different message with a different attachment.
+	backend.data["Inbox"] = []mailbox.Summary{summary("1", time.Now().Add(-time.Hour))}
+	backend.raw["1"] = multipartRaw("second body", "new.pdf")
+	backend.renumber("Inbox", 20, 1)
+	if _, err := Run(ctx, store, backend, opts); err != nil {
+		t.Fatalf("pass after the validity change: %v", err)
+	}
+
+	msg, err := store.Message(ctx, "Inbox", "1")
+	if err != nil || msg == nil {
+		t.Fatalf("message missing: %v", err)
+	}
+	if got := strings.TrimSpace(msg.BodyText); got != "second body" {
+		t.Fatalf("body = %q, want the new epoch's body", got)
+	}
+	list, err := store.Attachments(ctx, "1")
+	if err != nil {
+		t.Fatalf("attachments: %v", err)
+	}
+	if len(list) != 1 || list[0].FileName != "new.pdf" {
+		t.Fatalf("attachments = %+v, want only new.pdf", list)
+	}
+}
+
+func multipartRaw(body, fileName string) []byte {
+	return []byte("Subject: s\r\nDate: Mon, 2 Jan 2006 15:04:05 -0700\r\n" +
+		"Content-Type: multipart/mixed; boundary=\"sep\"\r\n\r\n" +
+		"--sep\r\nContent-Type: text/plain\r\n\r\n" + body + "\r\n" +
+		"--sep\r\nContent-Type: application/pdf; name=\"" + fileName + "\"\r\n" +
+		"Content-Disposition: attachment; filename=\"" + fileName + "\"\r\n\r\nPDF\r\n--sep--\r\n")
+}
+
+func TestRunInterruptedValidityChangeKeepsTheOldEpoch(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	backend := newFake()
+	if _, err := Run(ctx, store, backend, Options{Folders: []string{"Inbox"}, BodyDays: 0}); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	backend.renumber("Inbox", 20, 1)
+	// A body fetch fails after the drop, so the pass never reaches the marker write.
+	backend.fetchErr = errors.New("boom")
+	if _, err := Run(ctx, store, backend, Options{Folders: []string{"Inbox"}, BodyDays: 30}); err == nil {
+		t.Fatal("expected the interrupted pass to report its failure")
+	}
+	state, _, err := store.Folder(ctx, "Inbox")
+	if err != nil {
+		t.Fatalf("folder: %v", err)
+	}
+	if state.Marker.UIDValidity != 10 {
+		t.Fatalf("an interrupted pass must not record the new epoch: %+v", state.Marker)
+	}
+
+	backend.fetchErr = nil
+	if _, err := Run(ctx, store, backend, Options{Folders: []string{"Inbox"}, BodyDays: 0}); err != nil {
+		t.Fatalf("pass after the interruption: %v", err)
+	}
+	state, _, err = store.Folder(ctx, "Inbox")
+	if err != nil {
+		t.Fatalf("folder: %v", err)
+	}
+	if state.Marker.UIDValidity != 20 || state.Total != 1 {
+		t.Fatalf("the next pass must converge on the server: %+v", state)
 	}
 }
 

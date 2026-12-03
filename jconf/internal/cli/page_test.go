@@ -142,13 +142,35 @@ func TestPageGetMaxBytesCapsStdoutOnly(t *testing.T) {
 	if code != int(errs.OK) {
 		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
 	}
-	wantContains(t, "stdout", stdout, "[truncated: kept 80 of")
-	wantContains(t, "stderr", stderr, "truncated: kept 80 bytes")
+	kept := keptFromNote(t, stdout)
+	wantContains(t, "stderr", stderr, fmt.Sprintf("truncated: kept %d bytes", kept))
 	saved, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	wantContains(t, "file", string(saved), "Deploy", "Run it.")
+}
+
+// keptFromNote reads the count the note claims, so stdout and stderr must agree
+// with what was actually written (FR-017).
+func keptFromNote(t *testing.T, stdout string) int {
+	t.Helper()
+	_, rest, ok := strings.Cut(stdout, "[truncated: kept ")
+	if !ok {
+		t.Fatalf("stdout carries no truncation note: %q", stdout)
+	}
+	kept, _, ok := strings.Cut(rest, " ")
+	if !ok {
+		t.Fatalf("note does not state a count: %q", stdout)
+	}
+	n, err := strconv.Atoi(kept)
+	if err != nil {
+		t.Fatalf("note count %q: %v", kept, err)
+	}
+	if body, _, _ := strings.Cut(stdout, "\n[truncated:"); len(body) != n {
+		t.Fatalf("note claims %d kept bytes, stdout carries %d", n, len(body))
+	}
+	return n
 }
 
 // TestPageGetNotesDroppedElements covers rule 6: a macro with no Markdown form is reported.

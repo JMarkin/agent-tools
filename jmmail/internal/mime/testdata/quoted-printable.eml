@@ -1,0 +1,11 @@
+From: Ivan Petrov <ip@example.com>
+To: me@example.com
+Subject: quoted printable body
+Date: Thu, 12 Nov 2026 09:14:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+A soft=
+ break joins this line
+tab=09and equals sign=3Dhere

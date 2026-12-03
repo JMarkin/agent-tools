@@ -186,6 +186,9 @@ func (a *Account) validate() error {
 	if a.Email == "" {
 		return errs.Config("account %q: email is required", a.Name)
 	}
+	if err := a.validateSize(); err != nil {
+		return err
+	}
 	switch a.Protocol {
 	case "ews":
 		return a.validateEWS()

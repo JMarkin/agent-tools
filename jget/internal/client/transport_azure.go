@@ -30,6 +30,9 @@ type azureTransport struct {
 	profile fingerprint.Profile
 	guard   *Guard
 	maxBody int64
+	// http3 is this transport's own setting; the request carries it, so no fetch
+	// rewrites state another concurrent fetch reads.
+	http3 bool
 	// envProxy is set when the environment names a proxy that --proxy does not override.
 	envProxy bool
 	// mu guards the session proxy: azuretls holds one proxy for the whole session.
@@ -101,6 +104,7 @@ func newAzureTransport(o Options) (*azureTransport, error) {
 		profile:  *o.Profile,
 		guard:    guard,
 		maxBody:  o.MaxBody,
+		http3:    o.HTTP3,
 		envProxy: envProxyUsed(o.Proxy),
 	}, nil
 }
@@ -120,15 +124,19 @@ func (t *azureTransport) Do(ctx context.Context, req *Request) (*Response, error
 		Url:            req.URL.String(),
 		Body:           req.Body,
 		TimeOut:        t.session.TimeOut,
-		ForceHTTP3:     t.session.HTTP3Config != nil && t.session.HTTP3Config.Enabled,
+		ForceHTTP3:     t.http3,
 		IgnoreBody:     true,
 		OrderedHeaders: t.orderedHeaders(req),
 	}
 	r.SetContext(withRedirect(ctx, req.Redirect))
 	resp, err := t.session.Do(r)
-	if err != nil && t.session.HTTP3Config != nil && t.session.HTTP3Config.Enabled {
-		// QUIC is often filtered: fall back to HTTP/2 once before giving up.
-		t.session.HTTP3Config.Enabled = false
+	if err != nil && r.ForceHTTP3 {
+		// QUIC is often filtered: fall back once before giving up. Clearing the
+		// toggle is not enough, an Alt-Svc h3 entry for the host reselects HTTP/3,
+		// so force HTTP/1.1. The retry is this request's own: the session keeps
+		// HTTP/3 for every other fetch.
+		r.ForceHTTP3 = false
+		r.ForceHTTP1 = true
 		resp, err = t.session.Do(r)
 	}
 	if err != nil {

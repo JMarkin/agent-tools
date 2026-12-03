@@ -208,3 +208,46 @@ func TestGuardDialRefusesAForeignNameForADeclaredAddress(t *testing.T) {
 		t.Fatalf("a foreign name for the declared address: err = %v, want blocked", err)
 	}
 }
+
+// TestGuardRefusesEmbeddedTransitionAddresses covers FR-002: a transition wrapper
+// must not hide an address the policy already refuses, and a public payload stays
+// allowed so legitimate NAT64 egress keeps working.
+func TestGuardRefusesEmbeddedTransitionAddresses(t *testing.T) {
+	t.Parallel()
+	guard := guardFor(t)
+	cases := []struct {
+		name    string
+		ip      string
+		blocked bool
+	}{
+		{"NAT64 well-known loopback", "64:ff9b::7f00:1", true},
+		{"NAT64 well-known private", "64:ff9b::a00:5", true},
+		{"NAT64 well-known public", "64:ff9b::5db8:d822", false},
+		{"NAT64 local-use loopback", "64:ff9b:1::7f00:1", true},
+		{"NAT64 local-use private", "64:ff9b:1::a00:5", true},
+		{"NAT64 local-use public", "64:ff9b:1::5db8:d822", false},
+		// RFC 6052 s2.2 puts a /48 prefix's IPv4 at bits 48-63 and 72-87, RFC 8215
+		// s5 mandates no position: a private payload must not pass in either layout.
+		{"NAT64 local-use private, RFC 6052 /48 layout", "64:ff9b:1:a00:0:500::", true},
+		{"6to4 loopback", "2002:7f00:1::1", true},
+		{"6to4 private", "2002:a00:5::1", true},
+		{"6to4 public", "2002:5db8:d822::1", false},
+		{"Teredo loopback", "2001:0:4136:e378:8000:63bf:80ff:fffe", true},
+		{"Teredo private", "2001:0:4136:e378:8000:63bf:f5ff:fffa", true},
+		{"Teredo public", "2001:0:4136:e378:8000:63bf:a247:27dd", false},
+		{"IPv4-mapped loopback", "::ffff:127.0.0.1", true},
+		{"IPv4-mapped private", "::ffff:10.0.0.5", true},
+		{"IPv4-mapped public", "::ffff:93.184.216.34", false},
+		{"plain global unicast", "2606:2800:220:1::1", false},
+		{"plain global unicast, similar prefix", "2001:4860:4860::8888", false},
+	}
+	for _, tc := range cases {
+		err := guard.Check(net.ParseIP(tc.ip))
+		if tc.blocked && errs.CodeOf(err) != errs.Blocked {
+			t.Fatalf("%s (%s): err = %v, want blocked", tc.name, tc.ip, err)
+		}
+		if !tc.blocked && err != nil {
+			t.Fatalf("%s (%s): err = %v, want nil", tc.name, tc.ip, err)
+		}
+	}
+}

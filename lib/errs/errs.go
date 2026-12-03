@@ -4,6 +4,9 @@ package errs
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
+	"sync"
 )
 
 // Code is a process exit code. Every tool emits from the one table below, so an
@@ -85,4 +88,55 @@ func CodeOf(err error) Code {
 		return target.Code
 	}
 	return Failure
+}
+
+// RedactionFloor is the shortest value Register masks. A shorter credential
+// would mangle ordinary text, so the tool that owns one rejects it instead.
+const RedactionFloor = 3
+
+// secret is one resolved credential plus a replacement long enough not to leak
+// a hint of its length.
+type secret struct {
+	value string
+	mask  string
+}
+
+var (
+	registryMu sync.RWMutex
+	registry   []secret
+)
+
+// userinfoRE matches scheme://user[:password]@ so passwords in URLs never print.
+var userinfoRE = regexp.MustCompile(`(://)[^/@\s]+@`)
+
+// Register records a resolved secret so Scrub masks it in every later report.
+func Register(value string) {
+	if len(value) < RedactionFloor {
+		return // too short to mask without mangling ordinary text
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	for _, known := range registry {
+		if known.value == value {
+			return
+		}
+	}
+	registry = append(registry, secret{value: value, mask: strings.Repeat("*", 8)})
+}
+
+// ResetSecrets drops the registry; tests use it to stay independent.
+func ResetSecrets() {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	registry = nil
+}
+
+// Scrub masks registered secrets and URL credentials in one pass.
+func Scrub(text string) string {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	for _, known := range registry {
+		text = strings.ReplaceAll(text, known.value, known.mask)
+	}
+	return userinfoRE.ReplaceAllString(text, "${1}***@")
 }

@@ -31,12 +31,25 @@ func (a *Account) duration(raw, fallback string) time.Duration {
 }
 
 // MaxCachedMIMEBytes is the raw-message size limit; 0 means "no limit".
-func (a *Account) MaxCachedMIMEBytes() int {
+func (a *Account) MaxCachedMIMEBytes() (int, error) {
 	size, err := ParseSize(a.MaxCachedMIME)
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	return int(size)
+	return int(size), nil
+}
+
+// validateSize refuses a limit the parser cannot read, so a failure never
+// reaches the cache as the zero that means "no limit".
+func (a *Account) validateSize() error {
+	size, err := a.MaxCachedMIMEBytes()
+	if err != nil {
+		return errs.Config("account %q: max_cached_mime: %v", a.Name, err)
+	}
+	if size < 0 {
+		return errs.Config("account %q: max_cached_mime %q must not be negative", a.Name, a.MaxCachedMIME)
+	}
+	return nil
 }
 
 // ParseSize reads "1MiB", "500KiB" or a plain byte count.

@@ -30,6 +30,11 @@ type Result struct {
 	Total   int
 }
 
+// fullSyncReporter is implemented by backends whose last Sync ignored the marker.
+type fullSyncReporter interface {
+	TookFullSync(folder string) bool
+}
+
 // Run syncs every configured folder and reports per-folder counts. The caller
 // owns store: it holds the cache lock, so Run takes no lock of its own.
 func Run(ctx context.Context, store *cache.Writer, backend mailbox.Backend, opts Options) ([]Result, error) {
@@ -58,6 +63,14 @@ func syncFolder(ctx context.Context, store *cache.Writer, backend mailbox.Backen
 	if err != nil {
 		return Result{}, err
 	}
+	// A backend that ignored the marker started a new epoch: drop the dead ids.
+	if tookFullSync(backend, folder) {
+		full = true
+	}
+	after := nextMarker(backend, folder, marker, summaries)
+	if err := clearStaleEpoch(ctx, store, state, present, after); err != nil {
+		return Result{}, err
+	}
 	added, updated, seen, err := storeSummaries(ctx, store, folder, summaries)
 	if err != nil {
 		return Result{}, err
@@ -71,12 +84,29 @@ func syncFolder(ctx context.Context, store *cache.Writer, backend mailbox.Backen
 	if err := fetchBodies(ctx, store, backend, folder, opts.BodyDays, opts.MaxCachedMIME); err != nil {
 		return Result{}, err
 	}
-	total, err := finish(ctx, store, backend, folder, marker, summaries)
+	// The marker is written last, so an interrupted pass keeps the old epoch.
+	total, err := finish(ctx, store, folder, after)
 	if err != nil {
 		return Result{}, err
 	}
 	result.Total = total
 	return result, nil
+}
+
+// tookFullSync reports whether the backend ignored the marker on this pass.
+func tookFullSync(backend mailbox.Backend, folder string) bool {
+	reporter, ok := backend.(fullSyncReporter)
+	return ok && reporter.TookFullSync(folder)
+}
+
+// clearStaleEpoch drops the folder's rows when the server renumbered its mail, so
+// content cached under a reused UID cannot be served for the new epoch.
+func clearStaleEpoch(ctx context.Context, store *cache.Writer, state cache.FolderState,
+	present bool, after mailbox.Marker) error {
+	if !present || state.Marker.UIDValidity == after.UIDValidity {
+		return nil
+	}
+	return store.ClearFolder(ctx, state.Name)
 }
 
 // plan decides between an incremental pass and a rebuild, and where it starts.
@@ -89,15 +119,14 @@ func plan(state cache.FolderState, present bool, opts Options) (bool, mailbox.Ma
 }
 
 // finish records the reached position and returns the folder's cached total.
-func finish(ctx context.Context, store *cache.Writer, backend mailbox.Backend, folder string,
-	marker mailbox.Marker, summaries []mailbox.Summary) (int, error) {
+func finish(ctx context.Context, store *cache.Writer, folder string, marker mailbox.Marker) (int, error) {
 	total, err := store.CountMessages(ctx, folder)
 	if err != nil {
 		return 0, err
 	}
 	if err := store.SaveFolder(ctx, cache.FolderState{
 		Name:         folder,
-		Marker:       nextMarker(backend, folder, marker, summaries),
+		Marker:       marker,
 		FullSyncDone: true,
 	}); err != nil {
 		return 0, err

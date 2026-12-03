@@ -25,6 +25,7 @@ func Execute() int {
 
 // ExecuteArgs runs one invocation; tests pass buffers to capture the output.
 func ExecuteArgs(args []string, stdout, stderr io.Writer) int {
+	errs.ResetSecrets() // the registry is per run, so a stale secret scrubs nothing here
 	root := newRoot(stdout)
 	root.SetErr(stderr)
 	root.SetArgs(args)
@@ -75,14 +76,18 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		return errs.New(errs.Usage, "%s", err.Error())
 	})
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		return output.CheckFormat(optionsOf(cmd).format)
+		opts := optionsOf(cmd)
+		if opts.token != "" { // a diagnostic can echo a flag value, so mask it before any check
+			errs.Register(opts.token)
+		}
+		return output.CheckFormat(opts.format)
 	}
 	flags := root.PersistentFlags()
 	flags.StringP("format", "f", output.Text, "output format: text, json or jsonl")
 	flags.Int("max-bytes", 20000, "cap on output bytes; 0 disables the cap")
 	flags.String("config", "", "config file path; default: ./.jconf/config.toml, then the XDG config dir")
 	flags.String("target", "", "target name from the config; default: its default")
-	flags.String("token", "", "access token; wins over the environment, the keychain and the config")
+	flags.String("token", "", "access token, at least 3 characters; wins over the environment, the keychain and the config")
 	flags.Duration("timeout", 0, "per-request HTTP timeout (default: the target's timeout)")
 	cobrahelp.CompleteFlag(root, "target", completeTargets)
 	root.AddCommand(newPageCmd(), newCommentCmd(), newAttachmentCmd(), newLabelCmd(), newSearchCmd())
@@ -118,10 +123,10 @@ func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	}
 }
 
-// report writes one line to stderr; a failing stderr has nowhere left to report.
+// report writes one line to stderr, scrubbed; a failing stderr has nowhere left to report.
 func report(w io.Writer, line string) {
 	if line == "" {
 		return
 	}
-	_, _ = io.WriteString(w, strings.TrimSuffix(line, "\n")+"\n")
+	_, _ = io.WriteString(w, errs.Scrub(strings.TrimSuffix(line, "\n"))+"\n")
 }

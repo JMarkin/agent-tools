@@ -44,6 +44,10 @@ found under the XDG directory or `$HOME`. A config discovered in `./.jconf/` arr
 clone, so it never reaches outside its own file; put the token in the file, or name it with
 `--config`. A token-less discovered config fails with exit code 3 and names the alternatives.
 
+A token shorter than 3 characters fails with exit code 3 as well: it cannot be masked in a
+diagnostic, so the tool refuses it instead of risking a leak. Every error message masks the token
+and any user-info section in a URL before it reaches stdout or stderr, in every format.
+
 ## Global flags
 
 Every command takes these.
@@ -54,7 +58,7 @@ Every command takes these.
 | `--max-bytes` | `20000` | cap on stdout bytes; `0` disables it |
 | `--config` | from `JCONF_CONFIG` | config file |
 | `--target` | the file's `default` | which instance to talk to |
-| `--token` | from the env, keychain or file | access token; wins over every other source |
+| `--token` | from the env, keychain or file | access token, at least 3 characters; wins over every other source |
 | `--timeout` | the target's `timeout` | per-request HTTP timeout |
 | `-v`, `--version` | | binary version |
 
