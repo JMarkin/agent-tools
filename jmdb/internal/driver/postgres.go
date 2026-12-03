@@ -68,7 +68,7 @@ func (d *PostgresDriver) TypeClass(typ string) string {
 }
 
 func (d *PostgresDriver) Connect(url string) error {
-	handle, err := sql.Open("pgx", url)
+	handle, err := sql.Open("pgx", withApplicationName(url, appName()))
 	if err != nil {
 		return fmt.Errorf("open postgres: %w", err)
 	}

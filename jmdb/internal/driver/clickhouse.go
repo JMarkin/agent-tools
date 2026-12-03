@@ -91,6 +91,9 @@ func ClickHouseOptions(raw string) (*clickhouse.Options, error) {
 	if opts.Auth.Database == "" {
 		opts.Auth.Database = "default"
 	}
+	// ClickHouse takes its client identity from the handshake products only, and
+	// assigning replaces whatever client_info_product the URL asked for.
+	opts.ClientInfo.Products = []struct{ Name, Version string }{{Name: appName()}}
 	return opts, nil
 }
 
