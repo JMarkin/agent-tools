@@ -58,6 +58,9 @@ func (a *app) conversation(ctx context.Context, id string, limit int) error {
 	if err != nil {
 		return err
 	}
+	// Fallback describes the conversation, not the page: a limit hiding a linked
+	// member must not report the request as an unlinked single message.
+	fallback := target.ConversationID == "" && target.InReplyTo == "" && len(members) == 1
 	limit = conversationLimit(limit)
 	omitted := max(len(members)-limit, 0)
 	if len(members) > limit {
@@ -66,7 +69,7 @@ func (a *app) conversation(ctx context.Context, id string, limit int) error {
 	return a.renderConversation(conversationView{
 		members:  members,
 		omitted:  omitted,
-		fallback: target.ConversationID == "" && target.InReplyTo == "" && len(members) == 1,
+		fallback: fallback,
 		resync:   upgraded != "" && anyUnlinked(members),
 	})
 }
@@ -111,26 +114,47 @@ func withConversationID(threads []cache.Thread, conversationID string) []cache.T
 	return members
 }
 
-// indexByMessageID maps a cache of thread anchors; the first row wins so a
-// message filed in two folders resolves the same way every run.
+// indexByMessageID maps one node per message identity: copies of a message in
+// several folders must meet at the same anchor, so the walk needs a single parent.
+// The lowest non-empty in_reply_to wins, so the choice ignores row order.
 func indexByMessageID(threads []cache.Thread) map[string]cache.Thread {
 	byMessageID := make(map[string]cache.Thread, len(threads))
 	for _, thread := range threads {
 		if thread.MessageID == "" {
 			continue
 		}
-		if _, exists := byMessageID[thread.MessageID]; !exists {
+		current, exists := byMessageID[thread.MessageID]
+		if !exists || prefersParent(thread.InReplyTo, current.InReplyTo) {
 			byMessageID[thread.MessageID] = thread
 		}
 	}
 	return byMessageID
 }
 
+// prefersParent reports whether a candidate parent id beats the current one: any
+// parent beats none, then the lowest id keeps copies deterministic.
+func prefersParent(candidate, current string) bool {
+	if candidate == "" {
+		return false
+	}
+	return current == "" || candidate < current
+}
+
+// canonicalNode folds one copy of a message into the node its identity owns.
+func canonicalNode(thread cache.Thread, byMessageID map[string]cache.Thread) cache.Thread {
+	if canonical, ok := byMessageID[thread.MessageID]; ok {
+		return canonical
+	}
+	return thread
+}
+
 // anchorOf names the root a message's in_reply_to chain reaches: itself when it
 // has no parent, the first id that is not cached, or a cycle's smallest handle.
+// The walk starts from the canonical node, so every copy of a message agrees.
 // The walk ends by itself: every step enters a cached id it has not visited, and
 // the cache is finite, so a long chain stays whole and a cycle still stops.
 func anchorOf(start cache.Thread, byMessageID map[string]cache.Thread) string {
+	start = canonicalNode(start, byMessageID)
 	path := []cache.Thread{start}
 	seen := map[string]int{anchorKey(start): 0}
 	for {
@@ -250,35 +274,58 @@ func (v conversationView) items() []map[string]any {
 	return items
 }
 
-// text renders the summary plus one line per member, cutting whole lines only.
-// Members the budget cuts join omitted, so the summary never overstates the list.
+// text renders the summary plus the member lines that fit the budget. Dropping a
+// line grows omitted, which lengthens the summary, so the drop repeats until the
+// whole answer fits; a remainder that fits no line prints the summary alone.
+// shortcut: a budget below the summary length cannot be met, the summary stays.
 func (v conversationView) text(maxBytes int) (string, bool) {
-	lines, cut := v.linesThatFit(maxBytes - len(v.summaryLine()) - 1)
-	if cut {
-		v.omitted += len(v.members) - len(lines)
-		v.members = v.members[:len(lines)] // the summary counts what it printed
+	lines := v.memberLines()
+	kept := len(lines)
+	for kept > 0 {
+		fitted := v.withinBudget(len(lines) - kept)
+		if maxBytes <= 0 || fitted.size(lines[:kept]) <= maxBytes {
+			break
+		}
+		kept--
 	}
+	view := v.withinBudget(len(lines) - kept)
+	return view.render(lines[:kept]), kept < len(lines)
+}
+
+// withinBudget returns the answer the budget leaves: the dropped lines join
+// omitted, so the summary counts what the reader lost.
+func (v conversationView) withinBudget(dropped int) conversationView {
+	v.members = v.members[:len(v.members)-dropped]
+	v.omitted += dropped
+	return v
+}
+
+// size counts the bytes of the answer carrying the given member lines.
+func (v conversationView) size(lines []string) int {
+	size := len(v.summaryLine())
+	for _, line := range lines {
+		size += 1 + len(line)
+	}
+	return size
+}
+
+// memberLines renders one contract line per member, in member order.
+func (v conversationView) memberLines() []string {
+	lines := make([]string, 0, len(v.members))
+	for _, member := range v.members {
+		lines = append(lines, strings.Join([]string{member.ShortID, member.Folder, member.Subject,
+			member.Sender, member.Date.Format(cache.DateLayout)}, "  "))
+	}
+	return lines
+}
+
+// render joins the summary and the kept member lines.
+func (v conversationView) render(lines []string) string {
 	var b strings.Builder
 	b.WriteString(v.summaryLine())
 	for _, line := range lines {
 		b.WriteByte('\n')
 		b.WriteString(line)
 	}
-	return b.String(), cut
-}
-
-// linesThatFit keeps the member lines whose bytes fit the given budget.
-func (v conversationView) linesThatFit(budget int) ([]string, bool) {
-	lines := make([]string, 0, len(v.members))
-	used := 0
-	for _, member := range v.members {
-		line := strings.Join([]string{member.ShortID, member.Folder, member.Subject,
-			member.Sender, member.Date.Format(cache.DateLayout)}, "  ")
-		if budget > 0 && used+len(line)+1 > budget {
-			return lines, true
-		}
-		lines = append(lines, line)
-		used += len(line) + 1
-	}
-	return lines, false
+	return b.String()
 }

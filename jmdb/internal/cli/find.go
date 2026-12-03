@@ -85,7 +85,7 @@ func matchObjects(objects []driver.Object, query findQuery) [][]any {
 			seen[key] = true
 			hits = append(hits, findHit{kind: object.Kind, schema: object.Schema, object: object.Object})
 		}
-		if query.columns && containsFold(object.Column, needle) {
+		if query.columns && object.Column != "" && containsFold(object.Column, needle) {
 			hits = append(hits, findHit{
 				kind: "column", schema: object.Schema, object: object.Object,
 				column: object.Column, typ: object.Type,

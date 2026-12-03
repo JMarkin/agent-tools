@@ -196,6 +196,49 @@ func TestConversationGroupsCopiesOfOneMessage(t *testing.T) {
 	}
 }
 
+// TestConversationCopiesWithDifferentParentsAgree pins the canonical walk node:
+// copies of one message reach one group even when only one copy carries a parent.
+func TestConversationCopiesWithDifferentParentsAgree(t *testing.T) {
+	h := newHarness(t)
+	root := h.seedThread(thread{serverID: "1", folder: "Inbox", subject: "планёрка",
+		messageID: "<root@example.com>", day: 9})
+	inbox := h.seedThread(thread{serverID: "2", folder: "Inbox", subject: "Re: планёрка",
+		messageID: "<copy@example.com>", day: 10})
+	sent := h.seedThread(thread{serverID: "2", folder: "Sent", subject: "Re: планёрка",
+		messageID: "<copy@example.com>", inReplyTo: "<root@example.com>", day: 10})
+	useBackend(t, &untouchedBackend{t: t})
+
+	want := "conversation 3 members, omitted:0, fallback:false"
+	answers := make([]string, 0, 2)
+	for _, msg := range []cache.Message{inbox, sent} {
+		if code := h.run("conversation", msg.ShortID); code != errs.CodeOK {
+			t.Fatalf("code = %d for %s, stderr = %s", code, msg.ShortID, h.stderrText())
+		}
+		requireContains(t, h.stdoutText(), want)
+		requireContains(t, h.stdoutText(), root.ShortID)
+		answers = append(answers, h.stdoutText())
+	}
+	if answers[0] != answers[1] {
+		t.Fatalf("copies answer differently:\n%s\n--- want ---\n%s", answers[1], answers[0])
+	}
+}
+
+// TestConversationLimitKeepsTheFallbackFlag pins fallback over the full match set:
+// a limit that hides a copy must not turn two linked copies into a fallback.
+func TestConversationLimitKeepsTheFallbackFlag(t *testing.T) {
+	h := newHarness(t)
+	inbox := h.seedThread(thread{serverID: "1", folder: "Inbox", subject: "отчёт",
+		messageID: "<copy@example.com>", day: 10})
+	h.seedThread(thread{serverID: "1", folder: "Sent", subject: "отчёт",
+		messageID: "<copy@example.com>", day: 10})
+
+	if code := h.run("conversation", inbox.ShortID, "--limit", "1"); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	requireContains(t, h.stdoutText(),
+		"conversation 1 members, omitted:1, fallback:false, resync_required:false")
+}
+
 // TestConversationLongChainStaysOneGroup drops the fixed walk bound: a chain far
 // longer than 16 hops is still one conversation from any member.
 func TestConversationLongChainStaysOneGroup(t *testing.T) {
@@ -280,6 +323,87 @@ func TestConversationBudgetCutCountsOmitted(t *testing.T) {
 		t.Fatalf("lines = %d, want the summary and two members:\n%s", got, h.stdoutText())
 	}
 	requireContains(t, h.stderrText(), "members cut (budget)")
+}
+
+// TestConversationBudgetFitsOnlyTheSummary pins the smallest budget: a remainder
+// that fits no member line means zero members, not an unlimited answer.
+func TestConversationBudgetFitsOnlyTheSummary(t *testing.T) {
+	h := newHarness(t)
+	_, _, c := chain(h)
+	if code := h.run("conversation", c.ShortID); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	summary := len(strings.SplitN(h.stdoutText(), "\n", 2)[0])
+	t.Setenv("JMMMAIL_BUDGET", strconv.Itoa(summary))
+
+	if code := h.run("conversation", c.ShortID); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	if got := strings.Count(h.stdoutText(), "\n"); got != 1 {
+		t.Fatalf("lines = %d, want the summary only:\n%s", got, h.stdoutText())
+	}
+	out := strings.TrimSuffix(h.stdoutText(), "\n")
+	requireContains(t, out, "conversation 0 members, omitted:3")
+	if len(out) > summary {
+		t.Fatalf("answer is %d bytes, budget is %d: %q", len(out), summary, out)
+	}
+	requireContains(t, h.stderrText(), "members cut (budget)")
+}
+
+// TestConversationBudgetNeverExceedsTheLimit sweeps the cut points: the summary
+// grows as members join omitted, and the answer still stays inside the budget.
+func TestConversationBudgetNeverExceedsTheLimit(t *testing.T) {
+	h := newHarness(t)
+	const quantity = 12
+	var last cache.Message
+	for i := range quantity {
+		item := thread{serverID: strconv.Itoa(i + 1), folder: "Inbox",
+			subject: fmt.Sprintf("Re: budget %d", i), messageID: fmt.Sprintf("<b%d@example.com>", i),
+			day: 1 + i}
+		if i > 0 {
+			item.inReplyTo = fmt.Sprintf("<b%d@example.com>", i-1)
+		}
+		last = h.seedThread(item)
+	}
+	args := []string{"conversation", last.ShortID, "--limit", "100"}
+	if code := h.run(args...); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	lines := strings.Split(strings.TrimSuffix(h.stdoutText(), "\n"), "\n")
+	if len(lines) != quantity+1 {
+		t.Fatalf("lines = %d, want the summary and %d members:\n%s", len(lines), quantity, h.stdoutText())
+	}
+
+	check := func(budget int) {
+		t.Helper()
+		t.Setenv("JMMMAIL_BUDGET", strconv.Itoa(budget))
+		if code := h.run(args...); code != errs.CodeOK {
+			t.Fatalf("budget %d: code = %d, stderr = %s", budget, code, h.stderrText())
+		}
+		out := strings.TrimSuffix(h.stdoutText(), "\n")
+		if len(out) > budget {
+			t.Fatalf("budget %d: answer is %d bytes:\n%s", budget, len(out), out)
+		}
+		printed := strings.Split(out, "\n")
+		var shown, omitted int
+		if _, err := fmt.Sscanf(printed[0], "conversation %d members, omitted:%d", &shown, &omitted); err != nil {
+			t.Fatalf("budget %d: summary %q: %v", budget, printed[0], err)
+		}
+		if len(printed)-1 != shown {
+			t.Fatalf("budget %d: summary says %d members, printed %d:\n%s", budget, shown, len(printed)-1, out)
+		}
+		if shown+omitted != quantity {
+			t.Fatalf("budget %d: %d shown + %d omitted, want %d:\n%s", budget, shown, omitted, quantity, out)
+		}
+	}
+
+	budget := len(lines[0])
+	check(budget)
+	for _, line := range lines[1:] {
+		budget += len(line) + 1
+		check(budget)
+		check(budget - 1)
+	}
 }
 
 func TestConversationFormats(t *testing.T) {
