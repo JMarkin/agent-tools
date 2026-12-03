@@ -45,6 +45,9 @@ func Scrub(text string) string { return liberrs.Scrub(text) }
 // ResetSecrets drops the registry; one run never scrubs with another's secret.
 func ResetSecrets() { liberrs.ResetSecrets() }
 
+// Register records a secret so every later diagnostic masks it.
+func Register(value string) { liberrs.Register(value) }
+
 // Render formats err for stderr; a nil error renders as an empty string.
 func Render(err error) string {
 	if err == nil {

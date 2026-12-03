@@ -44,6 +44,24 @@ Two expected refutations were confirmed by the audit, and two more surfaced duri
 - **FR-017**: the CLI test that pinned the old count now derives the number from the note, so stdout and stderr cannot drift apart again.
 - **T056**: the `jget` half of the ratifying redaction test could not be created — the harness refuses a file named `credentials_test.go`. `jmdb`'s `Redact` was already covered. The `jget` tests (`scrubURL`, `scrubRaw`, `redacted`) still need a differently named file.
 
+## Review follow-ups, applied after the first review pass
+
+| Finding | Outcome | Evidence |
+| --- | --- | --- |
+| Review: a reused UID after a validity change keeps the old epoch's body, MIME and attachments | fixed — the folder's rows and its attachment metadata are cleared at an epoch change, before the marker write | `jmmail/internal/sync` `TestRunDoesNotAttributeTheOldEpochContentToAReusedUID` (failed: `body = "first body", want the new epoch's body`), `jmmail/internal/cache` `TestClearFolderDropsMailAndKeepsThePosition` |
+| Review: a `multipart/*` part dispositioned as attachment is descended into as the body | fixed — disposition is checked before the `multipart/` branch | `jmmail/internal/mime` `TestParseKeepsAMultipartAttachmentOutOfTheBody` (failed: `body = "inner html"`) |
+| Review: the limit scanner reads `LIMIT 10` inside a PostgreSQL `$$…$$` body as a real clause | fixed — the scanner skips dollar-quoted bodies and `E'…'` escape strings | `jmdb/internal/cli` `TestApplyLimitSkipsDollarQuotedBodies` (failed: `applyLimit("SELECT $$LIMIT 10$$")` returned the statement unchanged) |
+| Review: a `--token` value can reach a diagnostic because format validation runs before the config is read | fixed — the flag token is registered before any check | `jconf/internal/cli` `TestFlagTokenIsMaskedBeforeConfigLoad` (failed: `stderr = "unknown format \"flag-sentinel-token\""`) |
+| Review: the HTTP/3 fallback may pick HTTP/3 again through an Alt-Svc hit | fixed — the retry forces HTTP/1.1, the only switch that bypasses the library's Alt-Svc selection | `jget/internal/client` `TestHTTP3FallbackDoesNotRetryHTTP3` (failed: `failed to dial QUIC: timeout` on the retry) |
+| Review: the NAT64 `/48` form decodes the wrong bytes | **refuted** — RFC 8215 §5 forbids assuming a syntax for local-use prefix addresses, and RFC 6052's split layout applies to a translation prefix, not this one. The last-32-bit decode is kept, which is what keeps a public IPv4 allowed. Test: `TestGuardRefusesEmbeddedTransitionAddresses` now pins the reviewer's example | no production change |
+| Review: trimming drops the alphabetically last key rather than a declared order | contract corrected — a map has no declaration order, so sorted order is the documented rule | `contracts/output-truncation.md` |
+
+Recorded limits that stay open, each with a `shortcut:` marker in the code or a note here:
+
+- `attachments` is keyed by server id alone, so clearing one folder's cache can drop attachment metadata a sibling folder shares. Needs a key change, not a schema rewrite.
+- The local-use NAT64 prefix admits an address with a private IPv4 at the RFC 6052 split and a public one in the tail. Ruling that out would also rule out the allowed public case, so it stays a spec decision.
+- The HTTP/3 fallback hop is HTTP/1.1 rather than HTTP/2, because the ALPN narrowing is what guarantees the retry leaves HTTP/3.
+
 ## Invariants
 
 - 18 rows, no more and no fewer; one per candidate, in the backlog's order.

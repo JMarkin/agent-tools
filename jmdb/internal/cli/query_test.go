@@ -122,3 +122,46 @@ func TestApplyLimitUnlimited(t *testing.T) {
 		t.Errorf("applyLimit(-limit 0) = %q, %v, want %q, false", got, added, "SELECT 1")
 	}
 }
+
+// TestApplyLimitSkipsDollarQuotedBodies covers the PostgreSQL forms the scanner
+// must not mistake for a clause: a LIMIT inside $$…$$ or $tag$…$tag$ is text.
+func TestApplyLimitSkipsDollarQuotedBodies(t *testing.T) {
+	const limit = 20
+	for _, test := range []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{
+			name: "untagged body",
+			sql:  "SELECT $$LIMIT 10$$",
+			want: "SELECT $$LIMIT 10$$ LIMIT 20",
+		},
+		{
+			name: "tagged body",
+			sql:  "SELECT $tag$ LIMIT 10; $tag$",
+			want: "SELECT $tag$ LIMIT 10; $tag$ LIMIT 20",
+		},
+		{
+			name: "limit after the body",
+			sql:  "SELECT $$a$$ LIMIT 5",
+			want: "SELECT $$a$$ LIMIT 5",
+		},
+		{
+			name: "escape string",
+			sql:  `SELECT E'it\'s LIMIT 10'`,
+			want: `SELECT E'it\'s LIMIT 10' LIMIT 20`,
+		},
+		{
+			name: "positional parameter is not a body",
+			sql:  "SELECT * FROM t LIMIT $1",
+			want: "SELECT * FROM t LIMIT $1",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got, _ := applyLimit(test.sql, limit); got != test.want {
+				t.Fatalf("applyLimit(%q) = %q, want %q", test.sql, got, test.want)
+			}
+		})
+	}
+}

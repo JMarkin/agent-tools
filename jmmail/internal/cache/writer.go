@@ -306,10 +306,26 @@ func (w *Writer) SaveFolder(ctx context.Context, state FolderState) error {
 	return nil
 }
 
+// ClearFolder drops a folder's cached mail but keeps its sync position.
+//
+// shortcut: attachments are keyed by server id alone, so clearing one folder can
+// drop metadata a sibling folder shares; widen that key when a mailbox syncs both.
+func (w *Writer) ClearFolder(ctx context.Context, name string) error {
+	if _, err := w.DB.ExecContext(ctx,
+		`DELETE FROM attachments WHERE message_id IN (SELECT id FROM messages WHERE folder = ?)`,
+		name); err != nil {
+		return fmt.Errorf("clear folder attachments: %w", err)
+	}
+	if _, err := w.DB.ExecContext(ctx, `DELETE FROM messages WHERE folder = ?`, name); err != nil {
+		return fmt.Errorf("clear folder messages: %w", err)
+	}
+	return nil
+}
+
 // DropFolder forgets a folder and its mail after a server-side identity change.
 func (w *Writer) DropFolder(ctx context.Context, name string) error {
-	if _, err := w.DB.ExecContext(ctx, `DELETE FROM messages WHERE folder = ?`, name); err != nil {
-		return fmt.Errorf("drop folder messages: %w", err)
+	if err := w.ClearFolder(ctx, name); err != nil {
+		return err
 	}
 	if _, err := w.DB.ExecContext(ctx, `DELETE FROM folders WHERE folder = ?`, name); err != nil {
 		return fmt.Errorf("drop folder: %w", err)

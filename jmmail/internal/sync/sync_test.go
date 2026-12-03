@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,6 +202,51 @@ func TestRunDropsVanishedMessagesAfterAValidityChange(t *testing.T) {
 	if !state.FullSyncDone || state.Marker.UIDValidity != 20 {
 		t.Fatalf("marker must carry the new epoch: %+v", state)
 	}
+}
+
+func TestRunDoesNotAttributeTheOldEpochContentToAReusedUID(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	backend := newFake()
+	backend.raw["1"] = multipartRaw("first body", "old.pdf")
+	opts := Options{Folders: []string{"Inbox"}, BodyDays: 30, MaxCachedMIME: 1 << 20}
+	if _, err := Run(ctx, store, backend, opts); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	if list, err := store.Attachments(ctx, "1"); err != nil || len(list) != 1 {
+		t.Fatalf("first epoch attachments = %+v (%v)", list, err)
+	}
+
+	// The new epoch reuses UID 1 for a different message with a different attachment.
+	backend.data["Inbox"] = []mailbox.Summary{summary("1", time.Now().Add(-time.Hour))}
+	backend.raw["1"] = multipartRaw("second body", "new.pdf")
+	backend.renumber("Inbox", 20, 1)
+	if _, err := Run(ctx, store, backend, opts); err != nil {
+		t.Fatalf("pass after the validity change: %v", err)
+	}
+
+	msg, err := store.Message(ctx, "Inbox", "1")
+	if err != nil || msg == nil {
+		t.Fatalf("message missing: %v", err)
+	}
+	if got := strings.TrimSpace(msg.BodyText); got != "second body" {
+		t.Fatalf("body = %q, want the new epoch's body", got)
+	}
+	list, err := store.Attachments(ctx, "1")
+	if err != nil {
+		t.Fatalf("attachments: %v", err)
+	}
+	if len(list) != 1 || list[0].FileName != "new.pdf" {
+		t.Fatalf("attachments = %+v, want only new.pdf", list)
+	}
+}
+
+func multipartRaw(body, fileName string) []byte {
+	return []byte("Subject: s\r\nDate: Mon, 2 Jan 2006 15:04:05 -0700\r\n" +
+		"Content-Type: multipart/mixed; boundary=\"sep\"\r\n\r\n" +
+		"--sep\r\nContent-Type: text/plain\r\n\r\n" + body + "\r\n" +
+		"--sep\r\nContent-Type: application/pdf; name=\"" + fileName + "\"\r\n" +
+		"Content-Disposition: attachment; filename=\"" + fileName + "\"\r\n\r\nPDF\r\n--sep--\r\n")
 }
 
 func TestRunInterruptedValidityChangeKeepsTheOldEpoch(t *testing.T) {

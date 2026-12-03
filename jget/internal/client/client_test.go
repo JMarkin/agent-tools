@@ -1191,3 +1191,45 @@ func TestConcurrentFetchesKeepTheirOwnSessionConfig(t *testing.T) {
 		t.Fatal("the HTTP/3 session state was rewritten by another worker")
 	}
 }
+
+// TestHTTP3FallbackDoesNotRetryHTTP3 covers the retry after a failed QUIC attempt:
+// an Alt-Svc h3 advertisement for the host makes azuretls pick HTTP/3 again.
+func TestHTTP3FallbackDoesNotRetryHTTP3(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Alt-Svc", `h3=":443"; ma=86400`)
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+
+	chrome, err := fingerprint.Generate(fingerprint.BrowserChrome, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := newAzureTransport(Options{
+		Timeout: time.Second,
+		Profile: &chrome[0],
+		Guard:   mustGuard(t),
+		HTTP3:   true,
+		RootCAs: roots,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The first fetch records the advertisement, the second one retries against it.
+	for fetch := 1; fetch <= 2; fetch++ {
+		resp, err := tr.Do(context.Background(), &Request{URL: target})
+		if err != nil {
+			t.Fatalf("fetch %d after the Alt-Svc advertisement: %v", fetch, err)
+		}
+		if string(resp.Body) != "ok" {
+			t.Fatalf("fetch %d body = %q", fetch, resp.Body)
+		}
+	}
+}

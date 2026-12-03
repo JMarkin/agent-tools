@@ -131,9 +131,12 @@ func (t *azureTransport) Do(ctx context.Context, req *Request) (*Response, error
 	r.SetContext(withRedirect(ctx, req.Redirect))
 	resp, err := t.session.Do(r)
 	if err != nil && r.ForceHTTP3 {
-		// QUIC is often filtered: fall back to HTTP/2 once before giving up. The
-		// retry is this request's own, so the session keeps HTTP/3 for every other.
+		// QUIC is often filtered: fall back once before giving up. Clearing the
+		// toggle is not enough, an Alt-Svc h3 entry for the host reselects HTTP/3,
+		// so force HTTP/1.1. The retry is this request's own: the session keeps
+		// HTTP/3 for every other fetch.
 		r.ForceHTTP3 = false
+		r.ForceHTTP1 = true
 		resp, err = t.session.Do(r)
 	}
 	if err != nil {

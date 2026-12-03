@@ -226,6 +226,9 @@ func TestGuardRefusesEmbeddedTransitionAddresses(t *testing.T) {
 		{"NAT64 local-use loopback", "64:ff9b:1::7f00:1", true},
 		{"NAT64 local-use private", "64:ff9b:1::a00:5", true},
 		{"NAT64 local-use public", "64:ff9b:1::5db8:d822", false},
+		// RFC 6052 s2.2 puts a /48 prefix's IPv4 at bits 48-63 and 72-87, RFC 8215
+		// s5 mandates no position: a private payload must not pass in either layout.
+		{"NAT64 local-use private, RFC 6052 /48 layout", "64:ff9b:1:a00:0:500::", true},
 		{"6to4 loopback", "2002:7f00:1::1", true},
 		{"6to4 private", "2002:a00:5::1", true},
 		{"6to4 public", "2002:5db8:d822::1", false},

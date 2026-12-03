@@ -116,6 +116,20 @@ func TestParseKeepsAnAttachmentOutOfTheBody(t *testing.T) {
 	}
 }
 
+func TestParseKeepsAMultipartAttachmentOutOfTheBody(t *testing.T) {
+	msg := parseFixture(t, "multipart-attachment.eml")
+	if got := strings.TrimSpace(msg.BodyText); got != "see the forwarded message" {
+		t.Fatalf("body = %q, want only the text part", got)
+	}
+	if len(msg.Attachments) != 1 {
+		t.Fatalf("attachments = %+v", msg.Attachments)
+	}
+	got := msg.Attachments[0]
+	if got.FileName != "forwarded.eml" || got.ContentType != "multipart/alternative" {
+		t.Fatalf("attachment = %+v, want forwarded.eml/multipart/alternative", got)
+	}
+}
+
 func parseFixture(t *testing.T, name string) *Message {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", name))

@@ -70,12 +70,12 @@ func extract(contentType, disposition string, body []byte) (text string, convert
 	if err != nil {
 		return string(body), false, nil
 	}
-	if strings.HasPrefix(mediaType, "multipart/") {
-		return extractMultipart(params["boundary"], body)
-	}
-	// Disposition decides before media type: a disposed text part is an attachment.
+	// Disposition decides before media type: a disposed multipart is an attachment too.
 	if isAttachment(disposition) {
 		return "", false, []Attachment{{ContentType: mediaType, Size: len(body)}}
+	}
+	if strings.HasPrefix(mediaType, "multipart/") {
+		return extractMultipart(params["boundary"], body)
 	}
 	return part(mediaType, body)
 }

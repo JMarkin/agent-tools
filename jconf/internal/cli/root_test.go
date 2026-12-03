@@ -742,3 +742,19 @@ func TestPaginationStopsAtTheCap(t *testing.T) {
 		t.Fatalf("requests = %d, want 11 (the page and ten batches): %v", got, c.requests())
 	}
 }
+
+// TestFlagTokenIsMaskedBeforeConfigLoad covers the one window where a flag value
+// can reach a diagnostic: validation runs before the config is read, so the
+// --token value has to be registered first.
+func TestFlagTokenIsMaskedBeforeConfigLoad(t *testing.T) {
+	const secret = "flag-sentinel-token"
+	t.Setenv(config.EnvPath, filepath.Join(t.TempDir(), "absent.toml"))
+
+	code, stdout, stderr := run(t, "page", "get", "1", "--token", secret, "--format", secret)
+	if code != int(errs.Usage) {
+		t.Fatalf("code = %d, want %d (%q)", code, errs.Usage, stderr)
+	}
+	wantMissing(t, "stdout", stdout, secret)
+	wantMissing(t, "stderr", stderr, secret)
+	wantContains(t, "stderr", stderr, "unknown format")
+}

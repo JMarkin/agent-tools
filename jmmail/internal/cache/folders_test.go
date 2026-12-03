@@ -112,6 +112,42 @@ func TestDropFolderRemovesMail(t *testing.T) {
 	}
 }
 
+func TestClearFolderDropsMailAndKeepsThePosition(t *testing.T) {
+	ctx := context.Background()
+	store, writer := newCache(t)
+	if err := writer.SaveFolder(ctx, FolderState{Name: "Inbox"}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	for _, msg := range []Message{sampleMessage("1", "Inbox"), sampleMessage("7", "Archive")} {
+		if _, err := writer.UpsertMessage(ctx, msg); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+	for _, a := range []Attachment{
+		{MessageID: "1", FileName: "report.pdf", ContentType: "application/pdf"},
+		{MessageID: "7", FileName: "notes.txt", ContentType: "text/plain"},
+	} {
+		if err := writer.PutAttachment(ctx, a); err != nil {
+			t.Fatalf("attachment: %v", err)
+		}
+	}
+	if err := writer.ClearFolder(ctx, "Inbox"); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if count, err := store.CountMessages(ctx, "Inbox"); err != nil || count != 0 {
+		t.Fatalf("count = %d, %v", count, err)
+	}
+	if left, err := store.Attachments(ctx, "1"); err != nil || len(left) != 0 {
+		t.Fatalf("attachments of the cleared folder = %+v (%v)", left, err)
+	}
+	if kept, err := store.Attachments(ctx, "7"); err != nil || len(kept) != 1 {
+		t.Fatalf("attachments of another folder = %+v (%v)", kept, err)
+	}
+	if _, ok, err := store.Folder(ctx, "Inbox"); err != nil || !ok {
+		t.Fatalf("the sync position must survive: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestLastSyncReadsNewestStamp(t *testing.T) {
 	ctx := context.Background()
 	store, writer := newCache(t)

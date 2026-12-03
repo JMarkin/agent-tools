@@ -165,8 +165,10 @@ func (s *scanner) walk() {
 		switch {
 		case s.atComment():
 			s.skipComment()
+		case s.atDollar():
+			s.skipDollarQuoted()
 		case s.atQuote():
-			s.skipQuoted(s.sql[s.i])
+			s.skipQuoted(s.sql[s.i], s.atEscapeString())
 		case s.sql[s.i] == '(' || s.sql[s.i] == ')':
 			s.paren()
 		case asciiSpace(s.sql[s.i]):
@@ -193,16 +195,58 @@ func (s *scanner) skipComment() {
 	s.i = skipBlockComment(s.sql, s.i)
 }
 
+// atQuote tells whether a quoted region starts at the cursor.
 func (s *scanner) atQuote() bool {
 	c := s.sql[s.i]
 	return c == '\'' || c == '"' || c == '`'
 }
 
+// atEscapeString reports a PostgreSQL E'...' literal, where a backslash escapes.
+func (s *scanner) atEscapeString() bool {
+	if s.i < 2 || s.sql[s.i] != '\'' {
+		return false
+	}
+	prev := s.sql[s.i-1]
+	if prev != 'E' && prev != 'e' {
+		return false
+	}
+	return s.i < 2 || !isWordByte(s.sql[s.i-2])
+}
+
+// atDollar reports a PostgreSQL dollar-quoted string opener, $$ or $tag$.
+func (s *scanner) atDollar() bool {
+	if s.sql[s.i] != '$' {
+		return false
+	}
+	end := strings.IndexByte(s.sql[s.i+1:], '$')
+	return end >= 0
+}
+
+// skipDollarQuoted passes one $tag$...$tag$ string; an unterminated opener takes
+// the rest of the statement, since nothing inside it can be a clause.
+func (s *scanner) skipDollarQuoted() {
+	tagEnd := strings.IndexByte(s.sql[s.i+1:], '$')
+	delim := s.sql[s.i : s.i+tagEnd+2]
+	rest := s.sql[s.i+len(delim):]
+	end := strings.Index(rest, delim)
+	if end < 0 {
+		s.i = len(s.sql)
+		s.scan.end = s.i
+		return
+	}
+	s.i += len(delim) + end + len(delim)
+	s.scan.end = s.i
+}
+
 // skipQuoted passes a '...' literal or a "..." / `...` identifier, honoring the
-// doubled delimiter that escapes it.
-func (s *scanner) skipQuoted(quote byte) {
+// doubled delimiter that escapes it and, in an E'...' literal, the backslash.
+func (s *scanner) skipQuoted(quote byte, escape bool) {
 	s.i++
 	for s.i < len(s.sql) {
+		if escape && s.sql[s.i] == '\\' {
+			s.i += 2
+			continue
+		}
 		if s.sql[s.i] != quote {
 			s.i++
 			continue

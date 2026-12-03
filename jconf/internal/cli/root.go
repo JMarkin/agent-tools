@@ -76,7 +76,11 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		return errs.New(errs.Usage, "%s", err.Error())
 	})
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		return output.CheckFormat(optionsOf(cmd).format)
+		opts := optionsOf(cmd)
+		if opts.token != "" { // a diagnostic can echo a flag value, so mask it before any check
+			errs.Register(opts.token)
+		}
+		return output.CheckFormat(opts.format)
 	}
 	flags := root.PersistentFlags()
 	flags.StringP("format", "f", output.Text, "output format: text, json or jsonl")

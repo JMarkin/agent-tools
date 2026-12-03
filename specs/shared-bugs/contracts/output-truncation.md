@@ -16,7 +16,7 @@ Rules, applied in order, stopping as soon as the document fits:
 
 1. Drop array elements from the tail of the longest array value.
 2. Replace the largest remaining string value with a marker object carrying that value's original byte count.
-3. Drop the lowest-value top-level optional keys, in the order the payload declared them.
+3. Drop the last remaining top-level key in sorted order. The payload is a map, so there is no declaration order to honour; sorted order keeps the choice deterministic and reviewable.
 
 The document then always carries:
 

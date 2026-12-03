@@ -77,6 +77,23 @@ func TestPartReturnsADispositionedTextAttachment(t *testing.T) {
 	}
 }
 
+func TestPartReturnsAMultipartAttachment(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "multipart-attachment.eml"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	payload, contentType, err := Part(raw, "forwarded.eml")
+	if err != nil {
+		t.Fatalf("part: %v", err)
+	}
+	if contentType != "multipart/alternative" {
+		t.Fatalf("content type = %q", contentType)
+	}
+	if !strings.Contains(string(payload), "inner plain text") {
+		t.Fatalf("payload = %q", payload)
+	}
+}
+
 func TestSplitAddressesKeepsNames(t *testing.T) {
 	got := splitAddresses("Ivan Petrov <ip@example.com>, hr@example.com")
 	if len(got) != 2 || got[0] != "Ivan Petrov <ip@example.com>" {
