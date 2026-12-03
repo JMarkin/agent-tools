@@ -43,7 +43,8 @@ func TestSQLiteReadOnlyDSN(t *testing.T) {
 		{`/tmp/q?.db`, "file:/tmp/q%3F.db?mode=ro"},
 		{"sqlite:///tmp/h#.db", "file:/tmp/h%23.db?mode=ro"},
 		{"sqlite:///tmp/база.db", "file:/tmp/%D0%B1%D0%B0%D0%B7%D0%B0.db?mode=ro"},
-		{"sqlite:///C:/dir/db.sqlite", "file:C:/dir/db.sqlite?mode=ro"},
+		{"sqlite:///C:/dir/db.sqlite", "file:///C:/dir/db.sqlite?mode=ro"},
+		{"sqlite://a?b.db", "file:a%3Fb.db?mode=ro"},
 	}
 	for _, test := range tests {
 		if got := driver.SQLiteReadOnlyDSN(test.url); got != test.want {

@@ -36,7 +36,8 @@ runtime switch that turns a config-resolved connection writable (S004).
 - Read-only Postgres loses session state — each statement gets a fresh transaction, so
   `SET search_path = …; SELECT …`, temporary tables and `SET TIME ZONE …` do not carry over (S004).
 - `mode=ro` is per file: `ATTACH '<other file>'` inside a read-only SQLite connection attaches
-  a database that is not protected (S004).
+  a database that is not protected — but only after `PRAGMA query_only = OFF` in the same run;
+  while the second barrier is on, a write into the attached file is refused like any other (S004).
 - Refusals are matched by engine signature — SQLSTATE 25006, the word `readonly`, `code: 164` —
   so a changed engine message stops producing jmdb's own
   `connection "…" is read-only by configuration in "…"` line (S004).

@@ -12,7 +12,7 @@ evidence, so nobody reintroduces them.
 driver — per statement for Postgres, at open time for SQLite and ClickHouse.
 
 **Rationale**: All 5 `driver.Open` / `OpenWithLimit` call sites sit behind two helpers —
-`cli/root.go:117` `activeDriver` (14 call sites: `meta.go:97`, `query.go:46/159/182`,
+`cli/root.go:118` `activeDriver` (15 call sites: `meta.go:97`, `query.go:46/159/182`,
 `schema.go:19/53/105/127`, `write.go:20/41`, `plan.go:20`, `analytics.go:26/66/132`) and
 `cli/root.go:139` `activeDriverLimited`. Three more places open a driver directly and must be covered
 individually: `cli/meta.go:23` (`connect` validates the URL — no `Info` exists yet), `cli/analytics.go:373`
