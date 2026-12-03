@@ -38,15 +38,20 @@ func TestAccountDurationsAndLimits(t *testing.T) {
 	if got := account.BusyTimeout(); got.String() != "10s" {
 		t.Fatalf("busy timeout = %v", got)
 	}
-	if got := account.MaxCachedMIMEBytes(); got != 1<<20 {
-		t.Fatalf("mime limit = %d", got)
+	limit, err := account.MaxCachedMIMEBytes()
+	if err != nil || limit != 1<<20 {
+		t.Fatalf("mime limit = %d (%v)", limit, err)
 	}
 	broken := &Account{SyncInterval: "nonsense", CacheBusyTimeout: "nonsense", MaxCachedMIME: "nonsense"}
 	broken.applyDefaults()
 	if broken.SyncIntervalDuration().String() != "5m0s" || broken.BusyTimeout().String() != "10s" {
 		t.Fatal("a broken duration must fall back to the default")
 	}
-	if broken.MaxCachedMIMEBytes() != 0 {
-		t.Fatal("a broken size must read as unlimited")
+	if _, err := broken.MaxCachedMIMEBytes(); err == nil {
+		t.Fatal("a broken size must be an error, never unlimited")
+	}
+	zero := &Account{MaxCachedMIME: "0"}
+	if got, err := zero.MaxCachedMIMEBytes(); err != nil || got != 0 {
+		t.Fatalf("an explicit zero must stay the no-limit value: %d (%v)", got, err)
 	}
 }

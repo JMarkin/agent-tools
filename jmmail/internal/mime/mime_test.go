@@ -1,6 +1,8 @@
 package mime
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -67,6 +69,64 @@ func TestParsePlainText(t *testing.T) {
 	if msg.Sender != "hr@example.com" {
 		t.Errorf("sender = %q", msg.Sender)
 	}
+}
+
+func TestParseDecodesQuotedPrintable(t *testing.T) {
+	msg := parseFixture(t, "quoted-printable.eml")
+	if !strings.Contains(msg.BodyText, "A soft break joins this line") {
+		t.Fatalf("soft line break not decoded: %q", msg.BodyText)
+	}
+	if !strings.Contains(msg.BodyText, "tab\tand equals sign=here") {
+		t.Fatalf("encoded tab or equals sign not decoded: %q", msg.BodyText)
+	}
+}
+
+func TestParseKeepsMalformedQuotedPrintableRaw(t *testing.T) {
+	// A bare CR after the escape is not a soft break, so the decoder gives up.
+	head := "From: hr@example.com\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+	msg, err := Parse("id", []byte(head+"keep=th=is raw=\rx\r\n"))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if strings.TrimSpace(msg.BodyText) == "" {
+		t.Fatal("a malformed payload must not empty the body")
+	}
+	if !strings.Contains(msg.BodyText, "keep=th=is raw=\rx") {
+		t.Fatalf("body = %q, want the raw text", msg.BodyText)
+	}
+}
+
+func TestParseKeepsAnAttachmentOutOfTheBody(t *testing.T) {
+	msg := parseFixture(t, "attachments.eml")
+	if got := strings.TrimSpace(msg.BodyText); got != "the body text" {
+		t.Fatalf("body = %q, want only the text part", got)
+	}
+	want := []struct{ name, contentType string }{
+		{"report.csv", "text/csv"},
+		{"invite.ics", "text/calendar"},
+	}
+	if len(msg.Attachments) != len(want) {
+		t.Fatalf("attachments = %+v", msg.Attachments)
+	}
+	for i, expected := range want {
+		got := msg.Attachments[i]
+		if got.FileName != expected.name || got.ContentType != expected.contentType {
+			t.Fatalf("attachment %d = %+v, want %s/%s", i, got, expected.name, expected.contentType)
+		}
+	}
+}
+
+func parseFixture(t *testing.T, name string) *Message {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	msg, err := Parse("fixture", raw)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	return msg
 }
 
 func TestParseRejectsGarbage(t *testing.T) {

@@ -1,0 +1,25 @@
+From: Ivan Petrov <ip@example.com>
+To: me@example.com
+Subject: two text attachments
+Date: Thu, 12 Nov 2026 09:14:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="sep"
+
+--sep
+Content-Type: text/plain; charset=utf-8
+
+the body text
+--sep
+Content-Type: text/csv; name="report.csv"
+Content-Disposition: attachment; filename="report.csv"
+Content-Transfer-Encoding: quoted-printable
+
+id,total=0A1,42
+--sep
+Content-Type: text/calendar; charset=utf-8
+Content-Disposition: attachment; filename="invite.ics"
+
+BEGIN:VCALENDAR
+SUMMARY:standup
+END:VCALENDAR
+--sep--

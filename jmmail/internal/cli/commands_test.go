@@ -13,6 +13,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/cache"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
 const harnessConfig = `
@@ -173,6 +174,45 @@ func requireAbsent(t *testing.T, text, unwanted string) {
 	t.Helper()
 	if strings.Contains(text, unwanted) {
 		t.Fatalf("unexpected %q in:\n%s", unwanted, text)
+	}
+}
+
+func TestRunRejectsAnUnknownEnumValue(t *testing.T) {
+	cases := []struct {
+		name   string
+		args   []string
+		accept string
+	}{
+		{"sync", []string{"list", "--sync", "sometimes"}, "auto|never|force"},
+		{"format", []string{"list", "-f", "xml"}, "text|json|jsonl"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.seed("1", "Inbox", "subject", "ip@example.com", time.Date(2026, 11, 12, 9, 14, 0, 0, time.UTC), false)
+			if code := ExecuteArgs(tc.args, &h.stdout, &h.stderr); code != int(liberrs.Usage) {
+				t.Fatalf("code = %d, want the usage code: %s", code, h.stderrText())
+			}
+			requireContains(t, h.stderrText(), tc.accept)
+			if h.stdoutText() != "" {
+				t.Fatalf("a rejected flag must do no work: %q", h.stdoutText())
+			}
+		})
+	}
+}
+
+// The --field value is an accepted contract: the search layer owns its rejection.
+func TestSearchRejectsAnUnknownFieldDownstream(t *testing.T) {
+	h := newHarness(t)
+	h.seedFolder("Inbox")
+	h.seed("1", "Inbox", "стенд", "ip@example.com", time.Date(2026, 11, 12, 9, 14, 0, 0, time.UTC), false)
+
+	if code := h.run("search", "стенд", "--field", "bogus"); code != errs.CodeConfig {
+		t.Fatalf("code = %d, want %d: %s", code, errs.CodeConfig, h.stderrText())
+	}
+	requireContains(t, h.stderrText(), `unknown search field "bogus"`)
+	if h.stdoutText() != "" {
+		t.Fatalf("stdout must stay empty: %q", h.stdoutText())
 	}
 }
 

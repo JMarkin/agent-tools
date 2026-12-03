@@ -30,6 +30,11 @@ type Result struct {
 	Total   int
 }
 
+// fullSyncReporter is implemented by backends whose last Sync ignored the marker.
+type fullSyncReporter interface {
+	TookFullSync(folder string) bool
+}
+
 // Run syncs every configured folder and reports per-folder counts. The caller
 // owns store: it holds the cache lock, so Run takes no lock of its own.
 func Run(ctx context.Context, store *cache.Writer, backend mailbox.Backend, opts Options) ([]Result, error) {
@@ -58,6 +63,10 @@ func syncFolder(ctx context.Context, store *cache.Writer, backend mailbox.Backen
 	if err != nil {
 		return Result{}, err
 	}
+	// A backend that ignored the marker started a new epoch: drop the dead ids.
+	if reporter, ok := backend.(fullSyncReporter); ok && reporter.TookFullSync(folder) {
+		full = true
+	}
 	added, updated, seen, err := storeSummaries(ctx, store, folder, summaries)
 	if err != nil {
 		return Result{}, err
@@ -71,6 +80,7 @@ func syncFolder(ctx context.Context, store *cache.Writer, backend mailbox.Backen
 	if err := fetchBodies(ctx, store, backend, folder, opts.BodyDays, opts.MaxCachedMIME); err != nil {
 		return Result{}, err
 	}
+	// The marker is written last, so an interrupted pass keeps the old epoch.
 	total, err := finish(ctx, store, backend, folder, marker, summaries)
 	if err != nil {
 		return Result{}, err

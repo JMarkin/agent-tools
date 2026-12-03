@@ -1,6 +1,8 @@
 package mime
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,6 +54,26 @@ func TestPartRejectsUnknownName(t *testing.T) {
 	}
 	if _, _, err := Part([]byte("not a message"), "report.pdf"); err == nil {
 		t.Fatal("expected a parse error")
+	}
+}
+
+func TestPartReturnsADispositionedTextAttachment(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "attachments.eml"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	payload, contentType, err := Part(raw, "report.csv")
+	if err != nil {
+		t.Fatalf("part: %v", err)
+	}
+	if contentType != "text/csv" {
+		t.Fatalf("content type = %q", contentType)
+	}
+	if !strings.Contains(string(payload), "id,total\n1,42") {
+		t.Fatalf("payload = %q", payload)
+	}
+	if _, kind, err := Part(raw, "invite.ics"); err != nil || kind != "text/calendar" {
+		t.Fatalf("calendar attachment = %q (%v)", kind, err)
 	}
 }
 

@@ -177,6 +177,54 @@ func TestPlaintextPasswordWarningWithoutFileInfo(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsAnInvalidCacheSize(t *testing.T) {
+	cases := []struct{ name, size string }{
+		{"unparseable", "1MiX"},
+		{"negative", "-5MiB"},
+		{"overflow", "99999999999999999999"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, `
+[accounts.mail]
+protocol = "imap"
+email = "user@example.com"
+max_cached_mime = "`+tc.size+`"
+
+[accounts.mail.imap]
+host = "imap.example.com"
+`)
+			_, err := Load(path)
+			if errs.Code(err) != errs.CodeConfig {
+				t.Fatalf("code = %d, want %d (%v)", errs.Code(err), errs.CodeConfig, err)
+			}
+			if !strings.Contains(err.Error(), "max_cached_mime") || !strings.Contains(err.Error(), `"mail"`) {
+				t.Fatalf("error must name the account and the setting: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadKeepsAnExplicitZeroCacheSize(t *testing.T) {
+	path := writeConfig(t, `
+[accounts.mail]
+protocol = "imap"
+email = "user@example.com"
+max_cached_mime = "0"
+
+[accounts.mail.imap]
+host = "imap.example.com"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	account := cfg.Accounts["mail"]
+	if account.MaxCachedMIME != "0" {
+		t.Fatalf("setting = %q, want the explicit zero kept", account.MaxCachedMIME)
+	}
+}
+
 func TestAccountUnknownName(t *testing.T) {
 	cfg := &Config{Accounts: map[string]*Account{"work": {Name: "work"}}}
 	if _, err := cfg.Account("other"); errs.Code(err) != errs.CodeConfig {

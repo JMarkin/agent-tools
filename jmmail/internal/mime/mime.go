@@ -3,10 +3,12 @@
 package mime
 
 import (
+	"bytes"
 	"encoding/base64"
 	"io"
 	"mime"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
 	"strings"
@@ -45,6 +47,7 @@ func Parse(serverID string, raw []byte) (*Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	body = decodeTransferEncoding(msg.Header.Get("Content-Transfer-Encoding"), body)
 	out := &Message{
 		ServerID: serverID,
 		Subject:  decodeHeader(msg.Header.Get("Subject")),
@@ -56,12 +59,13 @@ func Parse(serverID string, raw []byte) (*Message, error) {
 		out.Date = stamp
 	}
 	contentType := msg.Header.Get("Content-Type")
-	out.BodyText, out.Converted, out.Attachments = extract(contentType, body)
+	out.BodyText, out.Converted, out.Attachments = extract(
+		contentType, msg.Header.Get("Content-Disposition"), body)
 	return out, nil
 }
 
 // extract walks a body, returning text, whether HTML was converted, and attachments.
-func extract(contentType string, body []byte) (text string, converted bool, files []Attachment) {
+func extract(contentType, disposition string, body []byte) (text string, converted bool, files []Attachment) {
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return string(body), false, nil
@@ -69,7 +73,16 @@ func extract(contentType string, body []byte) (text string, converted bool, file
 	if strings.HasPrefix(mediaType, "multipart/") {
 		return extractMultipart(params["boundary"], body)
 	}
+	// Disposition decides before media type: a disposed text part is an attachment.
+	if isAttachment(disposition) {
+		return "", false, []Attachment{{ContentType: mediaType, Size: len(body)}}
+	}
 	return part(mediaType, body)
+}
+
+func isAttachment(disposition string) bool {
+	kind, _, err := mime.ParseMediaType(disposition)
+	return err == nil && strings.EqualFold(kind, "attachment")
 }
 
 func extractMultipart(boundary string, body []byte) (text string, converted bool, files []Attachment) {
@@ -81,7 +94,8 @@ func extractMultipart(boundary string, body []byte) (text string, converted bool
 		}
 		header := next.Header
 		partText, partConverted, partFiles := extractWithName(
-			header.Get("Content-Type"), readPart(header, next), fileName(header))
+			header.Get("Content-Type"), header.Get("Content-Disposition"),
+			readPart(header, next), fileName(header))
 		files = append(files, partFiles...)
 		if partText != "" && !converted {
 			text, converted = partText, partConverted
@@ -90,8 +104,8 @@ func extractMultipart(boundary string, body []byte) (text string, converted bool
 	return text, converted, files
 }
 
-func extractWithName(contentType string, body []byte, name string) (text string, converted bool, files []Attachment) {
-	text, converted, files = extract(contentType, body)
+func extractWithName(contentType, disposition string, body []byte, name string) (text string, converted bool, files []Attachment) {
+	text, converted, files = extract(contentType, disposition, body)
 	if len(files) > 0 {
 		files[0].FileName = name
 	}
@@ -120,16 +134,25 @@ func readPart(header textproto.MIMEHeader, part io.Reader) []byte {
 	return decodeTransferEncoding(header.Get("Content-Transfer-Encoding"), data)
 }
 
-// decodeTransferEncoding unwraps base64 parts; other encodings stay raw.
+// decodeTransferEncoding unwraps base64 and quoted-printable parts; any other
+// encoding, or a payload the decoder rejects, stays raw.
 func decodeTransferEncoding(encoding string, data []byte) []byte {
-	if !strings.EqualFold(strings.TrimSpace(encoding), "base64") {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "base64":
+		decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(data)), ""))
+		if err != nil {
+			return data
+		}
+		return decoded
+	case "quoted-printable":
+		decoded, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(data)))
+		if err != nil {
+			return data
+		}
+		return decoded
+	default:
 		return data
 	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(data)), ""))
-	if err != nil {
-		return data
-	}
-	return decoded
 }
 
 func part(mediaType string, body []byte) (text string, converted bool, files []Attachment) {

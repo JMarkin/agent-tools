@@ -82,7 +82,11 @@ func (a *app) runSync(ctx context.Context, overrides sync.Options) ([]sync.Resul
 		opts.BodyDays = a.account.BodyDays
 	}
 	if opts.MaxCachedMIME == 0 {
-		opts.MaxCachedMIME = a.account.MaxCachedMIMEBytes()
+		limit, err := a.account.MaxCachedMIMEBytes()
+		if err != nil {
+			return nil, errs.Config("account %q: max_cached_mime: %v", a.account.Name, err)
+		}
+		opts.MaxCachedMIME = limit
 	}
 	writer, err := cache.OpenWriter(ctx, a.cachePath(), a.account.BusyTimeout())
 	if err != nil {
