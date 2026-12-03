@@ -256,3 +256,11 @@ Open items:
 - T048 (manual quickstart pass) not completed end to end. Verified by hand: `find` and `exec --file` against a scratch sqlite (contract-exact output and exit codes). The jmmail migration/offline path is covered by `migration_test.go` and `conversation_test.go`, not by a manual cache transplant.
 - Contracts updated to the implementation where they differed: conversation dates use the shared timestamp layout, an unknown `-f` falls back to text like every jmmail command, lock contention maps to `busy`.
 - `jmdb version` and `jmmail version` print `dev`: pre-existing `ldflags` behaviour, unchanged by this batch.
+
+## Follow-ups created by the cleanup review
+
+Not part of this batch; each needs its own change.
+
+- **jmdb: driver error text is not scrubbed.** `exec`, `exec --file` and the query commands pass the database error through verbatim (same before this batch). A constraint violation can carry a data value, e.g. PostgreSQL's `DETAIL: Key (email)=(…) already exists`. Credentials in a DSN are already redacted; data values are not. Shrinking this needs a decision about which parts of a driver error are safe, plus new error-text contracts — a specification, not a refactor.
+- **jmdb: `splitSQL` is not dialect-aware.** Double-quoted identifiers and PostgreSQL dollar-quoted bodies are not treated as quoted regions, so `--file` can split a correct script at a `;` inside them. Tracked by the `shortcut:` comment on `splitSQL`; fixed only by a dialect-aware splitter.
+- **T048 manual quickstart pass** stays open (see the execution notes).
