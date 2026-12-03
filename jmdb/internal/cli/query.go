@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,11 +12,11 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/format"
 )
 
-// limitSuffix matches a trailing LIMIT clause; stringLiterals are blanked before the match.
-var (
-	limitSuffix    = regexp.MustCompile(`(?i)\bLIMIT\s+\d+\s*$`)
-	stringLiterals = regexp.MustCompile(`'(?:[^'\\]|\\.)*'`)
-)
+// statementScan is what one pass over a statement learned about its limit clause.
+type statementScan struct {
+	limited bool // a top-level LIMIT is already present
+	end     int  // offset just past the last token that is neither whitespace nor comment
+}
 
 func newQueryCmd(use, short string) *cobra.Command {
 	var (
@@ -132,13 +131,141 @@ func renderResult(cmd *cobra.Command, columns []string, rows [][]any, opts forma
 	return len(result.Output) + 1, nil
 }
 
-// applyLimit appends LIMIT unless the statement already ends with one; the bool reports the append.
+// applyLimit appends LIMIT unless the statement already limits itself; the bool reports
+// the append. A trailing comment is kept after the appended clause.
 func applyLimit(sql string, limit int) (string, bool) {
 	sql = strings.TrimRight(sql, " \t\r\n;")
-	if limit <= 0 || limitSuffix.MatchString(stringLiterals.ReplaceAllLiteralString(sql, "''")) {
+	if limit <= 0 {
 		return sql, false
 	}
-	return fmt.Sprintf("%s LIMIT %d", sql, limit), true
+	scan := scanStatement(sql)
+	if scan.limited {
+		return sql, false
+	}
+	head := strings.TrimRight(sql[:scan.end], " \t\r\n;")
+	return head + fmt.Sprintf(" LIMIT %d", limit) + sql[scan.end:], true
+}
+
+func scanStatement(sql string) statementScan {
+	s := scanner{sql: sql}
+	s.walk()
+	return s.scan
+}
+
+// scanner walks a statement once, tracking quoted regions, comments and nesting.
+type scanner struct {
+	sql   string
+	i     int
+	depth int
+	scan  statementScan
+}
+
+func (s *scanner) walk() {
+	for s.i < len(s.sql) {
+		switch {
+		case s.atComment():
+			s.skipComment()
+		case s.atQuote():
+			s.skipQuoted(s.sql[s.i])
+		case s.sql[s.i] == '(' || s.sql[s.i] == ')':
+			s.paren()
+		case asciiSpace(s.sql[s.i]):
+			s.i++
+		default:
+			s.token()
+		}
+	}
+}
+
+func (s *scanner) atComment() bool {
+	if s.i+1 >= len(s.sql) {
+		return false
+	}
+	next := s.sql[s.i : s.i+2]
+	return next == "--" || next == "/*"
+}
+
+func (s *scanner) skipComment() {
+	if s.sql[s.i+1] == '-' {
+		s.i = skipLineComment(s.sql, s.i)
+		return
+	}
+	s.i = skipBlockComment(s.sql, s.i)
+}
+
+func (s *scanner) atQuote() bool {
+	c := s.sql[s.i]
+	return c == '\'' || c == '"' || c == '`'
+}
+
+// skipQuoted passes a '...' literal or a "..." / `...` identifier, honoring the
+// doubled delimiter that escapes it.
+func (s *scanner) skipQuoted(quote byte) {
+	s.i++
+	for s.i < len(s.sql) {
+		if s.sql[s.i] != quote {
+			s.i++
+			continue
+		}
+		if s.i+1 < len(s.sql) && s.sql[s.i+1] == quote {
+			s.i += 2
+			continue
+		}
+		s.i++
+		break
+	}
+	s.scan.end = s.i
+}
+
+func (s *scanner) paren() {
+	if s.sql[s.i] == '(' {
+		s.depth++
+	} else {
+		s.depth = max(s.depth-1, 0)
+	}
+	s.scan.end = s.i + 1
+	s.i++
+}
+
+// token passes one bare byte; a LIMIT at depth 0 that starts a count is the clause.
+func (s *scanner) token() {
+	if s.depth == 0 && s.atWord("LIMIT") && s.countOperand() {
+		s.scan.limited = true
+	}
+	s.scan.end = s.i + 1
+	s.i++
+}
+
+// atWord reports whether word sits at the cursor as a whole word, folded.
+func (s *scanner) atWord(word string) bool {
+	end := s.i + len(word)
+	if end > len(s.sql) || !strings.EqualFold(s.sql[s.i:end], word) {
+		return false
+	}
+	if s.i > 0 && isWordByte(s.sql[s.i-1]) {
+		return false
+	}
+	return end == len(s.sql) || !isWordByte(s.sql[end])
+}
+
+// countOperand separates the LIMIT clause from an identifier that merely has its name.
+func (s *scanner) countOperand() bool {
+	rest := strings.TrimLeft(s.sql[min(s.i+len("LIMIT"), len(s.sql)):], " \t\r\n")
+	if rest == "" {
+		return false
+	}
+	if c := rest[0]; c >= '0' && c <= '9' || strings.IndexByte("?:$@(", c) >= 0 {
+		return true
+	}
+	return len(rest) >= 3 && strings.EqualFold(rest[:3], "ALL") && (len(rest) == 3 || !isWordByte(rest[3]))
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+func asciiSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
 func newSampleCmd() *cobra.Command {
@@ -187,7 +314,7 @@ func newCountCmd() *cobra.Command {
 					}
 					return emit(cmd, strconv.FormatInt(rows, 10))
 				}
-				countSQL := `SELECT COUNT(*) FROM "` + args[0] + `" WHERE ` + args[1]
+				countSQL := "SELECT COUNT(*) FROM " + d.Quote(args[0]) + " WHERE " + args[1]
 				columns, rows, err := d.Query(countSQL)
 				if err != nil {
 					return err

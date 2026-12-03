@@ -73,13 +73,19 @@ func Detect(url string) string {
 		return "postgres"
 	case strings.HasPrefix(lower, "clickhouse://"):
 		return "clickhouse"
-	case strings.HasPrefix(lower, "mysql://"), strings.HasPrefix(lower, "mariadb://"),
-		strings.HasPrefix(lower, "mssql://"), strings.HasPrefix(lower, "sqlserver://"),
-		strings.HasPrefix(lower, "duckdb://"), strings.HasSuffix(lower, ".duckdb"):
-		// Guessing a driver here would silently misread the URL.
+	case strings.HasPrefix(lower, "sqlite://"), strings.HasPrefix(lower, "file:"):
+		return "sqlite"
+	case explicitScheme(lower) || strings.HasSuffix(lower, ".duckdb"):
+		// Guessing a driver here would silently misread the URL as a file path.
 		return ""
 	}
 	return "sqlite"
+}
+
+// explicitScheme reports a scheme:// prefix; a one-letter scheme is a Windows drive letter.
+func explicitScheme(lower string) bool {
+	scheme, _, ok := strings.Cut(lower, "://")
+	return ok && len(scheme) > 1
 }
 
 // poolLimiter is the per-driver hook OpenWithLimit uses; nothing else calls it.

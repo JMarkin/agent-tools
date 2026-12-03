@@ -203,6 +203,23 @@ func TestAuditClean(t *testing.T) {
 	}})
 }
 
+// TestAuditQuotedTable pins that a table name with an embedded quote is counted, not
+// refused (AC-07); 1500 rows is the audit threshold that prints the count.
+func TestAuditQuotedTable(t *testing.T) {
+	setup(t)
+	t.Setenv("JMDB_URL", seedDB(t, "quoted.db", []string{
+		`CREATE TABLE "has""quote"(x INTEGER)`,
+		"WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<1500) " +
+			`INSERT INTO "has""quote" SELECT n FROM c`,
+	}))
+
+	runSteps(t, []step{{
+		name:    "counted",
+		args:    []string{"audit"},
+		wantOut: "no_pk:has\"quote\nno_index:has\"quote(1500 rows)\n",
+	}})
+}
+
 func TestDiff(t *testing.T) {
 	setup(t)
 	fromURL := seedDB(t, "a.db", analyticsFixture)

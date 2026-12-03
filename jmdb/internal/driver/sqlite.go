@@ -225,10 +225,15 @@ func (d *SQLiteDriver) RowCount(table string) (int64, error) {
 		return 0, err
 	}
 	var count int64
-	if err := handle.QueryRow(`SELECT COUNT(*) FROM "` + table + `"`).Scan(&count); err != nil {
+	if err := handle.QueryRow(d.rowCountSQL(table)).Scan(&count); err != nil {
 		return 0, err
 	}
 	return count, nil
+}
+
+// Split out so the statement is assertable without a database.
+func (d *SQLiteDriver) rowCountSQL(table string) string {
+	return "SELECT COUNT(*) FROM " + d.Quote(table)
 }
 
 func (d *SQLiteDriver) Query(query string) (columns []string, rows [][]any, err error) {

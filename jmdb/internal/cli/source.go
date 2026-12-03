@@ -25,7 +25,10 @@ func sqlSource(cmd *cobra.Command, args []string, file string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	statements := splitSQL(text)
+	statements, err := splitSQL(text)
+	if err != nil {
+		return nil, dberr.SQL(err)
+	}
 	if len(statements) == 0 {
 		return nil, dberr.Usage("empty SQL input")
 	}

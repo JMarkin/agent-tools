@@ -57,16 +57,16 @@ Independent test: [quickstart.md](./quickstart.md) §3 and §4.
 Goal: statements reach the engine exactly as written, identifiers are quoted by the driver, and only recognized schemes are accepted.
 Independent test: [quickstart.md](./quickstart.md) §5, §6, §7.
 
-- [ ] T021 [P] [US3] Write the failing row-count test against a temporary SQLite file with tables named `plain`, `has space`, `select` and `has"quote`, asserting the count and the exact quoted statement, in `jmdb/internal/driver/sqlite_test.go` (FR-005, R7)
-- [ ] T022 [US3] Build the row-count statement through the driver's own `Quote`, in `jmdb/internal/driver/sqlite.go` (FR-005, R7, AC-07)
-- [ ] T023 [US3] Write the failing analytics test that a quoted table name is counted instead of refused, in `jmdb/internal/cli/analytics_test.go` (FR-005, AC-07)
-- [ ] T024 [P] [US3] Write the failing limit-detection table for SQLite, PostgreSQL and ClickHouse: `LIMIT n`, `LIMIT n OFFSET m`, limit followed by a line comment, limit followed by a block comment, a limit inside a nested subquery, and a limit inside a string literal as the ratifying case, in `jmdb/internal/cli/query_test.go` (FR-009, R12)
-- [ ] T025 [US3] Replace the trailing-limit regex with a single-pass scanner that tracks quoted strings, quoted identifiers, line and block comments and parenthesis depth, and insert an appended limit before trailing comments, in `jmdb/internal/cli/query.go` (FR-009, R12)
-- [ ] T026 [P] [US3] Write the failing connection-target table straight from `contracts/connection-targets.md`, including the Windows drive-letter rows, in `jmdb/internal/driver/driver_test.go` (FR-010, AC-03)
-- [ ] T027 [US3] Reject an explicit unknown `scheme://` prefix with the existing unsupported-scheme error, leaving `file:`, relative, absolute and drive-letter paths resolving as today, in `jmdb/internal/driver/driver.go` (FR-010, R13)
-- [ ] T028 [P] [US3] Write the failing splitter tests: tagged and untagged dollar-quoted bodies containing semicolons stay one statement, the statements around them stay separate, and an unterminated dollar quote returns a syntax error before any execution, with the script fixture in `jmdb/testdata/dollar-quoted.sql` and the tests in `jmdb/internal/cli/write_internal_test.go` (FR-011, R14)
-- [ ] T029 [US3] Add `$tag$`/`$$` state to the statement splitter and return the unterminated-block error from both callers, in `jmdb/internal/cli/write.go` and `jmdb/internal/cli/source.go` (FR-011, R14)
-- [ ] T057 [US3] Delete the refusal branch in `jmdb/internal/cli/analytics.go` so a quoted table name reaches the driver instead of being rejected (FR-005, AC-07)
+- [X] T021 [P] [US3] Write the failing row-count test against a temporary SQLite file with tables named `plain`, `has space`, `select` and `has"quote`, asserting the count and the exact quoted statement, in `jmdb/internal/driver/sqlite_test.go` (FR-005, R7)
+- [X] T022 [US3] Build the row-count statement through the driver's own `Quote`, in `jmdb/internal/driver/sqlite.go` (FR-005, R7, AC-07)
+- [X] T023 [US3] Write the failing analytics test that a quoted table name is counted instead of refused, in `jmdb/internal/cli/analytics_test.go` (FR-005, AC-07)
+- [X] T024 [P] [US3] Write the failing limit-detection table for SQLite, PostgreSQL and ClickHouse: `LIMIT n`, `LIMIT n OFFSET m`, limit followed by a line comment, limit followed by a block comment, a limit inside a nested subquery, and a limit inside a string literal as the ratifying case, in `jmdb/internal/cli/query_test.go` (FR-009, R12)
+- [X] T025 [US3] Replace the trailing-limit regex with a single-pass scanner that tracks quoted strings, quoted identifiers, line and block comments and parenthesis depth, and insert an appended limit before trailing comments, in `jmdb/internal/cli/query.go` (FR-009, R12)
+- [X] T026 [P] [US3] Write the failing connection-target table straight from `contracts/connection-targets.md`, including the Windows drive-letter rows, in `jmdb/internal/driver/driver_test.go` (FR-010, AC-03)
+- [X] T027 [US3] Reject an explicit unknown `scheme://` prefix with the existing unsupported-scheme error, leaving `file:`, relative, absolute and drive-letter paths resolving as today, in `jmdb/internal/driver/driver.go` (FR-010, R13)
+- [X] T028 [P] [US3] Write the failing splitter tests: tagged and untagged dollar-quoted bodies containing semicolons stay one statement, the statements around them stay separate, and an unterminated dollar quote returns a syntax error before any execution, with the script fixture in `jmdb/testdata/dollar-quoted.sql` and the tests in `jmdb/internal/cli/write_internal_test.go` (FR-011, R14)
+- [X] T029 [US3] Add `$tag$`/`$$` state to the statement splitter and return the unterminated-block error from both callers, in `jmdb/internal/cli/write.go` and `jmdb/internal/cli/source.go` (FR-011, R14)
+- [X] T057 [US3] Delete the refusal branch in `jmdb/internal/cli/analytics.go` so a quoted table name reaches the driver instead of being rejected (FR-005, AC-07)
 
 ## Phase 5: US4 — Cached mail matches the mailbox (P1)
 

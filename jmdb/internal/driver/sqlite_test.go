@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +94,68 @@ func TestSQLiteQuotedIdentifiers(t *testing.T) {
 	if _, err := d.ForeignKeys(`a"b`); err != nil {
 		t.Fatalf("ForeignKeys: %v", err)
 	}
+}
+
+// TestSQLiteRowCount pins that a table name is quoted by the driver, not by the caller.
+func TestSQLiteRowCount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "count.db")
+	handle, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = handle.Close() }()
+
+	for _, table := range []struct {
+		name string
+		rows int
+	}{
+		{"plain", 2},
+		{"has space", 3},
+		{"select", 1},
+		{`has"quote`, 4},
+	} {
+		create := "CREATE TABLE " + quoteIdent(table.name) + "(id INTEGER PRIMARY KEY)"
+		if _, err := handle.Exec(create); err != nil {
+			t.Fatalf("create %q: %v", table.name, err)
+		}
+		for i := range table.rows {
+			insert := fmt.Sprintf("INSERT INTO %s VALUES (%d)", quoteIdent(table.name), i+1)
+			if _, err := handle.Exec(insert); err != nil {
+				t.Fatalf("insert into %q: %v", table.name, err)
+			}
+		}
+	}
+
+	d, err := driver.Open("sqlite://" + path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+
+	for _, table := range []struct {
+		name string
+		rows int
+	}{
+		{"plain", 2},
+		{"has space", 3},
+		{"select", 1},
+		{`has"quote`, 4},
+	} {
+		got, err := d.RowCount(table.name)
+		if err != nil {
+			t.Errorf("RowCount(%q): %v", table.name, err)
+			continue
+		}
+		if got != int64(table.rows) {
+			t.Errorf("RowCount(%q) = %d, want %d", table.name, got, table.rows)
+		}
+	}
+}
+
+// quoteIdent is the SQL spelling the test fixture itself needs; the driver under
+// test owns its own quoting.
+func quoteIdent(ident string) string {
+	return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
 }
 
 func TestSQLiteMetadata(t *testing.T) {

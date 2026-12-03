@@ -525,10 +525,6 @@ func setCommon(a, b map[string]bool) []string {
 }
 
 func auditTable(d driver.Driver, table string, known map[string]bool) ([]string, error) {
-	// SQLite RowCount inlines the name unquoted, so such a name cannot be counted safely.
-	if d.Name() == "sqlite" && strings.Contains(table, `"`) {
-		return nil, fmt.Errorf("sqlite table name %q contains a double quote", table)
-	}
 	columns, err := d.Columns(table)
 	if err != nil {
 		return nil, err
