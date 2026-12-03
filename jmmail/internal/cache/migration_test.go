@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,9 +12,9 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/sqlcache"
 )
 
-// v2Table is the messages table a version-2 binary left behind: no conversation
-// columns, and every row an agent could already be quoting.
-const v2Table = `
+// legacyTable is the messages layout every pre-conversation binary wrote: no
+// conversation columns, and every row an agent could already be quoting.
+const legacyTable = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE messages (
   rowid INTEGER PRIMARY KEY,
@@ -35,15 +36,32 @@ CREATE TABLE messages (
 );
 `
 
-// writeV2Cache builds the older cache shape with rows to lose.
-func writeV2Cache(t *testing.T, path string, rows int) {
+// brokenV1Table is a version-1 file whose messages table lacks the columns this
+// binary reads, so the upgrade cannot keep it.
+const brokenV1Table = `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE messages (
+  short_id TEXT NOT NULL UNIQUE,
+  id TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  subject TEXT,
+  sender TEXT,
+  date TEXT NOT NULL,
+  body_text TEXT,
+  synced_at TEXT
+);
+`
+
+// writeLegacyCache builds an older cache shape with rows to lose, stamped with
+// the version a binary of that age wrote.
+func writeLegacyCache(t *testing.T, path, version, table string, rows int) {
 	t.Helper()
 	db := openTestDB(t, path)
-	if _, err := db.Exec(v2Table); err != nil {
-		t.Fatalf("create v2 schema: %v", err)
+	if _, err := db.Exec(table); err != nil {
+		t.Fatalf("create version-%s schema: %v", version, err)
 	}
-	if _, err := db.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', '2')`); err != nil {
-		t.Fatalf("stamp v2: %v", err)
+	if _, err := db.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', ?)`, version); err != nil {
+		t.Fatalf("stamp version %s: %v", version, err)
 	}
 	for i := range rows {
 		id := strconv.Itoa(i + 1)
@@ -51,9 +69,19 @@ func writeV2Cache(t *testing.T, path string, rows int) {
 			body_text, synced_at) VALUES (?, ?, 'Inbox', ?, 'ip@example.com',
 			'2026-11-12T09:14', 'тело', '2026-11-13T09:00:00Z')`,
 			ShortID("Inbox", id), id, "subject "+id); err != nil {
-			t.Fatalf("seed v2 row: %v", err)
+			t.Fatalf("seed row: %v", err)
 		}
 	}
+}
+
+func writeV2Cache(t *testing.T, path string, rows int) {
+	t.Helper()
+	writeLegacyCache(t, path, "2", legacyTable, rows)
+}
+
+func writeV1Cache(t *testing.T, path string, rows int) {
+	t.Helper()
+	writeLegacyCache(t, path, "1", legacyTable, rows)
 }
 
 func openTestDB(t *testing.T, path string) *sql.DB {
@@ -141,6 +169,75 @@ func TestUpgradeKeepsEveryRowInPlace(t *testing.T) {
 	}
 	if count := countRows(t, path); count != 3 {
 		t.Fatalf("rows after a write session = %d", count)
+	}
+}
+
+// TestUpgradeFromVersion1KeepsEveryRow covers the oldest stamped layout: the
+// same add-column step serves it, so a version-1 file keeps its mail offline.
+func TestUpgradeFromVersion1KeepsEveryRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mail.db")
+	writeV1Cache(t, path, 3)
+
+	store, err := Open(path, time.Second)
+	if err != nil {
+		t.Fatalf("open a version-1 cache: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if got := fileVersion(t, path); got != "3" {
+		t.Fatalf("version = %q, want 3", got)
+	}
+	if count := countRows(t, path); count != 3 {
+		t.Fatalf("rows = %d, want the 3 stored messages", count)
+	}
+	msg, err := store.Message(t.Context(), "Inbox", "1")
+	if err != nil || msg == nil {
+		t.Fatalf("read an upgraded row: %v", err)
+	}
+	if msg.BodyText != "тело" || msg.MessageID != "" {
+		t.Fatalf("upgraded row = %+v", msg)
+	}
+	if upgraded, err := store.Meta(MetaUpgraded); err != nil || upgraded != "1->3" {
+		t.Fatalf("upgrade marker = %q, %v", upgraded, err)
+	}
+
+	writer, err := OpenWriter(t.Context(), path, time.Second)
+	if err != nil {
+		t.Fatalf("open writer after the upgrade: %v", err)
+	}
+	defer func() { _ = writer.Close() }()
+	if writer.Rebuilt {
+		t.Fatal("an upgraded cache must not be rebuilt")
+	}
+}
+
+// TestVersion1WithAnIncompatibleLayoutIsReported pins the guard: a version-1
+// file this binary cannot upgrade reports why and keeps every row on disk.
+func TestVersion1WithAnIncompatibleLayoutIsReported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mail.db")
+	writeLegacyCache(t, path, "1", brokenV1Table, 2)
+
+	store, openErr := Open(path, time.Second)
+	if openErr == nil {
+		_ = store.Close()
+		t.Fatal("an unupgradable version-1 cache must report an error")
+	}
+	if errs.Code(openErr) != errs.CodeConfig {
+		t.Fatalf("code = %d, want config (%v)", errs.Code(openErr), openErr)
+	}
+	for _, want := range []string{"not upgradable", "mime", "recipients_json"} {
+		if !strings.Contains(openErr.Error(), want) {
+			t.Fatalf("error = %q, want it to name %q", openErr, want)
+		}
+	}
+	if _, writeErr := OpenWriter(t.Context(), path, time.Second); writeErr == nil {
+		t.Fatal("an unupgradable version-1 cache must fail the write open too")
+	}
+	if got := fileVersion(t, path); got != "1" {
+		t.Fatalf("version = %q, want the untouched 1", got)
+	}
+	if count := countRows(t, path); count != 2 {
+		t.Fatalf("rows = %d, want the 2 stored messages kept", count)
 	}
 }
 

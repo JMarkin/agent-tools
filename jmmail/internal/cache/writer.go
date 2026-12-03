@@ -106,11 +106,22 @@ func (c *Cache) WithWrite(ctx context.Context, timeout time.Duration, fn func(*W
 // migrations is the statement list that takes one stored version to the next.
 // Var, not const, so a test can inject a failing step and prove the rollback.
 var migrations = map[int][]string{
+	// A version-1 file shares the version-2 messages layout: only the columns the
+	// 2 -> 3 step adds are missing, and one transaction adds them for both.
+	1: nil,
 	2: {
 		`ALTER TABLE messages ADD COLUMN conversation_id TEXT`,
 		`ALTER TABLE messages ADD COLUMN message_id TEXT`,
 		`ALTER TABLE messages ADD COLUMN in_reply_to TEXT`,
 	},
+}
+
+// requiredBaseColumns are the messages columns every pre-conversation binary
+// wrote; adding to a table without them would leave a cache the reader cannot
+// query, so such a file is reported instead of upgraded.
+var requiredBaseColumns = []string{
+	"short_id", "id", "folder", "subject", "sender", "recipients_json", "date",
+	"is_read", "size", "has_attachments", "body_text", "converted", "mime", "synced_at",
 }
 
 // upgradeFile upgrades an older cache in place under the writer's lock. A current
@@ -160,6 +171,9 @@ func applyMigrations(ctx context.Context, db *sql.DB, from int) error {
 		return fmt.Errorf("begin upgrade: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }() // a committed transaction ignores this
+	if err := checkBaseLayout(ctx, tx, from); err != nil {
+		return err
+	}
 	for version := from; version < SchemaVersion; version++ {
 		steps, ok := migrations[version]
 		if !ok {
@@ -178,6 +192,50 @@ func applyMigrations(ctx context.Context, db *sql.DB, from int) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// checkBaseLayout refuses a pre-conversation file this binary cannot upgrade, so
+// its rows stay on disk instead of a rebuild dropping them without a word.
+func checkBaseLayout(ctx context.Context, tx *sql.Tx, from int) error {
+	if from >= 2 { // a version-2 file was written by a binary this one understands
+		return nil
+	}
+	missing, err := missingBaseColumns(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("version %d cache is not upgradable, it lacks %s: move it aside and run jmmail sync",
+		from, strings.Join(missing, ", "))
+}
+
+// missingBaseColumns lists the base columns a pre-conversation file has not got.
+func missingBaseColumns(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info('messages')`)
+	if err != nil {
+		return nil, fmt.Errorf("read cache layout: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	present := make(map[string]bool, len(requiredBaseColumns))
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("read cache layout: %w", err)
+		}
+		present[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read cache layout: %w", err)
+	}
+	missing := make([]string, 0, len(requiredBaseColumns))
+	for _, column := range requiredBaseColumns {
+		if !present[column] {
+			missing = append(missing, column)
+		}
+	}
+	return missing, nil
 }
 
 func stampTx(ctx context.Context, tx *sql.Tx) error {

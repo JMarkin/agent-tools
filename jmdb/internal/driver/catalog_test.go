@@ -146,6 +146,40 @@ func TestPostgresCatalog(t *testing.T) {
 	}
 }
 
+// TestPostgresCatalogKeepsZeroColumnTables covers the outer join in the catalog
+// query: a table with no columns is still a table row.
+func TestPostgresCatalogKeepsZeroColumnTables(t *testing.T) {
+	d, err := driver.Open(pgURL(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := d.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+
+	table := "jmdb_pg_empty_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	t.Cleanup(func() {
+		if _, err := d.Exec("DROP TABLE IF EXISTS " + d.Quote(table) + " CASCADE"); err != nil {
+			t.Errorf("drop table %s: %v", table, err)
+		}
+	})
+	if _, err := d.Exec("CREATE TABLE " + d.Quote(table) + " ()"); err != nil {
+		t.Fatalf("create a zero-column table: %v", err)
+	}
+
+	objects, err := d.Catalog()
+	if err != nil {
+		t.Fatalf("Catalog: %v", err)
+	}
+	rows := catalogOf(objects, table)
+	want := driver.Object{Schema: "public", Object: table, Kind: "table"}
+	if len(rows) != 1 || rows[0] != want {
+		t.Fatalf("catalog rows for %s = %v, want only %v", table, rows, want)
+	}
+}
+
 // TestClickHouseCatalog checks the live clickhouse catalog: database as schema and the
 // engine-derived class.
 func TestClickHouseCatalog(t *testing.T) {

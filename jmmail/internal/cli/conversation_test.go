@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +171,56 @@ func TestConversationGroupsRepliesToAnUnlinkedRoot(t *testing.T) {
 	requireContains(t, h.stdoutText(), "conversation 2 members, omitted:0, fallback:false")
 }
 
+// TestConversationGroupsCopiesOfOneMessage pins the anchor identity: the same
+// message stored in two folders is one group, whichever copy is requested.
+func TestConversationGroupsCopiesOfOneMessage(t *testing.T) {
+	h := newHarness(t)
+	inbox := h.seedThread(thread{serverID: "1", folder: "Inbox", subject: "отчёт",
+		messageID: "<copy@example.com>", day: 10})
+	sent := h.seedThread(thread{serverID: "1", folder: "Sent", subject: "отчёт",
+		messageID: "<copy@example.com>", day: 10})
+	if inbox.ShortID == sent.ShortID {
+		t.Fatalf("one message in two folders shares the short id %s", inbox.ShortID)
+	}
+
+	answers := make([]string, 0, 2)
+	for _, msg := range []cache.Message{inbox, sent} {
+		if code := h.run("conversation", msg.ShortID); code != errs.CodeOK {
+			t.Fatalf("code = %d for %s, stderr = %s", code, msg.ShortID, h.stderrText())
+		}
+		requireContains(t, h.stdoutText(), "conversation 2 members, omitted:0, fallback:false")
+		answers = append(answers, h.stdoutText())
+	}
+	if answers[0] != answers[1] {
+		t.Fatalf("copies answer differently:\n%s\n--- want ---\n%s", answers[1], answers[0])
+	}
+}
+
+// TestConversationLongChainStaysOneGroup drops the fixed walk bound: a chain far
+// longer than 16 hops is still one conversation from any member.
+func TestConversationLongChainStaysOneGroup(t *testing.T) {
+	h := newHarness(t)
+	const length = 26
+	members := make([]cache.Message, 0, length)
+	for i := range length {
+		item := thread{serverID: strconv.Itoa(i + 1), folder: "Inbox",
+			subject: fmt.Sprintf("Re: thread %d", i), messageID: fmt.Sprintf("<m%d@example.com>", i),
+			day: 1 + i}
+		if i > 0 {
+			item.inReplyTo = fmt.Sprintf("<m%d@example.com>", i-1)
+		}
+		members = append(members, h.seedThread(item))
+	}
+
+	want := fmt.Sprintf("conversation %d members, omitted:0, fallback:false", length)
+	for _, index := range []int{0, length / 2, length - 1} {
+		if code := h.run("conversation", members[index].ShortID, "--limit", "100"); code != errs.CodeOK {
+			t.Fatalf("code = %d from member %d, stderr = %s", code, index, h.stderrText())
+		}
+		requireContains(t, h.stdoutText(), want)
+	}
+}
+
 func TestConversationCycleDoesNotLoop(t *testing.T) {
 	h := newHarness(t)
 	first := h.seedThread(thread{serverID: "1", folder: "Inbox", subject: "loop",
@@ -203,6 +255,31 @@ func TestConversationCountsWhatTheLimitCut(t *testing.T) {
 		t.Fatalf("code = %d", code)
 	}
 	requireContains(t, h.stdoutText(), "conversation 3 members, omitted:0")
+}
+
+// TestConversationBudgetCutCountsOmitted keeps the summary honest: members the
+// byte budget drops are omitted, not silently missing from the count.
+func TestConversationBudgetCutCountsOmitted(t *testing.T) {
+	h := newHarness(t)
+	_, _, c := chain(h)
+
+	if code := h.run("conversation", c.ShortID); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	whole := h.stdoutText()
+	// A budget that fits the summary and two of the three member lines.
+	lines := strings.Split(strings.TrimSuffix(whole, "\n"), "\n")
+	budget := len(lines[0]) + 1 + len(lines[1]) + 1 + len(lines[2]) + 1
+	t.Setenv("JMMMAIL_BUDGET", strconv.Itoa(budget))
+
+	if code := h.run("conversation", c.ShortID); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	requireContains(t, h.stdoutText(), "conversation 2 members, omitted:1")
+	if got := strings.Count(h.stdoutText(), "\n"); got != 3 {
+		t.Fatalf("lines = %d, want the summary and two members:\n%s", got, h.stdoutText())
+	}
+	requireContains(t, h.stderrText(), "members cut (budget)")
 }
 
 func TestConversationFormats(t *testing.T) {

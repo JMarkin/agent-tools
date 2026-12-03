@@ -75,8 +75,9 @@ func newExecFileCmd() *cobra.Command {
 }
 
 // splitSQL splits on ';' outside '...' literals, -- and /* */ comments.
-// shortcut: comments (optimizer hints included) are dropped and `\` is not an escape,
-// both fixed only by a dialect-aware parser.
+// shortcut: comments (optimizer hints included) are dropped, `\` is no escape, and
+// "ident" / $tag$body$tag$ are not quoted regions, so a ';' inside them splits:
+// upgrade to a dialect-aware splitter when such a statement must survive.
 func splitSQL(text string) []string {
 	var (
 		statements []string

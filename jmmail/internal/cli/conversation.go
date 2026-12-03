@@ -13,10 +13,6 @@ import (
 // maxConversationMembers is the hard cap of one answer; the default stays at 20.
 const maxConversationMembers = 100
 
-// maxThreadDepth bounds the in_reply_to walk, so a chain of stale ids costs a
-// fixed number of lookups and a malformed header pair cannot loop.
-const maxThreadDepth = 16
-
 // conversationView is one answer: the members printed plus the counts that say
 // what the cap cut and whether grouping had any identity to work with.
 type conversationView struct {
@@ -132,33 +128,44 @@ func indexByMessageID(threads []cache.Thread) map[string]cache.Thread {
 
 // anchorOf names the root a message's in_reply_to chain reaches: itself when it
 // has no parent, the first id that is not cached, or a cycle's smallest handle.
+// The walk ends by itself: every step enters a cached id it has not visited, and
+// the cache is finite, so a long chain stays whole and a cycle still stops.
 func anchorOf(start cache.Thread, byMessageID map[string]cache.Thread) string {
 	path := []cache.Thread{start}
-	seen := map[string]int{start.ShortID: 0}
-	for range maxThreadDepth {
+	seen := map[string]int{anchorKey(start): 0}
+	for {
 		current := path[len(path)-1]
 		if current.InReplyTo == "" {
-			return "self:" + current.ShortID
+			return "self:" + anchorKey(current)
 		}
 		parent, ok := byMessageID[current.InReplyTo]
 		if !ok {
 			return "reply:" + current.InReplyTo
 		}
-		if index, seen := seen[parent.ShortID]; seen {
-			return "cycle:" + lowestShortID(path[index:])
+		if index, visited := seen[anchorKey(parent)]; visited {
+			return "cycle:" + lowestAnchorKey(path[index:])
 		}
-		seen[parent.ShortID] = len(path)
+		seen[anchorKey(parent)] = len(path)
 		path = append(path, parent)
 	}
-	return "bound:" + path[len(path)-1].ShortID
 }
 
-// lowestShortID gives a cycle one name whatever message the walk entered from.
-func lowestShortID(path []cache.Thread) string {
-	lowest := path[0].ShortID
+// anchorKey is the identity the walk groups on: the message id, so copies of one
+// message in two folders meet at the same anchor, and the short id when the
+// provider gave none.
+func anchorKey(thread cache.Thread) string {
+	if thread.MessageID != "" {
+		return "id:" + thread.MessageID
+	}
+	return "short:" + thread.ShortID
+}
+
+// lowestAnchorKey gives a cycle one name whatever message the walk entered from.
+func lowestAnchorKey(path []cache.Thread) string {
+	lowest := anchorKey(path[0])
 	for _, thread := range path[1:] {
-		if thread.ShortID < lowest {
-			lowest = thread.ShortID
+		if key := anchorKey(thread); key < lowest {
+			lowest = key
 		}
 	}
 	return lowest
@@ -244,18 +251,34 @@ func (v conversationView) items() []map[string]any {
 }
 
 // text renders the summary plus one line per member, cutting whole lines only.
+// Members the budget cuts join omitted, so the summary never overstates the list.
 func (v conversationView) text(maxBytes int) (string, bool) {
+	lines, cut := v.linesThatFit(maxBytes - len(v.summaryLine()) - 1)
+	if cut {
+		v.omitted += len(v.members) - len(lines)
+		v.members = v.members[:len(lines)] // the summary counts what it printed
+	}
 	var b strings.Builder
 	b.WriteString(v.summaryLine())
-	b.WriteByte('\n')
-	for i, member := range v.members {
+	for _, line := range lines {
+		b.WriteByte('\n')
+		b.WriteString(line)
+	}
+	return b.String(), cut
+}
+
+// linesThatFit keeps the member lines whose bytes fit the given budget.
+func (v conversationView) linesThatFit(budget int) ([]string, bool) {
+	lines := make([]string, 0, len(v.members))
+	used := 0
+	for _, member := range v.members {
 		line := strings.Join([]string{member.ShortID, member.Folder, member.Subject,
 			member.Sender, member.Date.Format(cache.DateLayout)}, "  ")
-		if maxBytes > 0 && b.Len()+len(line)+1 > maxBytes {
-			return strings.TrimRight(b.String(), "\n"), i < len(v.members)
+		if budget > 0 && used+len(line)+1 > budget {
+			return lines, true
 		}
-		b.WriteString(line)
-		b.WriteByte('\n')
+		lines = append(lines, line)
+		used += len(line) + 1
 	}
-	return strings.TrimRight(b.String(), "\n"), false
+	return lines, false
 }

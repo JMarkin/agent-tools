@@ -19,8 +19,8 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/sqlcache"
 )
 
-// SchemaVersion is the layout this binary writes. A version 2 file is upgraded in
-// place; anything else still follows the rebuild policy.
+// SchemaVersion is the layout this binary writes. A version 1 or version 2 file is
+// upgraded in place; anything else still follows the rebuild policy.
 const SchemaVersion = 3
 
 // MetaUpgraded records the version a file was upgraded from, so a command can warn
