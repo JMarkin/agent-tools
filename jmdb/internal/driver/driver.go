@@ -91,7 +91,7 @@ type poolLimiter interface {
 func Open(url string) (Driver, error) {
 	name := Detect(url)
 	if name == "" {
-		return nil, fmt.Errorf("unsupported database url: %q", url)
+		return nil, fmt.Errorf("unsupported database url: %q", Redact(url))
 	}
 	newDriver, ok := registry[name]
 	if !ok {

@@ -255,10 +255,17 @@ func TestURLPasswordBeatsEnv(t *testing.T) {
 
 // TestRedact keeps a password out of stdout.
 func TestRedact(t *testing.T) {
-	if got, want := store.Redact("postgresql://user:s3cret@host/shop"), "postgresql://user@host/shop"; got != want {
+	if got, want := store.Redact("postgresql://user:s3cret@host/shop"), "postgresql://user:***@host/shop"; got != want {
 		t.Errorf("Redact() = %q, want %q", got, want)
 	}
 	if got := store.Redact("sqlite:///tmp/app.db"); got != "sqlite:///tmp/app.db" {
 		t.Errorf("Redact() = %q, want it unchanged", got)
+	}
+}
+
+// TestWithoutPassword keeps the stored DSN usable: *** would be a real password.
+func TestWithoutPassword(t *testing.T) {
+	if got, want := store.WithoutPassword("postgresql://user:s3cret@host/shop"), "postgresql://user@host/shop"; got != want {
+		t.Errorf("WithoutPassword() = %q, want %q", got, want)
 	}
 }

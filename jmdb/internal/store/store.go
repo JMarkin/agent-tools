@@ -203,23 +203,13 @@ func withoutUser(rawURL string) string {
 	return parsed.String()
 }
 
-// withoutPassword keeps the user and drops the password, so a URL can live in a
-// file a commit would publish.
-func withoutPassword(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.User == nil {
-		return rawURL
-	}
-	if _, has := parsed.User.Password(); !has {
-		return rawURL
-	}
-	parsed.User = url.User(parsed.User.Username())
-	return parsed.String()
-}
+// Redact keeps a URL's password out of stdout as ***; the user and host stay, so
+// the connection is still recognizable.
+func Redact(rawURL string) string { return driver.Redact(rawURL) }
 
-// Redact drops a URL's password for a file git may publish, and for stdout. The
-// user and host stay, so the connection is still recognizable.
-func Redact(rawURL string) string { return withoutPassword(rawURL) }
+// WithoutPassword drops the password, so a URL can live in a file a commit would
+// publish: *** stored there would be a password no server accepts.
+func WithoutPassword(rawURL string) string { return driver.WithoutPassword(rawURL) }
 
 func load() (*contents, error) {
 	data := &contents{Connections: map[string]Conn{}}

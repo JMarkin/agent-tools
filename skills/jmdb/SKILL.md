@@ -190,7 +190,7 @@ Use `jmdb snap` as the first command on any new database — it gives full conte
 |---------|--------|---------|
 | `connect <url> [--as alias]` | `connected:<alias>` | Connect to database |
 | `use <alias>` | `active:<alias>` | Switch connection |
-| `status` | `alias\|driver\|url` | Show active connection |
+| `status` | `alias\|driver\|url` (password `***`) | Show active connection |
 | `tables` | one per line | List tables |
 | `schema [table]` | compact notation | Show structure |
 | `describe <table>` | key:value lines | Rows, indexes, FKs |

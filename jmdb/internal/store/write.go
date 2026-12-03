@@ -28,7 +28,7 @@ func CreateNew(path, alias, rawURL, drv string) (bool, error) {
 	}
 	keepPassword, _ := libconfig.SecretAllowed(path)
 	if !keepPassword {
-		rawURL = Redact(rawURL)
+		rawURL = WithoutPassword(rawURL)
 	}
 	body, err := json.MarshalIndent(contents{
 		Connections: map[string]Conn{alias: {URL: rawURL, Driver: drv}},
