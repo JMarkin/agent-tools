@@ -235,6 +235,30 @@ func TestListLimitAndFilters(t *testing.T) {
 	}
 }
 
+// TestListDefaultLimitAndRowShape pins the text row contract and the 20-row default limit.
+func TestListDefaultLimitAndRowShape(t *testing.T) {
+	h := newHarness(t)
+	newest := h.seed("1", "Inbox", "Re: стенд", "Ivan <ip@example.com>",
+		time.Date(2026, 11, 12, 9, 14, 0, 0, time.UTC), false)
+	for i := range 25 {
+		h.seed(strconv.Itoa(100+i), "Inbox", "bulk", "bot@example.com",
+			time.Date(2026, 11, 1, 0, i, 0, 0, time.UTC), true)
+	}
+
+	if code := h.run("list"); code != errs.CodeOK {
+		t.Fatalf("code = %d, stderr = %s", code, h.stderrText())
+	}
+	lines := strings.Split(strings.TrimSuffix(h.stdoutText(), "\n"), "\n")
+	if len(lines) != 20 {
+		t.Fatalf("rows = %d, want the default limit of 20:\n%s", len(lines), h.stdoutText())
+	}
+	want := newest.ShortID + " 2026-11-12T09:14 [u] Ivan <ip@example.com> Re: стенд"
+	if lines[0] != want {
+		t.Errorf("first row = %q, want %q", lines[0], want)
+	}
+	requireContains(t, h.stderrText(), "note: rows 20 (limit)")
+}
+
 func TestListJsonAndJsonl(t *testing.T) {
 	h := newHarness(t)
 	h.seed("1", "Inbox", "тема", "Ivan <ip@example.com>", time.Date(2026, 11, 12, 9, 14, 0, 0, time.UTC), false)

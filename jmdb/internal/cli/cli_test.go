@@ -597,3 +597,65 @@ func TestEnvURL(t *testing.T) {
 		{name: "schema", args: []string{"schema", "t"}, wantOut: "t(x:INTEGER)\n"},
 	})
 }
+
+// TestWriteAndSchemaContract pins the output text and exit codes of the write and
+// schema commands, so a later input-source change must keep them.
+func TestWriteAndSchemaContract(t *testing.T) {
+	setup(t)
+	connectSeed(t)
+	twoInserts := writeSQL(t, "two.sql", "INSERT INTO users VALUES (3, 'carol');\nINSERT INTO users VALUES (4, 'dave');\n")
+
+	runSteps(t, []step{
+		{
+			name:     "exec-inline",
+			args:     []string{"exec", "INSERT INTO users VALUES (10, 'zoe')"},
+			wantOut:  "affected:1\n",
+			wantCode: 0,
+		},
+		{
+			// exec joins argv with spaces, so an unquoted statement still reaches the server.
+			name:     "exec-argv-join",
+			args:     []string{"exec", "INSERT", "INTO", "users", "VALUES", "(11,", "'yan')"},
+			wantOut:  "affected:1\n",
+			wantCode: 0,
+		},
+		{
+			// Both statements run; the count is the last one's, which is the inline contract today.
+			name:     "exec-inline-two-statements",
+			args:     []string{"exec", "INSERT INTO users VALUES (12, 'x'); INSERT INTO users VALUES (13, 'w')"},
+			wantOut:  "affected:1\n",
+			wantCode: 0,
+		},
+		{
+			name:     "exec-no-match",
+			args:     []string{"exec", "UPDATE users SET name = name WHERE id < 0"},
+			wantOut:  "affected:0\n",
+			wantCode: 0,
+		},
+		{
+			name:     "exec-file-sums",
+			args:     []string{"exec-file", twoInserts},
+			wantOut:  "affected:2\n",
+			wantCode: 0,
+		},
+		{
+			name:     "schema-seeded",
+			args:     []string{"schema"},
+			wantOut:  "users(id:INTEGER PK, name:TEXT)\n",
+			wantCode: 0,
+		},
+		{
+			name:     "schema-one",
+			args:     []string{"schema", "users"},
+			wantOut:  "users(id:INTEGER PK, name:TEXT)\n",
+			wantCode: 0,
+		},
+		{
+			// use takes an alias only: a URL is an unknown alias, not a connection attempt.
+			name:     "use-url",
+			args:     []string{"use", "mysql://localhost/db"},
+			wantErr:  "error:not_found|connection 'mysql://localhost/db' not found\n",
+			wantCode: 4,
+		},
+	})
+}
