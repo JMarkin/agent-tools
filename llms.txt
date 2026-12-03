@@ -83,7 +83,7 @@ only when a task matches, which is what keeps the context small.
 
 | tool | env path | config file | secret |
 | --- | --- | --- | --- |
-| jmdb | `JMDB_CONFIG` | `.jmdb/connections.json`, `~/.jmdb` | none: URL lives in the connection |
+| jmdb | `JMDB_CONFIG` | `.jmdb/config.toml`, `~/.jmdb` | none: URL lives in the connection |
 | jget | `JGET_CONFIG` | `~/.config/jget/settings.toml` | `JGET_OTP_<NAME>_SECRET`, encrypted session jars |
 | jmmail | `JMMMAIL_CONFIG` | `~/.config/jmmail/config.toml` | `JMMMAIL_<ACCOUNT>_PASSWORD` |
 | jconf | `JCONF_CONFIG` | `~/.config/jconf/config.toml` | `JCONF_<TARGET>_TOKEN` |

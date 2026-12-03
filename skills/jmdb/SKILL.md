@@ -11,18 +11,51 @@ Database CLI for AI agents. Stateless, token-efficient, multi-database. Use shel
 
 ## Connections
 
-Saved connections live in a `connections.json` file, found in this order:
+Saved connections live in a TOML file, `config.toml`, found in this order:
 
 1. `--config <path>`
 2. env `JMDB_CONFIG=<path>`
-3. `./.jmdb/connections.json` (project file, **untrusted**)
-4. `$XDG_CONFIG_HOME/jmdb/connections.json`
-5. `~/.config/jmdb/connections.json`
-6. `~/.jmdb/connections.json` (legacy)
+3. `./.jmdb/config.toml` (project file, **untrusted**)
+4. `$XDG_CONFIG_HOME/jmdb/config.toml`
+5. `~/.config/jmdb/config.toml`
+6. `~/.jmdb/config.toml` (legacy)
 
 An explicit path never falls through: a `--config` that does not exist is reported, not
 traded for a discovered file. `JMDB_URL` names a database directly and beats the stored
 active connection.
+
+The file holds one table per alias plus an optional active alias:
+
+```toml
+active = 'prod'
+
+[connections.dev]
+url = 'sqlite://app.db'
+driver = 'sqlite'
+
+[connections.prod]
+url = 'postgresql://user@host:5432/shop'
+driver = 'pg'
+readonly = true
+```
+
+`url` is required, `driver` is informational (engine detection uses the URL), and an absent
+`readonly` means writable. `#` comments and blank lines are legal on read; a write by jmdb
+re-serialises the file, so comments are dropped and keys are sorted in place.
+
+A `connections.json` is never read. While one sits at a searched location and no
+`config.toml` resolves, every command that needs a connection stops with:
+
+```text
+error:no_conn|previous-format store .jmdb/connections.json; move it aside, then re-add each alias with "jmdb connect <url> --as <alias>" (add --readonly to keep a read-only entry), then delete it
+```
+
+Convert in this order — the refusal blocks `jmdb connect`, so the old file moves aside first:
+
+1. `mv .jmdb/connections.json .jmdb/connections.json.bak`
+2. read the URLs from the backup and re-add each alias as
+   `jmdb connect <url> --as <alias>`, adding `--readonly` where the entry had it
+3. `rm .jmdb/connections.json.bak`
 
 A password comes from the first source that has one:
 
@@ -35,7 +68,7 @@ file discovered in `./.jmdb/` can arrive with a cloned repository, so it gets no
 keychain password: put `password` in the URL of that file, or name it with `--config`.
 
 With no file anywhere and a terminal attached, the first command that needs a connection
-asks `Connection URL:` and `Connection alias:`, writes `./.jmdb/connections.json` and
+asks `Connection URL:` and `Connection alias:`, writes `./.jmdb/config.toml` and
 continues with that alias active. A URL whose password git would publish is written
 without it, and the hint names `JMDB_<ALIAS>_PASSWORD` and the keychain. Without a
 terminal the command fails with exit code 3 (`error:no_conn|no config at <path>`) and
@@ -43,8 +76,8 @@ creates nothing.
 
 ### Read-only connections
 
-`jmdb connect <url> [--as alias] [--readonly]` stores the entry with `"readonly": true`. The key is
-optional in `connections.json` — absent means writable. A plain re-`connect` keeps the stored value,
+`jmdb connect <url> [--as alias] [--readonly]` stores the entry with `readonly = true`. The key
+is optional in `config.toml` — absent means writable. A plain re-`connect` keeps the stored value,
 `--readonly=false` clears it, and hand-editing the file works the same.
 
 Each engine's own guard enforces it, so no statement lifts it in the same run:
@@ -61,7 +94,7 @@ Reads are unaffected — same formats, same exit codes, and `tables`, `schema`, 
 A refused statement prints exactly two stderr lines and exits 12:
 
 ```text
-error:sql_error|connection "prod" is read-only by configuration in "/home/u/.config/jmdb/connections.json"
+error:sql_error|connection "prod" is read-only by configuration in "/home/u/.config/jmdb/config.toml"
   > ERROR: cannot execute INSERT in a read-only transaction (SQLSTATE 25006)
 ```
 
@@ -314,5 +347,5 @@ ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=tru
 - Using `exec` for SELECT — use `q` instead; `exec` returns only `affected:N`.
 - Splitting multi-word SQL without quotes — wrap SQL in double quotes: `jmdb q "SELECT * FROM users"`.
 - Passing ClickHouse the HTTP port `8123` instead of the native `9000`.
-- Assuming `--readonly` or `"readonly": true` protects a `JMDB_URL` connection — an env-selected
+- Assuming `--readonly` or `readonly = true` protects a `JMDB_URL` connection — an env-selected
   connection has no config entry and is writable.

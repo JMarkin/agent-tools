@@ -13,8 +13,8 @@ that failure class (S004).
 
 ## The setting
 
-A `connections.json` entry takes an optional `"readonly": true`. Absent means writable, and
-`"readonly": false` is written back as an absent key, so a pre-feature file round-trips
+A `config.toml` connection table takes an optional `readonly = true`. Absent means writable,
+and `readonly = false` is written back as an absent key, so a pre-feature file round-trips
 unchanged (S004). `jmdb connect <url> --as <alias> --readonly` sets it, a plain re-connect
 keeps the stored value, `--readonly=false` clears it. There is no global default and no
 runtime switch that turns a config-resolved connection writable (S004).

@@ -39,7 +39,7 @@ Everything else is enforced.
 - `closeInto` takes an `error` and returns it instead of mutating a `*error`;
   named results on every `Query`/`Sample`/`queryRows` implementation
   (`gocritic` `unnamedResult`).
-- `internal/store` writes `connections.json` with `0600` and its directory with
+- `internal/store` writes `config.toml` with `0600` and its directory with
   `0750` (`gosec` `G301`/`G306`) — the file holds connection URLs.
 - `cellInt` clamps `uint64` at `math.MaxInt64` (`gosec` `G115`).
 - `query.go` builds the count SQL by concatenation instead of `fmt.Sprintf` with

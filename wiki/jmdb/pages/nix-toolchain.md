@@ -36,11 +36,11 @@ different channel does not get a glibc mismatch (S002).
 ## Modules
 
 `homeManagerModules.default` owns everything per-user: `home.packages`,
-`JMDB_URL`/`JMDB_BUDGET` via `home.sessionVariables` and declarative
-`~/.jmdb/connections.json`. The agent skill ships inside the package
-(`$out/share/jmdb/skills/jmdb/SKILL.md`); the agent config points its skills
-list at `$out/share/jmdb/skills` — the module writes nothing into `$HOME`
-besides the connections file.
+`JMDB_URL`/`JMDB_BUDGET` via `home.sessionVariables` and a declarative
+`~/.jmdb/config.toml`, rendered as TOML by `pkgs.formats.toml`. The agent skill
+ships inside the package (`$out/share/jmdb/skills/jmdb/SKILL.md`); the agent
+config points its skills list at `$out/share/jmdb/skills` — the module writes
+nothing into `$HOME` besides the connections file.
 
 `nixosModules.default` and `darwinModules.default` point at the *same*
 `nix/system.nix`: it uses only `environment.systemPackages` and
@@ -50,10 +50,10 @@ to write (S002).
 
 ## Consequences we accepted
 
-- `programs.jmdb.connections` writes the JSON as a store symlink, so
-  `jmdb connect`/`use` fail with `read-only file system` while the option is
-  set. Reading works, and a local `./.jmdb` still wins. Documented in the
-  option description and the README (S002).
+- `programs.jmdb.connections` writes the TOML store as a symlink into the Nix
+  store, so `jmdb connect`/`use` fail with `read-only file system` while the
+  option is set. Reading works, and a local `./.jmdb` still wins. Documented in
+  the option description and the README (S002).
 - `settings.url` goes to the world-readable store: passwords must not be in it.
   The module warns when the URL carries credentials (S002).
 - `active` is asserted to be a key of `connections`; a config naming a missing
