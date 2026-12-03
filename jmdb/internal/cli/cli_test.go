@@ -126,7 +126,7 @@ func TestStatusWithoutConnection(t *testing.T) {
 	if code != 3 {
 		t.Errorf("exit code = %d, want 3", code)
 	}
-	if want := "error:no_conn|no config at .jmdb/connections.json\n"; stderr != want {
+	if want := "error:no_conn|no config at .jmdb/config.toml\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if stdout != "" {

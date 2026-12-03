@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -65,7 +66,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		return nil
 	}
 	root.PersistentFlags().String("config", "",
-		"connections file; default: ./.jmdb/connections.json, then the XDG config dir")
+		"connections file; default: ./.jmdb/config.toml, then the XDG config dir")
 	root.AddCommand(
 		newConnectCmd(), newUseCmd(), newStatusCmd(), newTablesCmd(),
 		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(), newFindCmd(),
@@ -80,6 +81,10 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 
 // classify tags cobra's own untyped errors: a mistyped command is a usage error, not SQL.
 func classify(err error) error {
+	// A refusal names "connect" in its recipe, so the needle table would call it conn_error.
+	if errors.Is(err, store.ErrLegacyStore) {
+		return dberr.Config("%v", err)
+	}
 	if strings.HasPrefix(err.Error(), "unknown command ") {
 		return dberr.Usage(err.Error())
 	}

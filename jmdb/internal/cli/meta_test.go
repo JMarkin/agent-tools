@@ -110,7 +110,7 @@ func TestStatusNeverMarksEnvConnection(t *testing.T) {
 // configBytes returns the saved store, so a test can pin what connect wrote.
 func configBytes(t *testing.T) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(".jmdb", "connections.json"))
+	data, err := os.ReadFile(filepath.Join(".jmdb", "config.toml"))
 	if err != nil {
 		t.Fatalf("read store: %v", err)
 	}
@@ -152,12 +152,12 @@ func TestPreserveReadOnlyOnReconnect(t *testing.T) {
 	url := sqliteURL(t, "prod.db")
 	connectSeeded(t, url, "prod")
 	connectAlias(t, url, "prod", "--readonly")
-	if stored := configBytes(t); !strings.Contains(stored, `"readonly": true`) {
-		t.Fatalf("store after connect --readonly = %s, want \"readonly\": true", stored)
+	if stored := configBytes(t); !strings.Contains(stored, `readonly = true`) {
+		t.Fatalf("store after connect --readonly = %s, want readonly = true", stored)
 	}
 
 	connectAlias(t, url, "prod")
-	if stored := configBytes(t); !strings.Contains(stored, `"readonly": true`) {
+	if stored := configBytes(t); !strings.Contains(stored, `readonly = true`) {
 		t.Errorf("store after a plain re-connect = %s, want the stored protection kept", stored)
 	}
 

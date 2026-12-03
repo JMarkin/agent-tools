@@ -28,8 +28,22 @@ jmdb status
 export JMDB_URL="postgresql://user:pass@host/db"   # без connect
 ```
 
-Коннекты хранятся в `.jmdb/connections.json`: сначала в текущем каталоге, иначе
-в `~/.jmdb`. `JMDB_CONFIG` указывает файл явно.
+Коннекты хранятся в `.jmdb/config.toml` (TOML). Порядок поиска: `--config`, затем
+`JMDB_CONFIG`, затем `.jmdb/config.toml` в текущем каталоге, затем
+`$XDG_CONFIG_HOME/jmdb/config.toml`, затем `~/.config/jmdb/config.toml`, затем
+`~/.jmdb/config.toml` (старое место).
+
+### Переход с `connections.json`
+
+Старый `connections.json` не читается. Пока он лежит в одном из мест поиска, любая
+команда, которой нужен коннект, падает с `error:no_conn|previous-format store …`
+и кодом 3. Порядок шагов важен: пока старый файл на месте, `jmdb connect` падает так же.
+
+```sh
+mv .jmdb/connections.json .jmdb/connections.json.bak
+jmdb connect "<url>" --as <alias>        # по одному на алиас, --readonly если запись была только на чтение
+rm .jmdb/connections.json.bak
+```
 
 ### Только чтение
 
@@ -37,7 +51,7 @@ export JMDB_URL="postgresql://user:pass@host/db"   # без connect
 jmdb connect "postgresql://user:pass@host:5432/shop" --as prod --readonly
 ```
 
-Флаг пишет `"readonly": true` в запись коннекта. Поле необязательное: без него коннект
+Флаг пишет `readonly = true` в таблицу `[connections.<alias>]`. Поле необязательное: без него коннект
 пишущий, повторный `connect` без флага сохраняет значение, `--readonly=false` его снимает,
 ручная правка файла работает так же. Запись отбивает сам движок — транзакция только на
 чтение в PostgreSQL, `mode=ro` и `query_only` в SQLite, настройка `readonly=1` в ClickHouse,
@@ -45,7 +59,7 @@ jmdb connect "postgresql://user:pass@host:5432/shop" --as prod --readonly
 не помогают. Отказ выглядит так и выходит кодом 12:
 
 ```text
-error:sql_error|connection "prod" is read-only by configuration in "/home/u/.config/jmdb/connections.json"
+error:sql_error|connection "prod" is read-only by configuration in "/home/u/.config/jmdb/config.toml"
   > ERROR: cannot execute INSERT in a read-only transaction (SQLSTATE 25006)
 ```
 

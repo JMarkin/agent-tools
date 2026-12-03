@@ -32,7 +32,7 @@ func assertRefusal(t *testing.T, stderr string) {
 	if !refusalLine.MatchString(lines[0]) {
 		t.Errorf("first line = %q, want match for %v", lines[0], refusalLine)
 	}
-	want := `connection "prod" is read-only by configuration in ".jmdb/connections.json"`
+	want := `connection "prod" is read-only by configuration in ".jmdb/config.toml"`
 	if !strings.Contains(lines[0], want) {
 		t.Errorf("first line = %q, want it to contain %q", lines[0], want)
 	}

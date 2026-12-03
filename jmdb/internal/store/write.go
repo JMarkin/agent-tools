@@ -1,10 +1,11 @@
 package store
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/pelletier/go-toml/v2"
 
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
@@ -30,10 +31,10 @@ func CreateNew(path, alias, rawURL, drv string) (bool, error) {
 	if !keepPassword {
 		rawURL = WithoutPassword(rawURL)
 	}
-	body, err := json.MarshalIndent(contents{
+	body, err := toml.Marshal(contents{
 		Connections: map[string]Conn{alias: {URL: rawURL, Driver: drv}},
 		Active:      &alias,
-	}, "", "  ")
+	})
 	if err != nil {
 		cleanup(dir, createdDir, createdIgnore)
 		return false, err

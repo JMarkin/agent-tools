@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,20 +14,9 @@ import (
 func readOnlyStore(t *testing.T, path string) {
 	t.Helper()
 	setup(t)
-	data, err := json.Marshal(map[string]any{
-		"connections": map[string]any{
-			"ro": map[string]any{
-				"url":      "sqlite://" + filepath.ToSlash(path),
-				"driver":   "sqlite",
-				"readonly": true,
-			},
-		},
-		"active": "ro",
-	})
-	if err != nil {
-		t.Fatalf("marshal store: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(".jmdb", "connections.json"), data, 0o600); err != nil {
+	body := "active = \"ro\"\n\n[connections.ro]\nurl = \"sqlite://" + filepath.ToSlash(path) +
+		"\"\ndriver = \"sqlite\"\nreadonly = true\n"
+	if err := os.WriteFile(filepath.Join(".jmdb", "config.toml"), []byte(body), 0o600); err != nil {
 		t.Fatalf("write store: %v", err)
 	}
 }

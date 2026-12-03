@@ -1,20 +1,29 @@
-// Package store keeps the saved connections in a connections.json file.
+// Package store keeps the saved connections in a config.toml file.
 package store
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
-const fileName = "connections.json"
+const fileName = "config.toml"
+
+// legacyFile is the name this version refuses to read; the constant is the only place
+// the old name survives.
+const legacyFile = "connections.json"
+
+// ErrLegacyStore marks a previous-format store this version refuses to read.
+var ErrLegacyStore = errors.New("previous-format store")
 
 // EnvPath overrides the store location.
 const EnvPath = "JMDB_CONFIG"
@@ -44,7 +53,44 @@ func SetPath(path string) { explicit = path }
 
 // Locate resolves the store file without reading it. Only an explicit path or one
 // in the XDG or home directory is trusted to receive env and keychain passwords.
-func Locate() (libconfig.Location, error) { return libconfig.Locate(Tool, explicit) }
+// A store left in the previous format is a refusal, never a silent empty store.
+func Locate() (libconfig.Location, error) {
+	location, err := libconfig.Locate(Tool, explicit)
+	if err != nil {
+		return location, err
+	}
+	return location, legacyProbe(location)
+}
+
+// legacyProbe reports a previous-format store that would otherwise read as "no
+// connections": an explicit path is refused by name only, and discovery is probed only
+// when no new-format store resolved, so a working store wins over a leftover file.
+func legacyProbe(location libconfig.Location) error {
+	if location.Explicit {
+		if !location.Missing && filepath.Base(location.Path) == legacyFile {
+			return legacyRefusal(location.Path)
+		}
+		return nil
+	}
+	if !location.Missing {
+		return nil
+	}
+	probe := Tool
+	probe.File = legacyFile
+	probe.Env = "" // --config must not leak in as the probe's explicit path
+	older, err := libconfig.Locate(probe, "")
+	if err != nil || older.Missing {
+		return err
+	}
+	return legacyRefusal(older.Path)
+}
+
+// legacyRefusal names the file and the conversion. Moving it aside comes first because
+// the refusal blocks the very command that re-adds an alias.
+func legacyRefusal(path string) error {
+	return fmt.Errorf(`%w %s; move it aside, then re-add each alias with "jmdb connect <url> --as <alias>" `+
+		`(add --readonly to keep a read-only entry), then delete it`, ErrLegacyStore, path)
+}
 
 // Path returns the store path: the first candidate that exists, else the project
 // one so a new checkout stays local.
@@ -59,11 +105,11 @@ func Path() string {
 // PasswordEnv is the variable holding alias's password for a trusted config.
 func PasswordEnv(alias string) string { return libconfig.EnvName(Tool, alias, "PASSWORD") }
 
-// Conn is one saved connection as it appears in JSON.
+// Conn is one saved connection as it appears in the TOML document.
 type Conn struct {
-	URL      string `json:"url"`
-	Driver   string `json:"driver"`
-	ReadOnly bool   `json:"readonly,omitempty"`
+	URL      string `toml:"url"`
+	Driver   string `toml:"driver"`
+	ReadOnly bool   `toml:"readonly,omitempty"`
 }
 
 // Info is the resolved active connection.
@@ -76,8 +122,8 @@ type Info struct {
 }
 
 type contents struct {
-	Connections map[string]Conn `json:"connections"`
-	Active      *string         `json:"active"`
+	Connections map[string]Conn `toml:"connections"`
+	Active      *string         `toml:"active"`
 }
 
 // Save stores a connection and makes it active.
@@ -222,16 +268,20 @@ func WithoutPassword(rawURL string) string { return driver.WithoutPassword(rawUR
 
 func load() (*contents, error) {
 	data := &contents{Connections: map[string]Conn{}}
-	path := Path()
-	raw, err := os.ReadFile(path) // #nosec G304 -- path comes from the user's flag, env or home.
+	// Locate, not Path: Path swallows a refusal and would read as "no connections".
+	location, err := Locate()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(location.Path) // #nosec G304 -- path comes from the user's flag, env or home.
 	if errors.Is(err, os.ErrNotExist) {
 		return data, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(raw, data); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+	if err := toml.Unmarshal(raw, data); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", location.Path, err)
 	}
 	if data.Connections == nil {
 		data.Connections = map[string]Conn{}
@@ -241,12 +291,47 @@ func load() (*contents, error) {
 
 func write(data *contents) error {
 	path := Path()
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	raw, err := json.MarshalIndent(data, "", "  ")
+	raw, err := toml.Marshal(data)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o600)
+	// The ignore entry goes first: a store the operator cannot find is worse than a file that
+	// outlived a failed write.
+	if dir == Tool.Project {
+		if err := ensureIgnoreEntry(dir, libconfig.TempNameShape(path)); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensureIgnoreEntry keeps a project store and its temp names out of git: a converted
+// checkout can arrive with an ignore file that lists only the old name.
+func ensureIgnoreEntry(dir, glob string) error {
+	created, err := libconfig.EnsureIgnoreFile(dir, glob)
+	if err != nil || created {
+		return err
+	}
+	path := filepath.Join(dir, ".gitignore")
+	raw, err := os.ReadFile(path) // #nosec G304 -- dir is the store's own directory.
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(line) == glob {
+			return nil
+		}
+	}
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		raw = append(raw, '\n')
+	}
+	// #nosec G703 -- the ignore file sits beside the store, whose directory we already own.
+	return os.WriteFile(path, append(raw, glob+"\n"...), 0o600)
 }

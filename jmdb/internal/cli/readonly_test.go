@@ -24,7 +24,7 @@ func readOnlyInfo() store.Info {
 		Alias:      "prod",
 		Driver:     "postgres",
 		ReadOnly:   true,
-		ConfigPath: "/home/u/.config/jmdb/connections.json",
+		ConfigPath: "/home/u/.config/jmdb/config.toml",
 	}
 }
 
@@ -46,7 +46,7 @@ func TestReadOnlyRefusalRendersContract(t *testing.T) {
 	if want := "error:sql_error|"; !strings.HasPrefix(rendered, want) {
 		t.Errorf("rendered = %q, want prefix %q", rendered, want)
 	}
-	wantFirst := `connection "prod" is read-only by configuration in "/home/u/.config/jmdb/connections.json"`
+	wantFirst := `connection "prod" is read-only by configuration in "/home/u/.config/jmdb/config.toml"`
 	lines := strings.Split(rendered, "\n")
 	if len(lines) != 2 {
 		t.Fatalf("rendered = %q, want 2 lines", rendered)

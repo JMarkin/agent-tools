@@ -40,7 +40,7 @@ func fakeGit(t *testing.T, state libconfig.GitState) {
 // storeBody reads the written connections file.
 func storeBody(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(".jmdb", "connections.json"))
+	raw, err := os.ReadFile(filepath.Join(".jmdb", "config.toml"))
 	if err != nil {
 		t.Fatalf("read store: %v", err)
 	}
@@ -61,10 +61,10 @@ func TestBootstrapWritesAndContinues(t *testing.T) {
 	if want := "boot|sqlite|" + url + "\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if !strings.Contains(stderr, "wrote .jmdb/connections.json") {
+	if !strings.Contains(stderr, "wrote .jmdb/config.toml") {
 		t.Errorf("stderr = %q, want the written path", stderr)
 	}
-	if body := storeBody(t); !strings.Contains(body, `"active": "boot"`) {
+	if body := storeBody(t); !strings.Contains(body, `active = 'boot'`) {
 		t.Errorf("store = %s, want the typed alias active", body)
 	}
 }
@@ -84,7 +84,7 @@ func TestBootstrapCancelled(t *testing.T) {
 	if !strings.Contains(stderr, "setup canceled") {
 		t.Errorf("stderr = %q, want the cancel line", stderr)
 	}
-	if _, err := os.Stat(filepath.Join(".jmdb", "connections.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(".jmdb", "config.toml")); !os.IsNotExist(err) {
 		t.Errorf("stat store = %v, want it absent", err)
 	}
 }
@@ -141,7 +141,7 @@ func TestBootstrapKeepsPasswordOutsideRepo(t *testing.T) {
 func TestConfigFlagSelectsStore(t *testing.T) {
 	setup(t)
 	url := sqliteURL(t, "flag.db")
-	path := filepath.Join(t.TempDir(), "custom.json")
+	path := filepath.Join(t.TempDir(), "custom.toml")
 
 	if _, stderr, code := run(t, "connect", url, "--as", "flagged", "--config", path); code != 0 {
 		t.Fatalf("connect --config: code = %d, stderr = %q", code, stderr)
@@ -149,7 +149,7 @@ func TestConfigFlagSelectsStore(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("stat %s: %v", path, err)
 	}
-	if _, err := os.Stat(filepath.Join(".jmdb", "connections.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(".jmdb", "config.toml")); !os.IsNotExist(err) {
 		t.Errorf("project store written despite --config: %v", err)
 	}
 
@@ -161,7 +161,7 @@ func TestConfigFlagSelectsStore(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 
-	absent := filepath.Join(t.TempDir(), "absent.json")
+	absent := filepath.Join(t.TempDir(), "absent.toml")
 	_, stderr, code = run(t, "status", "--config", absent)
 	if code != 3 {
 		t.Fatalf("status --config absent: code = %d, want 3", code)
@@ -180,7 +180,7 @@ func TestConfigFlagSelectsStore(t *testing.T) {
 func TestJMDBConfigEnvSelectsStore(t *testing.T) {
 	setup(t)
 	url := sqliteURL(t, "env.db")
-	path := filepath.Join(t.TempDir(), "env.json")
+	path := filepath.Join(t.TempDir(), "env.toml")
 	t.Setenv("JMDB_CONFIG", path)
 
 	if _, stderr, code := run(t, "connect", url, "--as", "fromenv"); code != 0 {
