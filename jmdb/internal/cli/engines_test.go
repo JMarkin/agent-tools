@@ -131,6 +131,182 @@ func TestCLISQLite(t *testing.T) {
 	})
 }
 
+// connectAlias saves url under alias with extra flags; a failure invalidates the run.
+func connectAlias(t *testing.T, url, alias string, extra ...string) {
+	t.Helper()
+	args := append([]string{"connect", url, "--as", alias}, extra...)
+	if _, stderr, code := run(t, args...); code != 0 {
+		t.Fatalf("%v: exit %d, stderr %q", args, code, stderr)
+	}
+}
+
+// readCase is one command of the contract's read surface (cli-output.md §4) plus what
+// this engine may not answer.
+type readCase struct {
+	args       []string
+	mayBeEmpty bool // the engine has no such metadata: exit 0, but nothing printed
+	randomRows bool // sample draws random rows, so only the header is comparable
+}
+
+// readSurface runs the reads on the active alias and returns one stdout per case.
+func readSurface(t *testing.T, alias string, cases []readCase) []string {
+	t.Helper()
+	if _, stderr, code := run(t, "use", alias); code != 0 {
+		t.Fatalf("use %s: exit %d, stderr %q", alias, code, stderr)
+	}
+	outputs := make([]string, len(cases))
+	for i, c := range cases {
+		stdout, stderr, code := run(t, c.args...)
+		if code != 0 {
+			t.Fatalf("[%s] %v: exit %d, stderr %q", alias, c.args, code, stderr)
+		}
+		outputs[i] = stdout
+	}
+	return outputs
+}
+
+// readParity asserts the protected alias answers each read exactly as its writable twin
+// does (FR-007), and that a read the engine can answer is never empty.
+func readParity(t *testing.T, cases []readCase) {
+	t.Helper()
+	writable := readSurface(t, "rw", cases)
+	protected := readSurface(t, "ro", cases)
+	// Without this the comparison would pass on two writable aliases.
+	if stdout, stderr, code := run(t, "status"); code != 0 || !strings.Contains(stdout, "|readonly") {
+		t.Fatalf("status = %q (exit %d, stderr %q), want the protection reported", stdout, code, stderr)
+	}
+	for i, c := range cases {
+		got, want := protected[i], writable[i]
+		if !c.mayBeEmpty && strings.TrimSpace(want) == "" {
+			t.Errorf("%v: writable alias printed nothing, want output", c.args)
+		}
+		if c.randomRows {
+			got, want = firstLine(got), firstLine(want)
+		}
+		if got != want {
+			t.Errorf("%v: read-only printed %q, writable printed %q", c.args, got, want)
+		}
+	}
+}
+
+// firstLine is all a random sample keeps identical between two runs.
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	return line
+}
+
+// TestCLIReadOnlyParitySQLite reads the seeded shop file through a protected alias and
+// through a writable one: every read of cli-output.md §4 must agree (FR-007).
+func TestCLIReadOnlyParitySQLite(t *testing.T) {
+	url := "sqlite://" + filepath.ToSlash(engineURL(t, sqliteSeedEnv))
+	setup(t)
+	connectAlias(t, url, "rw")
+	connectAlias(t, url, "ro", "--readonly")
+
+	readParity(t, []readCase{
+		{args: []string{"tables"}},
+		{args: []string{"schema", "users"}},
+		{args: []string{"describe", "orders"}},
+		{args: []string{"indexes", "users"}},
+		{args: []string{"fks", "orders"}},
+		{args: []string{"count", "users"}},
+		{args: []string{"sample", "orders", "2"}, randomRows: true},
+		{args: []string{"explain", "SELECT id, name FROM users ORDER BY id"}},
+		{args: []string{"q", "SELECT id, name FROM users ORDER BY id", "-f", "json"}},
+	})
+}
+
+// TestCLIReadOnlyParityPostgres seeds two related tables, then compares every read on a
+// protected alias with the same read on a writable one (FR-007, FR-013).
+func TestCLIReadOnlyParityPostgres(t *testing.T) {
+	url := engineURL(t, "JMDB_TEST_PG_URL")
+	setup(t)
+	users, orders := uniqueTable("jmdb_par_users_"), uniqueTable("jmdb_par_orders_")
+	index := uniqueTable("jmdb_par_idx_")
+	connectAlias(t, url, "rw")
+	t.Cleanup(func() {
+		run(t, "use", "rw")
+		for _, table := range []string{orders, users} {
+			run(t, "exec", "DROP TABLE IF EXISTS \""+table+"\" CASCADE")
+		}
+	})
+
+	runSteps(t, []step{
+		{
+			name:    "create-users",
+			args:    []string{"exec", "CREATE TABLE " + users + " (id integer PRIMARY KEY, name text)"},
+			wantOut: "affected:0\n",
+		},
+		{
+			name:    "create-index",
+			args:    []string{"exec", "CREATE INDEX " + index + " ON " + users + " (name)"},
+			wantOut: "affected:0\n",
+		},
+		{
+			name:    "create-orders",
+			args:    []string{"exec", "CREATE TABLE " + orders + " (id integer PRIMARY KEY, user_id integer REFERENCES " + users + "(id))"},
+			wantOut: "affected:0\n",
+		},
+		{
+			name:    "insert",
+			args:    []string{"exec", "INSERT INTO " + users + " (id, name) VALUES (1, 'alice'), (2, 'bob')"},
+			wantOut: "affected:2\n",
+		},
+	})
+	connectAlias(t, url, "ro", "--readonly")
+
+	readParity(t, []readCase{
+		{args: []string{"tables"}},
+		{args: []string{"schema", users}},
+		{args: []string{"describe", users}},
+		{args: []string{"indexes", users}},
+		{args: []string{"fks", orders}},
+		{args: []string{"count", users}},
+		{args: []string{"sample", users, "2"}, randomRows: true},
+		{args: []string{"explain", "SELECT id, name FROM " + users + " ORDER BY id"}},
+		{args: []string{"q", "SELECT id, name FROM " + users + " ORDER BY id", "-f", "json"}},
+	})
+}
+
+// TestCLIReadOnlyParityClickHouse seeds one table with a skipping index, then compares
+// every read on a protected alias with the same read on a writable one (FR-007).
+func TestCLIReadOnlyParityClickHouse(t *testing.T) {
+	url := engineURL(t, "JMDB_TEST_CH_URL")
+	setup(t)
+	table := uniqueTable("jmdb_par_events_")
+	connectAlias(t, url, "rw")
+	t.Cleanup(func() {
+		run(t, "use", "rw")
+		run(t, "exec", "DROP TABLE IF EXISTS \""+table+"\"")
+	})
+
+	runSteps(t, []step{
+		{
+			name:    "create",
+			args:    []string{"exec", "CREATE TABLE " + table + " (id UInt64, name String, INDEX idx_name name TYPE bloom_filter GRANULARITY 1) ENGINE = MergeTree ORDER BY id"},
+			wantOut: "affected:0\n",
+		},
+		{
+			name:    "insert",
+			args:    []string{"exec", "INSERT INTO " + table + " (id, name) VALUES (1, 'alice'), (2, 'bob')"},
+			wantOut: "affected:0\n",
+		},
+	})
+	connectAlias(t, url, "ro", "--readonly")
+
+	readParity(t, []readCase{
+		{args: []string{"tables"}},
+		{args: []string{"schema", table}},
+		{args: []string{"describe", table}},
+		{args: []string{"indexes", table}},
+		{args: []string{"fks", table}, mayBeEmpty: true}, // ClickHouse has no foreign keys
+		{args: []string{"count", table}},
+		{args: []string{"sample", table, "2"}, randomRows: true},
+		{args: []string{"explain", "SELECT id, name FROM " + table + " ORDER BY id"}},
+		{args: []string{"q", "SELECT id, name FROM " + table + " ORDER BY id", "-f", "json"}},
+	})
+}
+
 // TestCLIClickHouseHTTPPort proves the CLI surfaces the native-protocol error.
 func TestCLIClickHouseHTTPPort(t *testing.T) {
 	setup(t)

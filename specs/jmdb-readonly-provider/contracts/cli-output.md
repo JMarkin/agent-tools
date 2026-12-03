@@ -74,7 +74,7 @@ codes (FR-007):
 ```text
 jmdb tables | schema <t> | describe <t> | indexes <t> | fks <t>
 jmdb q "SELECT …" [-f csv|tsv|json|jsonl] [--pretty] [--limit N] [--file -]
-jmdb sample <t> -n N
+jmdb sample <t> [n]
 jmdb count <t>
 jmdb explain "…"          # plan only, no execution
 jmdb audit | diff --from a --to b | erd

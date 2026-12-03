@@ -158,20 +158,20 @@ which resolution path is unprotected, and what the mode does not cover.
 
 ## Phase 5: Polish & Cross-Cutting
 
-- [ ] T025 [FR-007, FR-008, SC-004] Read-parity on a read-only connection, per engine: `tables`, `schema`,
+- [x] T025 [FR-007, FR-008, SC-004] Read-parity on a read-only connection, per engine: `tables`, `schema`,
       `describe`, `indexes`, `fks`, `count`, `sample`, `explain`, `q -f json` all succeed with unchanged
       output — `jmdb/internal/cli/engines_test.go` (env-gated, already the live CLI suite)
-- [ ] T026 [FR-012, FR-013] No-bypass and flag-preservation tests: no read-write override flag exists (grep
+- [x] T026 [FR-012, FR-013] No-bypass and flag-preservation tests: no read-write override flag exists (grep
       `allow-write|force-write` finds nothing), a re-`connect` without `--readonly` keeps the stored value, and
       `--readonly=false` clears it — `jmdb/internal/cli/meta_test.go`
-- [ ] T027 [Constitution II] Coverage ≥80 % for the two non-exempt changed packages:
+- [x] T027 [Constitution II] Coverage ≥80 % for the two non-exempt changed packages:
       `go test ./jmdb/internal/store/... ./jmdb/internal/driver/... -cover` (live suites skipped, so measure
       the file that is reachable offline), close gaps with unit tests —
       `jmdb/internal/store/store_test.go`, `jmdb/internal/driver/url_test.go`, `readonly_test.go`
-- [ ] T028 [Constitution VI] Quality gates green: `gofmt -l .`, `go vet ./...`, `golangci-lint run` (mind
+- [x] T028 [Constitution VI] Quality gates green: `gofmt -l .`, `go vet ./...`, `golangci-lint run` (mind
       `gocognit` 15 / `gocyclo` 10 / `funlen` 100), `make jmdb-test`, `make jmdb-integration`,
       `nix build .#jmdb` — record the results in the PR body
-- [ ] T029 [SC-002] Walk `quickstart.md` §1–§8 on a clean `JMDB_CONFIG` and fix whatever the walk contradicts
+- [x] T029 [SC-002] Walk `quickstart.md` §1–§8 on a clean `JMDB_CONFIG` and fix whatever the walk contradicts
       in `contracts/cli-output.md` or `contracts/config-schema.md`
 
 ---

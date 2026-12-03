@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -103,4 +105,82 @@ func TestStatusNeverMarksEnvConnection(t *testing.T) {
 	if fields := statusFields(t, stdout); len(fields) != 3 {
 		t.Errorf("fields = %v, want 3", fields)
 	}
+}
+
+// configBytes returns the saved store, so a test can pin what connect wrote.
+func configBytes(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(".jmdb", "connections.json"))
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	return string(data)
+}
+
+// TestNoBypassNoReadWriteFlags: a config-resolved connection has no flag that makes it
+// writable for one invocation (FR-013, cli-output.md §5).
+func TestNoBypassNoReadWriteFlags(t *testing.T) {
+	setup(t)
+	connectHelp := helpText(t, "connect")
+	if !strings.Contains(connectHelp, "--readonly") {
+		t.Errorf("connect help lacks --readonly, the check below would be vacuous:\n%s", connectHelp)
+	}
+	for _, forbidden := range []string{"allow-write", "force-write", "read-write"} {
+		if strings.Contains(connectHelp, forbidden) {
+			t.Errorf("connect help offers %q, want no read-write override:\n%s", forbidden, connectHelp)
+		}
+	}
+	if execHelp := helpText(t, "exec"); strings.Contains(execHelp, "readonly") {
+		t.Errorf("exec help offers a readonly flag, want none:\n%s", execHelp)
+	}
+}
+
+// helpText runs `<command> --help` and returns its stdout.
+func helpText(t *testing.T, command string) string {
+	t.Helper()
+	stdout, stderr, code := run(t, command, "--help")
+	if code != 0 {
+		t.Fatalf("%s --help: code %d, stderr %q", command, code, stderr)
+	}
+	return stdout
+}
+
+// TestPreserveReadOnlyOnReconnect: a plain re-connect keeps the stored protection, and
+// the explicit --readonly=false removes the key from the file (FR-012).
+func TestPreserveReadOnlyOnReconnect(t *testing.T) {
+	setup(t)
+	url := sqliteURL(t, "prod.db")
+	connectSeeded(t, url, "prod")
+	connectAlias(t, url, "prod", "--readonly")
+	if stored := configBytes(t); !strings.Contains(stored, `"readonly": true`) {
+		t.Fatalf("store after connect --readonly = %s, want \"readonly\": true", stored)
+	}
+
+	connectAlias(t, url, "prod")
+	if stored := configBytes(t); !strings.Contains(stored, `"readonly": true`) {
+		t.Errorf("store after a plain re-connect = %s, want the stored protection kept", stored)
+	}
+
+	connectAlias(t, url, "prod", "--readonly=false")
+	if stored := configBytes(t); strings.Contains(stored, "readonly") {
+		t.Errorf("store after --readonly=false = %s, want the key removed", stored)
+	}
+}
+
+// TestNoBypassEnvConnectionWritable: JMDB_URL picks a connection with no config entry, so
+// it carries no protection — documented behavior, not a bug (FR-011, cli-output.md §5).
+func TestNoBypassEnvConnectionWritable(t *testing.T) {
+	setup(t)
+	url := sqliteURL(t, "prod.db")
+	connectSeeded(t, url, "prod")
+	connectAlias(t, url, "prod", "--readonly")
+	t.Setenv("JMDB_URL", url)
+
+	runSteps(t, []step{
+		{
+			name:    "write-through-env-connection",
+			args:    []string{"exec", "INSERT INTO users VALUES (3, 'carol')"},
+			wantOut: "affected:1\n",
+		},
+	})
 }
