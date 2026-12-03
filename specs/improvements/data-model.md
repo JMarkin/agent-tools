@@ -37,7 +37,7 @@ Resolution for the requested message:
 
 1. If `conversation_id` is set, that id is the key — members are every cached message with the same `conversation_id`.
 2. Otherwise follow `in_reply_to` backwards: `in_reply_to` → the cached message whose `message_id` equals it, and repeat. The first `in_reply_to` that resolves to no cached message is the root anchor; members are every message whose walk reaches the same anchor, plus the anchor itself.
-3. The walk is depth-bounded (small fixed limit) and cycle-guarded, so a malformed header pair cannot loop.
+3. The walk is bounded by a visited set of cached ids, not by a fixed hop count: a chain of any length is followed whole, and a malformed pair pointing at each other terminates.
 4. A message with neither `conversation_id` nor `in_reply_to` is its own group, reported as `fallback:true`.
 5. A message with a `message_id` but no link to anything else still groups any cached replies addressed to it.
 
@@ -53,16 +53,17 @@ Migration 2 → 3:
 
 | step | operation |
 | --- | --- |
-| 1 | open the cache file with the writer's exclusive lock |
-| 2 | `PRAGMA user_version`/`meta.schema_version` reads 2 → begin transaction |
-| 3 | three `ALTER TABLE messages ADD COLUMN` statements, all nullable |
-| 4 | stamp version 3 in `meta` |
-| 5 | commit |
+| 1 | open the cache file with the cache's exclusive lock |
+| 2 | read the stored version: `0`/missing → today's rebuild policy, `3` → nothing, `>3` → error, file left intact, `1` or `2` → continue |
+| 3 | check the 14 base columns through `pragma_table_info('messages')`; a file without them is reported with the missing names and left untouched, never deleted |
+| 4 | begin one transaction: three `ALTER TABLE messages ADD COLUMN` statements |
+| 5 | stamp `schema_version=3` and `schema_upgraded=<from>->3` in `meta` |
+| 6 | commit |
 
-- `meta.schema_upgraded` records `2->3` on success. It is the only new persisted value: `resync_required` is still derived per answer (marker present and a member has none of the three ids), not stored.
+- `meta.schema_upgraded` records `1->3` or `2->3` on success. It is the only new persisted value: `resync_required` is still derived per answer (marker present and a member has none of the three ids), not stored.
 
-- Any failure rolls back and leaves version 2 intact; the next start retries.
-- A version lower than 2 keeps today's policy: rebuildable → rebuild. A version *newer* than 3 is never deleted — the tool reports an error and leaves the file untouched.
+- Any failure rolls back and leaves the previous version intact; the next start retries.
+- A version *newer* than 3 is never deleted — the tool reports an error and leaves the file untouched.
 - Migration runs on open, for every command, before the first query: the cache file is local state, so a read command may migrate it (the read-only rule in `jmmail/CONSTITUTION.md` binds server traffic, not the local file). If the exclusive lock cannot be taken, the command reports an error and leaves version 2 intact — it never queries a half-upgraded schema. A command that runs after a successful upgrade reports `resync_required` until the next sync fills the new columns.
 
 ## Not modelled

@@ -120,7 +120,7 @@ Approach: the cache moves to schema 3 with three nullable columns (`conversation
 | `jmmail/internal/cli/conversation.go:51-76` | `conversation()`: resolve, read threads, group, apply the cap, compute `omitted`/`fallback`/`resync_required` (FR-011, FR-014, FR-016) |
 | `jmmail/internal/cli/conversation.go:80-89` | `conversationLimit`: `0` → default 20, above 100 clamps (FR-016) |
 | `jmmail/internal/cli/conversation.go:93-115` | `conversationMembers` + `withConversationID`: provider id first, else connectivity (FR-011, FR-015) |
-| `jmmail/internal/cli/conversation.go:120-176` | `indexByMessageID`, `anchorOf`, `lowestShortID`, `anyUnlinked`: bounded, cycle-guarded walk with one stable anchor per chain (FR-014) |
+| `jmmail/internal/cli/conversation.go:120-176` | `indexByMessageID`, `anchorOf`, `lowestShortID`, `anyUnlinked`: visited-set walk with one stable anchor per chain (FR-014) |
 | `jmmail/internal/cli/conversation.go:191-261` | `renderConversation`, `summaryLine`, `summary`, `document`, `items`, `text`: text/json/jsonl shapes and the whole-line byte budget (FR-011, FR-016) |
 | `jmmail/internal/cli/root.go:63` | `conversation` registered |
 

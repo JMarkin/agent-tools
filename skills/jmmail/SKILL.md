@@ -123,7 +123,7 @@ conversation 3 members, omitted:0, fallback:false, resync_required:false
 message, so only it is shown. `resync_required:true` means the cache was upgraded
 from an older schema and a `jmmail sync` is needed to group older messages.
 
-Grouping: the Exchange conversation id when present, otherwise a bounded walk of
+Grouping: the Exchange conversation id when present, otherwise a visited-set walk of
 `In-Reply-To` against cached `Message-ID`s. A chain is returned whole whichever
 member you ask from. The command answers from the cache only — it never contacts
 the server, never marks mail read and needs no network.

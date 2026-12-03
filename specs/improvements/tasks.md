@@ -114,7 +114,7 @@ Repo root `/projects/jmarkin/wt/improvements`. Go module `git.jmarkin.ru/jmarkin
 - [x] T026 [P] [US3] Add `t:ConversationId` to the item shape and parse it in `jmmail/internal/mailbox/ews/soap.go` and `parse.go` (FR-015)
 - [x] T027 [P] [US3] Capture `MessageId`/`InReplyTo[0]` in `jmmail/internal/mailbox/imap/sync.go` (FR-015)
 - [x] T028 [US3] Carry the ids through `jmmail/internal/sync/sync.go` into the cache (FR-015)
-- [x] T029 [US3] Implement `conversation` with connectivity-based grouping (bounded, cycle-guarded `in_reply_to` walk), cap and `omitted`/`fallback`/`resync_required` in `jmmail/internal/cli/conversation.go` (FR-011, FR-014, FR-016)
+- [x] T029 [US3] Implement `conversation` with connectivity-based grouping (visited-set `in_reply_to` walk), cap and `omitted`/`fallback`/`resync_required` in `jmmail/internal/cli/conversation.go` (FR-011, FR-014, FR-016)
 - [x] T030 [US3] Register the command in `jmmail/internal/cli/root.go` and document it in `skills/jmmail/SKILL.md` (FR-030)
 
 **Checkpoint**: `contracts/jmmail-conversation.md` satisfied, cache data preserved.
