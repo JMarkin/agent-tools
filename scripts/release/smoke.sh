@@ -65,9 +65,10 @@ check_deps() {
 			esac
 			;;
 		windows)
-			case "$dep" in
+			# Go's internal linker writes kernel32.dll, mingw-w64 writes KERNEL32.dll.
+			case "$(printf '%s' "$dep" | tr '[:upper:]' '[:lower:]')" in
 			yara_x_capi.dll) ;;
-			KERNEL32.dll|USER32.dll|ADVAPI32.dll|WS2_32.dll|bcrypt.dll|ntdll.dll|SHELL32.dll|OLE32.dll|msvcrt.dll|ucrtbase.dll|api-ms-win-*|RPCRT4.dll|CRYPT32.dll|Secur32.dll|IPHLPAPI.dll|USERENV.dll|WINMM.dll) ;;
+			kernel32.dll|user32.dll|advapi32.dll|ws2_32.dll|bcrypt.dll|ntdll.dll|shell32.dll|ole32.dll|msvcrt.dll|ucrtbase.dll|api-ms-win-*|rpcrt4.dll|crypt32.dll|secur32.dll|iphlpapi.dll|userenv.dll|winmm.dll) ;;
 			*) fail "$name imports unsupported $dep" ;;
 			esac
 			;;
