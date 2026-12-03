@@ -6,10 +6,12 @@ let
 
   cfg = config.programs.jmdb;
 
-  connectionsJson = builtins.toJSON {
-    connections = builtins.mapAttrs (_: c: { inherit (c) url driver; }) cfg.connections;
-    active = cfg.active;
-  };
+  # TOML has no null, so one always-null key has to join the body conditionally.
+  storeBody =
+    {
+      connections = builtins.mapAttrs (_: c: { inherit (c) url driver; }) cfg.connections;
+    }
+    // lib.optionalAttrs (cfg.active != null) { active = cfg.active; };
 
   # The store is world-readable, so a password in the URL would leak to every user.
   urlLooksSecret =
@@ -63,10 +65,11 @@ in
       });
       default = { };
       description = ''
-        Connections written to `~/.jmdb/connections.json`. The file is a
-        read-only store symlink, so `jmdb connect` and `jmdb use` fail with
-        "read-only file system" while this option is set. Use a local `./.jmdb`
-        or drop the option when you need to save connections from the CLI.
+        Connections written to `~/.jmdb/config.toml` (TOML). The file is a
+        store symlink into the read-only Nix store, so `jmdb connect` and
+        `jmdb use` fail with "read-only file system" while this option is set.
+        Use a local `./.jmdb` or drop the option when you need to save
+        connections from the CLI.
       '';
     };
 
@@ -99,7 +102,7 @@ in
     };
 
     home.file = optionalAttrs (cfg.connections != { }) {
-      ".jmdb/connections.json".text = connectionsJson;
+      ".jmdb/config.toml".source = (pkgs.formats.toml { }).generate "config.toml" storeBody;
     };
   };
 }
