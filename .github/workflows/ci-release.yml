@@ -132,6 +132,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$RUNNER_OS" = "macOS" ] && ! command -v pkg-config >/dev/null; then
+            brew install pkg-config
+          fi
           # Only KEY=VALUE lines may reach $GITHUB_ENV; a stray line fails the job.
           if [ "$RUNNER_OS" = "Windows" ]; then
             scripts/release/yara-windows.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" \
@@ -139,9 +142,6 @@ jobs:
           else
             scripts/release/yara-unix.sh "$RUNNER_TEMP/yara" "$RUNNER_TEMP/yara/prefix" \
               | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' >>"$GITHUB_ENV"
-          fi
-          if [ "$RUNNER_OS" = "macOS" ] && ! command -v pkg-config >/dev/null; then
-            brew install pkg-config
           fi
 
       # The gate row runs tests, lint and the packaging path against the same

@@ -162,6 +162,6 @@ done
 body="$work/body.md"
 write_body "$body" "$version" "$dist" "${expected[@]}"
 gh api -X PATCH "repos/$repo/releases/$release_id" \
-	-f draft=false -f "body=$(cat "$body")" --jq .html_url
+	-F draft=false -f "body=$(cat "$body")" --jq .html_url
 
 echo "publish: done"

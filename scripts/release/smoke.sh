@@ -41,7 +41,7 @@ native_deps() {
 	case "$goos" in
 	linux) readelf -d "$bin" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' ;;
 	darwin) otool -L "$bin" | tail -n +2 | awk '{print $1}' ;;
-	windows) objdump -p "$bin" | sed -n 's/.*DLL Name: //p' ;;
+	windows) objdump -p "$(cygpath -w "$bin")" | sed -n 's/.*DLL Name: //p' ;;
 	esac
 }
 

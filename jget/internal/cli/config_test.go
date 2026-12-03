@@ -19,6 +19,10 @@ func inTempHome(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("JGET_MAX_STALE", "")
+	if err := os.Unsetenv("JGET_MAX_STALE"); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
@@ -51,8 +55,8 @@ func settingsFile(t *testing.T, path string, tokens int) string {
 	return path
 }
 
-// printConfig runs --print-config and returns the configuration and stderr.
-func printConfig(t *testing.T, args ...string) (cfg Config, stderr string) {
+// printConfig runs --print-config and returns the configuration.
+func printConfig(t *testing.T, args ...string) Config {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	if code := Main(append([]string{"--print-config"}, args...), &out, &errOut); code != int(errs.OK) {
@@ -62,7 +66,7 @@ func printConfig(t *testing.T, args ...string) (cfg Config, stderr string) {
 	if err := toml.Unmarshal(out.Bytes(), &c); err != nil {
 		t.Fatalf("print-config is not TOML: %v\n%s", err, out.String())
 	}
-	return c, errOut.String()
+	return c
 }
 
 func TestConfigSearchOrder(t *testing.T) {
@@ -75,30 +79,30 @@ func TestConfigSearchOrder(t *testing.T) {
 	xdg := settingsFile(t, filepath.Join(house, "config", Tool.Dir, Tool.File), 2)
 	home := settingsFile(t, filepath.Join(house, ".config", Tool.Dir, Tool.File), 1)
 
-	if c, _ := printConfig(t, "--config", named); c.MaxTokens != 5 {
+	if c := printConfig(t, "--config", named); c.MaxTokens != 5 {
 		t.Fatalf("max_tokens = %d, want 5 from --config", c.MaxTokens)
 	}
 	t.Setenv(Tool.Env, envPath)
-	if c, _ := printConfig(t, "--config", named); c.MaxTokens != 5 {
+	if c := printConfig(t, "--config", named); c.MaxTokens != 5 {
 		t.Fatalf("max_tokens = %d, want 5: the flag beats %s", c.MaxTokens, Tool.Env)
 	}
-	if c, _ := printConfig(t); c.MaxTokens != 4 {
+	if c := printConfig(t); c.MaxTokens != 4 {
 		t.Fatalf("max_tokens = %d, want 4 from %s", c.MaxTokens, Tool.Env)
 	}
 	t.Setenv(Tool.Env, "")
-	if c, _ := printConfig(t); c.MaxTokens != 3 {
+	if c := printConfig(t); c.MaxTokens != 3 {
 		t.Fatalf("max_tokens = %d, want 3 from %s", c.MaxTokens, project)
 	}
 	if err := os.Remove(project); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := printConfig(t); c.MaxTokens != 2 {
+	if c := printConfig(t); c.MaxTokens != 2 {
 		t.Fatalf("max_tokens = %d, want 2 from %s", c.MaxTokens, xdg)
 	}
 	if err := os.Remove(xdg); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := printConfig(t); c.MaxTokens != 1 {
+	if c := printConfig(t); c.MaxTokens != 1 {
 		t.Fatalf("max_tokens = %d, want 1 from %s", c.MaxTokens, home)
 	}
 }

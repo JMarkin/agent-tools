@@ -72,7 +72,7 @@ func Locate(t Tool, explicit string) (Location, error) {
 
 // usable reports whether path is an existing regular file.
 func usable(path string) (bool, error) {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) //nolint:gosec // Explicit config paths are supported.
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -122,34 +122,29 @@ func EnvName(t Tool, name, kind string) string {
 	if prefix == "" {
 		prefix = t.Dir
 	}
-	var b []byte
-	for _, r := range prefix {
-		switch {
-		case r >= 'a' && r <= 'z':
-			b = append(b, byte(r-'a'+'A'))
-		case (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
-			b = append(b, byte(r))
-		default:
-			b = append(b, '_')
-		}
-	}
+	b := appendName(nil, prefix)
 	b = append(b, '_')
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z':
-			b = append(b, byte(r-'a'+'A'))
-		case (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
-			b = append(b, byte(r))
-		default:
-			b = append(b, '_')
-		}
-	}
+	b = appendName(b, name)
 	b = append(b, '_')
 	for _, r := range kind {
 		if r >= 'a' && r <= 'z' {
 			r -= 'a' - 'A'
 		}
-		b = append(b, byte(r))
+		b = append(b, byte(r&255))
 	}
 	return string(b)
+}
+
+func appendName(b []byte, part string) []byte {
+	for _, r := range part {
+		switch {
+		case r >= 'a' && r <= 'z':
+			b = append(b, byte(r-'a'+'A'))
+		case (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
+			b = append(b, byte(r&255))
+		default:
+			b = append(b, '_')
+		}
+	}
+	return b
 }

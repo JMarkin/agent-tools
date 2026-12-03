@@ -24,7 +24,7 @@ unpacked="$work/unpacked"
 rm -rf "$unpacked"
 mkdir -p "$unpacked"
 if command -v 7z >/dev/null 2>&1; then
-	7z x -y "$work/$asset" "-o$(cygpath -w "$unpacked")" >/dev/null
+	7z x -y "$(cygpath -w "$work/$asset")" "-o$(cygpath -w "$unpacked")" >/dev/null
 else
 	unzip -q -o "$work/$asset" -d "$unpacked"
 fi
@@ -49,8 +49,8 @@ pick yara_x_capi.dll "$prefix/bin/yara_x_capi.dll"
 # library; dlltool rebuilds one from the published exports.
 mingw=${MINGW_PREFIX:-/c/msys64/ucrt64}
 "$mingw/bin/dlltool.exe" -m i386:x86-64 -D yara_x_capi.dll \
-	-d "$prefix/lib/yara_x_capi.def" \
-	-l "$prefix/lib/libyara_x_capi.dll.a"
+	-d "$(cygpath -w "$prefix/lib/yara_x_capi.def")" \
+	-l "$(cygpath -w "$prefix/lib/libyara_x_capi.a")"
 
 # pkgconf and gcc are native Windows binaries with no MSYS path translation, so
 # the paths they receive must be Windows ones.

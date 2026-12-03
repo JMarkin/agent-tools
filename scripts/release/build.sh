@@ -81,7 +81,7 @@ for tool in jmdb jmmail jconf jget; do
 		if command -v zip >/dev/null 2>&1; then
 			(cd "$work/stage" && zip -qr "$asset.zip" "$tool")
 		else
-			(cd "$work/stage" && 7z a -tzip -bso0 -bsp0 "$asset.zip" "$tool" >/dev/null)
+			(cd "$work/stage" && 7z a -tzip -bso0 -bsp0 "$(cygpath -w "$asset.zip")" "$tool" >/dev/null)
 		fi
 		;;
 	*)
