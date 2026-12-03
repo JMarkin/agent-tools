@@ -62,3 +62,4 @@ to write (S002).
 ## See also
 
 - [Lint gate](./lint-gate.md)
+- [Packaging recipe audit](./packaging-recipes.md) — the per-tool recipes this page does not mention were deleted as unreferenced
