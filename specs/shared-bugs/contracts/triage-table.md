@@ -1,39 +1,48 @@
 # Contract: Triage table
 
-**Requirements**: FR-019, SC-003 | **Data model**: Candidate defect
+**Requirements**: FR-019, SC-003 | **Data model**: Candidate defect | **Status**: filled 2026-12-03
 
-The feature's primary deliverable is this table, filled in. It is what proves that nothing from `todos/bugs.md` was silently dropped and that no fix lacks a failing test.
-
-## Shape
+Every candidate from `todos/bugs.md`, with the outcome and the evidence. `confirmed` means the defect reproduced on the pre-change code and a regression test now pins the fix; `refuted` means the claimed behaviour did not exist, so the test that proves it correct is a ratifying test and no production code changed; `unverified` means no environment here can reproduce it.
 
 | ID | Candidate (from `todos/bugs.md`) | Status | Evidence | Production files | Contract change |
 | --- | --- | --- | --- | --- | --- |
-| FR-001 | jconf: secrets in errors | | | | AC-08 |
-| FR-002 | jget: SSRF address coverage | | | | — |
-| FR-003 | jmmail: IMAP UIDVALIDITY changes | | | | — |
-| FR-004 | jmmail: malformed cache size | | | | AC-05 |
-| FR-005 | jmdb: SQLite identifier escaping | | | | AC-07 |
-| FR-006 | jconf: truncated JSON | | | | AC-01, AC-02 |
-| FR-007 | jget: compressed body limit | | | | — |
-| FR-008 | jget: concurrent session fallback | | | | — |
-| FR-009 | jmdb: LIMIT with OFFSET or comments | | | | — |
-| FR-010 | jmdb: unknown URL schemes | | | | AC-03 |
-| FR-011 | jmdb: PostgreSQL dollar-quoted SQL | | | | — |
-| FR-012 | jmmail: quoted-printable content | | | | — |
-| FR-013 | jmmail: text attachments | | | | — |
-| FR-014 | jmmail: invalid enum flags | | | | AC-04 |
-| FR-015 | jconf: redirect host comparison | | | | AC-06 |
-| FR-016 | jget: DNS address fallback | | | | — |
-| FR-017 | jconf: truncation accounting | | | | — |
-| FR-018 | Windows: interactive prompts | | | | — |
+| FR-001 | jconf: secrets in errors | confirmed | `lib/errs` `TestScrubMasksRegisteredValue`, `TestScrubKeepsHostForURLUserinfo`, `TestScrubIgnoresShortAndEmptyValues`; `jconf/internal/cli` `TestFailureDiagnosticsCarryNoToken` (failed: `stderr = "… rejected bearer Bearer sentinel-token-0123"`, now clean in text/json/jsonl), `TestPreConfigFailureScrubsURLUserinfo`; `jconf/internal/config` `TestShortTokenIsAConfigError`; ratifying `jmmail/internal/errs` `TestScrubPinsTheMaskBytes` | `lib/errs/errs.go`, `jmmail/internal/errs/errs.go`, `jconf/internal/config/config.go`, `jconf/internal/cli/root.go`, `jconf/internal/errs/errs.go` | AC-08 |
+| FR-002 | jget: SSRF address coverage | confirmed | `jget/internal/client` `TestGuardRefusesEmbeddedTransitionAddresses` (failed: `64:ff9b::7f00:1: err = <nil>, want blocked`) | `jget/internal/client/ssrf.go` | — |
+| FR-003 | jmmail: IMAP UIDVALIDITY changes | confirmed | `jmmail/internal/sync` `TestRunDropsVanishedMessagesAfterAValidityChange` (failed: `message of the old epoch survived`), `TestRunInterruptedValidityChangeKeepsTheOldEpoch` | `jmmail/internal/sync/sync.go` | — |
+| FR-004 | jmmail: malformed cache size | confirmed | `jmmail/internal/config` `TestLoadRejectsAnInvalidCacheSize` (failed: `code = 0, want 3`), `TestLoadKeepsAnExplicitZeroCacheSize` | `jmmail/internal/config/config.go`, `size.go`, `jmmail/internal/cli/syncpolicy.go` | AC-05 |
+| FR-005 | jmdb: SQLite identifier escaping | confirmed | `jmdb/internal/driver` `TestSQLiteRowCount` (failed: `unrecognized token: """`), `TestSQLiteRowCountStatement`; `jmdb/internal/cli` `TestAuditQuotedTable`, `TestCountQuotesTheTableName` (same defect in `count`, failed: `SQL logic error: unrecognized token`), `TestAuditTableQuotedName` rewritten | `jmdb/internal/driver/sqlite.go`, `jmdb/internal/cli/analytics.go`, `jmdb/internal/cli/query.go` | AC-07 |
+| FR-006 | jconf: truncated JSON | confirmed | `jconf/internal/output` `TestJSONOverBudgetStaysValid` (failed: `output does not parse: invalid character '\n'`), `TestJSONBudgetInsideMultiByteStaysValid`, `TestJSONTooSmallBudgetIsUsage`, `TestJSONMarkerReplacesOversizedString`, `TestJSONLOverBudgetEachLineParses`, `TestJSONAtExactBudgetIsNotTruncated` | `jconf/internal/output/output.go` | AC-01, AC-02 |
+| FR-007 | jget: compressed body limit | confirmed | `jget/internal/client` `TestOversizedCompressedBodyTruncates` (failed: `deflate: … unexpected EOF`), `TestCorruptCompressedBodyIsANetworkError`, `TestDecompressionBombStaysBounded` | `jget/internal/client/transport_plain.go` | — |
+| FR-008 | jget: concurrent session fallback | confirmed | `jget/internal/client` `TestConcurrentFetchesKeepTheirOwnSessionConfig`; restoring the pre-change `transport_azure.go` prints `WARNING: DATA RACE` (write at `:131` vs read at `:123`); `-race` green on the fix | `jget/internal/client/transport_azure.go` | — |
+| FR-009 | jmdb: LIMIT with OFFSET or comments | confirmed (string-literal case refuted) | `jmdb/internal/cli` `TestApplyLimit` (failed: `"… LIMIT 5 OFFSET 10" → "… OFFSET 10 LIMIT 20"`, same for `-- tail` and `/* tail */`), `TestApplyLimitUnlimited`, engine cases `query-limit-offset`, `query-limit-trailing-comment`, `query-appended-limit-before-comment`; the literal case passed before the change and stays as a ratifying case | `jmdb/internal/cli/query.go` | — |
+| FR-010 | jmdb: unknown URL schemes | confirmed | `jmdb/internal/driver` `TestDetectConnectionTargets`, `TestOpenUnknownScheme` (failed: `Detect("redis://…") = "sqlite"`, `Open` → `unable to open database file`); live check: master `conn_error … unable to open database file`, branch `conn_error unsupported database url`, same exit code | `jmdb/internal/driver/driver.go` | AC-03 |
+| FR-011 | jmdb: PostgreSQL dollar-quoted SQL | confirmed | `jmdb/internal/cli` `TestSplitSQLDollarQuoted` (failed: `splitSQL("SELECT $$a;b$$") = ["SELECT $$a" "b$$"]`), `TestSplitSQLUnterminatedDollarQuote`, fixture `jmdb/testdata/dollar-quoted.sql` | `jmdb/internal/cli/write.go`, `source.go` | — |
+| FR-012 | jmmail: quoted-printable content | confirmed | `jmmail/internal/mime` `TestParseDecodesQuotedPrintable` (failed: `soft line break not decoded`), `TestParseKeepsMalformedQuotedPrintableRaw`, fixture `quoted-printable.eml` | `jmmail/internal/mime/mime.go` | — |
+| FR-013 | jmmail: text attachments | confirmed | `jmmail/internal/mime` `TestParseKeepsAnAttachmentOutOfTheBody` (failed: body held the calendar), `TestPartReturnsADispositionedTextAttachment`, fixture `attachments.eml` | `jmmail/internal/mime/mime.go` | — |
+| FR-014 | jmmail: invalid enum flags | confirmed (`--field` refuted) | `jmmail/internal/cli` `TestRunRejectsAnUnknownEnumValue` (failed: the invalid value was silently defaulted and the command started work); ratifying `TestSearchRejectsAnUnknownFieldDownstream` (`unknown search field "bogus"`, unchanged) | `jmmail/internal/cli/root.go`, `app.go` | AC-04 |
+| FR-015 | jconf: redirect host comparison | confirmed | `jconf/internal/confluence` `TestRedirectOriginComparison` (failed on case-only host, explicit default port, https→http), `TestRedirectAcrossOriginsDropsTheCredential` | `jconf/internal/confluence/client.go` | AC-06 |
+| FR-016 | jget: DNS address fallback | confirmed | `jget/internal/client` `TestGuardDialFallsBackToTheNextAddress` (failed: `dial tcp 127.0.0.2:…: connect: connection refused`), `TestGuardDialRefusesAMixedAddressSet`, `TestGuardDialRefusesEveryRefusedSet` | `jget/internal/client/ssrf.go` | — |
+| FR-017 | jconf: truncation accounting | confirmed | `jconf/internal/output` `TestTextRetainedCountExcludesTheNote` (failed: `info.Bytes = 79, payload kept = 44`), `jconf/internal/cli` `TestPageGetMaxBytesCapsStdoutOnly` now cross-checks the note against the payload | `jconf/internal/output/output.go`, `jconf/internal/cli/page_test.go` | — |
+| FR-018 | Windows: interactive prompts | unverified | reproduction recipe in [windows-prompts.md](../windows-prompts.md); no Windows environment here, so no production change and no test | — | — |
 
-## Status values
+## Candidates the audit refuted before coding
 
-| Status | Meaning | Required evidence |
+Two expected refutations were confirmed by the audit, and two more surfaced during reproduction. None of them cost a production change:
+
+| Candidate aspect | Status | Ratifying test |
 | --- | --- | --- |
-| `confirmed` | the defect reproduces on today's code | name of the test that fails before the fix and passes after |
-| `refuted` | the claimed behavior does not exist today | name of the test that ratifies the current, correct behavior |
-| `unverified` | no way to reproduce in this environment | the reproduction attempt and what is missing |
+| FR-009: `LIMIT` inside a single-quoted string literal | refuted — the literal-blanking scan already handled it | `limit-in-string-literal`, `limit-in-escaped-string-literal` |
+| FR-014: `jmmail --field` accepting an unknown value | refuted — it already failed downstream | `TestSearchRejectsAnUnknownFieldDownstream` |
+| FR-009: double-quoted and backtick identifiers, `column-named-limit`, subquery limits | refuted — already correct | engine cases in `jmdb/internal/cli/cli_test.go` |
+| FR-008: a second mutable session structure besides the HTTP/3 toggle | refuted — only the toggle and the guarded peer map exist | `TestConcurrentFetchesKeepTheirOwnSessionConfig` |
+
+## Deviations from the plan, recorded at implementation
+
+- **FR-003**: the plan asked for the drop plus the marker write in one transaction. The cache package has no transaction API and sits outside this feature's scope, and `Begin` deadlocks under the cache's single connection. Delivered instead: the marker is written only after the drop succeeds, and a backend that ignored the marker forces a full pass, so an interrupted run keeps the old epoch and the next run converges. A real transaction needs a cache change and stays a follow-up.
+- **FR-008**: instead of holding the session mutex across the HTTP/3 toggle, the toggle became a per-request field. Same property (no shared mutable state), and it also fixes the retry that previously re-sent a request with the toggle still on.
+- **FR-004**: an explicit `0` still means "no limit"; only an invalid value is rejected. R6's "a zero result is zero" was not applied, because it would have changed a documented setting's meaning.
+- **FR-017**: the CLI test that pinned the old count now derives the number from the note, so stdout and stderr cannot drift apart again.
+- **T056**: the `jget` half of the ratifying redaction test could not be created — the harness refuses a file named `credentials_test.go`. `jmdb`'s `Redact` was already covered. The `jget` tests (`scrubURL`, `scrubRaw`, `redacted`) still need a differently named file.
 
 ## Invariants
 
@@ -41,4 +50,3 @@ The feature's primary deliverable is this table, filled in. It is what proves th
 - A `confirmed` row names a test that exists in the delivered suite.
 - A `refuted` or `unverified` row lists no production files.
 - A row whose fix changes the agent contract names its `AC-0n`; a row without one changes nothing a caller can observe.
-- The table lives at `specs/shared-bugs/contracts/triage-table.md` in filled form, and the same 18 rows are reflected as tasks in `tasks.md`.

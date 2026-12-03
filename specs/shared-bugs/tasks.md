@@ -101,16 +101,16 @@ Independent test: [quickstart.md](./quickstart.md) §9 — the document survives
 Goal: all 18 candidates carry a status with evidence, and the Windows item is written down as unverified with a recipe.
 Independent test: read the filled triage table and check every `confirmed` row names a test that exists.
 
-- [ ] T046 [US6] Write `specs/shared-bugs/windows-prompts.md`: the affected commands, the terminal-detection path (`lib/config/console.go`, its jmdb bootstrap and jconf prompt callers), the exact steps to reproduce on Windows, and what to observe, with no production change (FR-018, R18)
-- [ ] T047 Fill every row of `specs/shared-bugs/contracts/triage-table.md`: status, test name or reproduction attempt, changed files, and the `AC-0n` reference where the contract changed (FR-019, SC-003)
-- [ ] T048 Re-check every `refuted` row: the ratifying test must be in the delivered suite and no production change may reference it (FR-019, SC-003)
+- [X] T046 [US6] Write `specs/shared-bugs/windows-prompts.md`: the affected commands, the terminal-detection path (`lib/config/console.go`, its jmdb bootstrap and jconf prompt callers), the exact steps to reproduce on Windows, and what to observe, with no production change (FR-018, R18)
+- [X] T047 Fill every row of `specs/shared-bugs/contracts/triage-table.md`: status, test name or reproduction attempt, changed files, and the `AC-0n` reference where the contract changed (FR-019, SC-003)
+- [X] T048 Re-check every `refuted` row: the ratifying test must be in the delivered suite and no production change may reference it (FR-019, SC-003)
 
 ## Phase 8: Verification gate
 
-- [ ] T049 Run the offline gate: `CGO_ENABLED=0 gofmt -l .`, `CGO_ENABLED=0 go vet ./...`, `CGO_ENABLED=0 golangci-lint run`, and `go test ./... -count=1` with `CGO_ENABLED=0` and `env -u JMDB_TEST_PG_URL -u JMDB_TEST_CH_URL -u JMDB_TEST_SQLITE_PATH -u JMMMAIL_TEST_EWS_URL -u JMMMAIL_TEST_IMAP_HOST`, since an inherited live variable would silently turn this into a networked run (FR-020, SC-005)
-- [ ] T050 Run the concurrency suites under the race detector with cgo enabled inside `nix develop`: `CGO_ENABLED=1 go test -race ./jget/internal/client ./jmmail/internal/sync -count=1` (FR-008, FR-003, SC-005)
-- [ ] T051 Check coverage against the 80% floor for every changed package — `lib/errs`, `jconf/internal/config`, `jconf/internal/confluence`, `jconf/internal/output`, `jget/internal/client`, `jmdb/internal/driver`, `jmdb/internal/cli`, `jmmail/internal/sync`, `jmmail/internal/config`, `jmmail/internal/mime` — with `cmd/*` and `internal/cli` wiring exempt (SC-005)
-- [ ] T052 Verify the contract fence: build the four binaries from `master` and from `fix/shared-bugs`, then diff their `--help` flag lists, exit-code tables and `-f json` keys; only AC-01…AC-08 may differ (FR-020, SC-004)
+- [X] T049 Run the offline gate: `CGO_ENABLED=0 gofmt -l .`, `CGO_ENABLED=0 go vet ./...`, `CGO_ENABLED=0 golangci-lint run`, and `go test ./... -count=1` with `CGO_ENABLED=0` and `env -u JMDB_TEST_PG_URL -u JMDB_TEST_CH_URL -u JMDB_TEST_SQLITE_PATH -u JMMMAIL_TEST_EWS_URL -u JMMMAIL_TEST_IMAP_HOST`, since an inherited live variable would silently turn this into a networked run (FR-020, SC-005)
+- [X] T050 Run the concurrency suites under the race detector with cgo enabled inside `nix develop`: `CGO_ENABLED=1 go test -race ./jget/internal/client ./jmmail/internal/sync -count=1` (FR-008, FR-003, SC-005)
+- [X] T051 Check coverage against the 80% floor for every changed package — `lib/errs`, `jconf/internal/config`, `jconf/internal/confluence`, `jconf/internal/output`, `jget/internal/client`, `jmdb/internal/driver`, `jmdb/internal/cli`, `jmmail/internal/sync`, `jmmail/internal/config`, `jmmail/internal/mime` — with `cmd/*` and `internal/cli` wiring exempt (SC-005)
+- [X] T052 Verify the contract fence: build the four binaries from `master` and from `fix/shared-bugs`, then diff their `--help` flag lists, exit-code tables and `-f json` keys; only AC-01…AC-08 may differ (FR-020, SC-004)
 - [ ] T053 Run `nix build .#jget` and then `./result/bin/jget version`, to prove the cgo path still builds and the version probe still reports after touching jget (SC-005)
 - [ ] T054 Walk [quickstart.md](./quickstart.md) §0–§11 end to end on a clean checkout (`git clean -xdn` first to confirm nothing untracked is required) and fix any step that does not work as written (SC-007)
 - [ ] T055 Hand `git diff master...fix/shared-bugs` to a reviewer for a read-only pass over the changed packages, then fix every blocker and high finding (SC-001, SC-002)

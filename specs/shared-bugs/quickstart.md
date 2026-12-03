@@ -25,7 +25,7 @@ For each candidate, the failing test is written first and its failure recorded i
 
 ```bash
 # one candidate at a time, e.g. FR-005
-CGO_ENABLED=0 go test ./jmdb/internal/driver -run TestRowCountQuotedIdentifiers -count=1
+CGO_ENABLED=0 go test ./jmdb/internal/driver -run TestSQLiteRowCount -count=1
 ```
 
 ## 2 — Credential scrubbing (FR-001)
@@ -63,7 +63,7 @@ The race detector needs the same code the real binary runs, which for this packa
 ## 5 — SQL rewriting (FR-009, FR-011)
 
 ```bash
-CGO_ENABLED=0 go test ./jmdb/internal/cli -run 'Limit|Dollar|ExecFile' -count=1
+CGO_ENABLED=0 go test ./jmdb/internal/cli -run 'ApplyLimit|SplitSQL' -count=1
 ```
 
 Both are statement-capture tests: the SQL text that would be sent is asserted directly, so no engine is needed. A dollar-quoted script fixture lives in `jmdb/testdata/`.
@@ -95,7 +95,7 @@ The mailbox is a simulated server inside the test. The resync case: sync once, d
 ## 9 — Budgeted output (FR-006, FR-017)
 
 ```bash
-CGO_ENABLED=0 go test ./jconf/internal/output -run 'Truncate|Budget' -count=1
+CGO_ENABLED=0 go test ./jconf/internal/output -run 'JSON|RetainedCount' -count=1
 ```
 
 Manual check against any local oversized payload: the printed document must survive `jq .`:
