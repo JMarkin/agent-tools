@@ -61,15 +61,18 @@ func PasswordEnv(alias string) string { return libconfig.EnvName(Tool, alias, "P
 
 // Conn is one saved connection as it appears in JSON.
 type Conn struct {
-	URL    string `json:"url"`
-	Driver string `json:"driver"`
+	URL      string `json:"url"`
+	Driver   string `json:"driver"`
+	ReadOnly bool   `json:"readonly,omitempty"`
 }
 
 // Info is the resolved active connection.
 type Info struct {
-	Alias  string
-	URL    string
-	Driver string
+	Alias      string
+	URL        string
+	Driver     string
+	ReadOnly   bool
+	ConfigPath string
 }
 
 type contents struct {
@@ -79,11 +82,16 @@ type contents struct {
 
 // Save stores a connection and makes it active.
 func Save(alias, rawURL, drv string) error {
+	return SaveReadOnly(alias, rawURL, drv, false)
+}
+
+// SaveReadOnly stores a connection with its protection and makes it active.
+func SaveReadOnly(alias, rawURL, drv string, readOnly bool) error {
 	data, err := load()
 	if err != nil {
 		return err
 	}
-	data.Connections[alias] = Conn{URL: rawURL, Driver: drv}
+	data.Connections[alias] = Conn{URL: rawURL, Driver: drv, ReadOnly: readOnly}
 	data.Active = &alias
 	return write(data)
 }
@@ -120,6 +128,7 @@ func Active() (Info, bool, error) {
 		return Info{}, false, nil
 	}
 	info.URL = withPassword(info.Alias, info.URL, location.Trusted)
+	info.ConfigPath = location.Path
 	return info, true, nil
 }
 
@@ -161,7 +170,7 @@ func (c *contents) pick(alias *string) (Info, bool) {
 	if !ok {
 		return Info{}, false
 	}
-	return Info{Alias: *alias, URL: conn.URL, Driver: conn.Driver}, true
+	return Info{Alias: *alias, URL: conn.URL, Driver: conn.Driver, ReadOnly: conn.ReadOnly}, true
 }
 
 // withPassword attaches the password resolved from the environment or the

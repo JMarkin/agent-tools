@@ -82,13 +82,28 @@ func Detect(url string) string {
 	return "sqlite"
 }
 
-// poolLimiter is the per-driver hook OpenWithLimit uses; nothing else calls it.
+// Options carries the per-invocation settings Open applies before the connection
+// opens: the read-only policy and the pool cap.
+type Options struct {
+	ReadOnly bool
+	MaxConns int
+}
+
+// poolLimiter is the per-driver hook Open uses to cap the pool; nothing else calls it.
 type poolLimiter interface {
 	limitPool(maxConns int)
 }
 
-// Open connects a driver for url.
-func Open(url string) (Driver, error) {
+// policySetter is the per-driver hook Open uses to hand the read-only policy over
+// before Connect, so a driver never opens writable when it was asked for read-only.
+type policySetter interface {
+	setReadOnly(readOnly bool)
+}
+
+// Open connects a driver for url. opt.MaxConns >= 1 caps this instance's pool at that
+// many open and idle connections; a lower value keeps the database/sql defaults.
+// SQLite always ends at one connection once capped.
+func Open(url string, opt Options) (Driver, error) {
 	name := Detect(url)
 	if name == "" {
 		return nil, fmt.Errorf("unsupported database url: %q", Redact(url))
@@ -98,24 +113,19 @@ func Open(url string) (Driver, error) {
 		return nil, fmt.Errorf("driver not available: %s", name)
 	}
 	d := newDriver()
+	if policy, ok := d.(policySetter); ok {
+		policy.setReadOnly(opt.ReadOnly)
+	}
 	if err := d.Connect(url); err != nil {
 		return nil, err
 	}
-	return d, nil
-}
-
-// OpenWithLimit is Open with the pool of this instance capped at maxConns open and idle
-// connections. SQLite always ends at one connection; maxConns < 1 keeps the defaults.
-func OpenWithLimit(url string, maxConns int) (Driver, error) {
-	d, err := Open(url)
-	if err != nil {
-		return nil, err
+	if opt.MaxConns >= 1 {
+		limiter, ok := d.(poolLimiter)
+		if !ok {
+			closeQuietly(d)
+			return nil, fmt.Errorf("driver %s: no connection pool to limit", d.Name())
+		}
+		limiter.limitPool(opt.MaxConns)
 	}
-	limiter, ok := d.(poolLimiter)
-	if !ok {
-		closeQuietly(d)
-		return nil, fmt.Errorf("driver %s: no connection pool to limit", d.Name())
-	}
-	limiter.limitPool(maxConns)
 	return d, nil
 }

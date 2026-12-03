@@ -33,13 +33,13 @@ func auditSQLite(t *testing.T) *SQLiteDriver {
 		}
 	}
 
-	d, err := OpenWithLimit("sqlite://"+path, 4)
+	d, err := Open("sqlite://"+path, Options{MaxConns: 4})
 	if err != nil {
-		t.Fatalf("OpenWithLimit: %v", err)
+		t.Fatalf("Open: %v", err)
 	}
 	sqlite, ok := d.(*SQLiteDriver)
 	if !ok {
-		t.Fatalf("OpenWithLimit returned %T, want *SQLiteDriver", d)
+		t.Fatalf("Open returned %T, want *SQLiteDriver", d)
 	}
 	t.Cleanup(func() {
 		if err := sqlite.Close(); err != nil {

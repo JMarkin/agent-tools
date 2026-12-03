@@ -31,7 +31,7 @@ func isolateCompletionTest(t *testing.T) {
 func stubListTables(t *testing.T, fn func(url string) ([]string, error)) *atomic.Int64 {
 	t.Helper()
 	var calls atomic.Int64
-	listTables = func(url string) ([]string, error) {
+	listTables = func(url string, _ bool) ([]string, error) {
 		calls.Add(1)
 		return fn(url)
 	}
@@ -187,6 +187,29 @@ func TestCompleteTablesCorruptCacheIgnored(t *testing.T) {
 
 	if got := tableNames(); len(got) != 0 {
 		t.Errorf("tables = %v, want none", got)
+	}
+}
+
+// TestCompleteTablesForwardsReadOnly proves the lister opens the connection the way the
+// alias is configured: a protected connection must not be probed writable.
+func TestCompleteTablesForwardsReadOnly(t *testing.T) {
+	isolateCompletionTest(t)
+	const url = "postgres://127.0.0.1:1/prod"
+	if err := store.SaveReadOnly("prod", url, "postgres", true); err != nil {
+		t.Fatalf("save prod: %v", err)
+	}
+	var got bool
+	listTables = func(_ string, readOnly bool) ([]string, error) {
+		got = readOnly
+		return []string{"orders"}, nil
+	}
+	t.Cleanup(func() { listTables = openTables })
+
+	if tables := tableNames(); len(tables) != 1 {
+		t.Errorf("tables = %v, want [orders]", tables)
+	}
+	if !got {
+		t.Error("lister got readOnly = false, want true for a read-only alias")
 	}
 }
 

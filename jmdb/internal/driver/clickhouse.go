@@ -37,6 +37,7 @@ var chHTTPPorts = map[string]string{"8123": "9000", "8443": "9440"}
 type ClickHouseDriver struct {
 	db       *sql.DB
 	database string
+	readOnly bool
 }
 
 func (d *ClickHouseDriver) Name() string { return "clickhouse" }
@@ -63,7 +64,7 @@ func chBaseType(typ string) string {
 // ClickHouseOptions parses a clickhouse:// URL into clickhouse-go options; query
 // params secure, read_timeout, dial_timeout and compress are passed through.
 // The Go driver speaks native, so HTTP ports (8123/8443) error rather than guess.
-func ClickHouseOptions(raw string) (*clickhouse.Options, error) {
+func ClickHouseOptions(raw string, readOnly bool) (*clickhouse.Options, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("parse clickhouse url: %w", err)
@@ -94,11 +95,16 @@ func ClickHouseOptions(raw string) (*clickhouse.Options, error) {
 	// ClickHouse takes its client identity from the handshake products only, and
 	// assigning replaces whatever client_info_product the URL asked for.
 	opts.ClientInfo.Products = []struct{ Name, Version string }{{Name: appName()}}
+	// The server refuses writes at readonly=1; the driver's BeginTx is a no-op, so the
+	// setting sent at handshake is the only guard this engine offers.
+	if readOnly {
+		opts.Settings["readonly"] = "1"
+	}
 	return opts, nil
 }
 
 func (d *ClickHouseDriver) Connect(raw string) error {
-	opts, err := ClickHouseOptions(raw)
+	opts, err := ClickHouseOptions(raw, d.readOnly)
 	if err != nil {
 		return err
 	}
@@ -139,6 +145,8 @@ func (d *ClickHouseDriver) limitPool(maxConns int) {
 	d.db.SetMaxOpenConns(maxConns)
 	d.db.SetMaxIdleConns(maxConns)
 }
+
+func (d *ClickHouseDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
 
 func (d *ClickHouseDriver) Tables() ([]string, error) {
 	handle, err := d.conn()

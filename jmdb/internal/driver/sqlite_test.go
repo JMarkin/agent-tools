@@ -43,7 +43,7 @@ func createDB(t *testing.T) string {
 func openDriver(t *testing.T) driver.Driver {
 	t.Helper()
 	// The prefix form this CLI accepts is sqlite:// plus an absolute path.
-	d, err := driver.Open("sqlite://" + createDB(t))
+	d, err := driver.Open("sqlite://"+createDB(t), driver.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestSQLiteQuotedIdentifiers(t *testing.T) {
 		t.Fatalf("exec: %v", err)
 	}
 
-	d, err := driver.Open("sqlite://" + path)
+	d, err := driver.Open("sqlite://"+path, driver.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -228,7 +228,7 @@ func sqliteSeedPath(t *testing.T) string {
 // TestSQLiteSeed reads the same shop database the compose postgres holds, so it pins
 // the shipped fixture instead of another synthetic schema.
 func TestSQLiteSeed(t *testing.T) {
-	d, err := driver.Open("sqlite://" + filepath.ToSlash(sqliteSeedPath(t)))
+	d, err := driver.Open("sqlite://"+filepath.ToSlash(sqliteSeedPath(t)), driver.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestDetect(t *testing.T) {
 
 func TestOpenUnsupported(t *testing.T) {
 	for _, url := range []string{"mysql://user@host/db", "mssql://host/db", "/tmp/app.duckdb"} {
-		d, err := driver.Open(url)
+		d, err := driver.Open(url, driver.Options{})
 		if err == nil {
 			_ = d.Close()
 			t.Errorf("Open(%q) returned no error", url)

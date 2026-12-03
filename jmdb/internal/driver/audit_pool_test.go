@@ -26,9 +26,9 @@ func poolOf(t *testing.T, d Driver) *sql.DB {
 // openCapped opens url with a cap and closes the driver at cleanup.
 func openCapped(t *testing.T, url string, maxConns int) Driver {
 	t.Helper()
-	d, err := OpenWithLimit(url, maxConns)
+	d, err := Open(url, Options{MaxConns: maxConns})
 	if err != nil {
-		t.Fatalf("OpenWithLimit: %v", err)
+		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := d.Close(); err != nil {
@@ -54,7 +54,7 @@ func envURL(t *testing.T, key string) string {
 	return url
 }
 
-func TestOpenWithLimitSQLiteAlwaysOne(t *testing.T) {
+func TestOpenCappedSQLiteAlwaysOne(t *testing.T) {
 	urls := map[string]string{
 		"file":   sqliteURL(t, "capped.db"),
 		"memory": "sqlite://:memory:",
@@ -82,19 +82,19 @@ func TestOpenWithLimitSQLiteAlwaysOne(t *testing.T) {
 	}
 }
 
-// Non-positive limits leave PostgreSQL and ClickHouse on their database/sql defaults;
-// SQLite still ends at one, so a caller cannot uncap it by passing 0.
-func TestOpenWithLimitNonPositive(t *testing.T) {
+// Non-positive limits leave every engine on its database/sql defaults; the CLI never
+// sends one, so a zero value cannot silently uncap or rec-cap a pool.
+func TestOpenCappedNonPositive(t *testing.T) {
 	for _, limit := range []int{0, -1} {
 		d := openCapped(t, sqliteURL(t, "uncapped.db"), limit)
-		if got := poolOf(t, d).Stats().MaxOpenConnections; got != 1 {
-			t.Errorf("limit %d: MaxOpenConnections = %d, want 1", limit, got)
+		if got := poolOf(t, d).Stats().MaxOpenConnections; got != 0 {
+			t.Errorf("limit %d: MaxOpenConnections = %d, want the database/sql default", limit, got)
 		}
 	}
 }
 
 func TestOpenKeepsPoolDefaults(t *testing.T) {
-	d, err := Open(sqliteURL(t, "default.db"))
+	d, err := Open(sqliteURL(t, "default.db"), Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -108,23 +108,23 @@ func TestOpenKeepsPoolDefaults(t *testing.T) {
 	}
 }
 
-func TestOpenWithLimitUnsupportedURL(t *testing.T) {
+func TestOpenCappedUnsupportedURL(t *testing.T) {
 	for _, url := range []string{"mysql://localhost/db", "duckdb:///tmp/x.duckdb"} {
-		d, err := OpenWithLimit(url, 4)
+		d, err := Open(url, Options{MaxConns: 4})
 		if err == nil || d != nil {
-			t.Errorf("OpenWithLimit(%q) = %v, %v, want a nil driver and an error", url, d, err)
+			t.Errorf("Open(%q) = %v, %v, want a nil driver and an error", url, d, err)
 		}
 	}
 }
 
-// limitPool before Connect must not panic: OpenWithLimit can fail after the driver exists.
+// limitPool before Connect must not panic: Open can fail after the driver exists.
 func TestLimitPoolDisconnected(t *testing.T) {
 	(&SQLiteDriver{}).limitPool(4)
 	(&PostgresDriver{}).limitPool(4)
 	(&ClickHouseDriver{}).limitPool(4)
 }
 
-func TestOpenWithLimitPostgres(t *testing.T) {
+func TestOpenCappedPostgres(t *testing.T) {
 	url := envURL(t, "JMDB_TEST_PG_URL")
 	d := openCapped(t, url, 4)
 	if got := poolOf(t, d).Stats().MaxOpenConnections; got != 4 {
@@ -138,9 +138,9 @@ func TestOpenWithLimitPostgres(t *testing.T) {
 	}
 }
 
-func TestOpenWithLimitPostgresDefault(t *testing.T) {
+func TestOpenCappedPostgresDefault(t *testing.T) {
 	url := envURL(t, "JMDB_TEST_PG_URL")
-	d, err := Open(url)
+	d, err := Open(url, Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestOpenWithLimitPostgresDefault(t *testing.T) {
 	}
 }
 
-func TestOpenWithLimitClickHouse(t *testing.T) {
+func TestOpenCappedClickHouse(t *testing.T) {
 	url := envURL(t, "JMDB_TEST_CH_URL")
 	d := openCapped(t, url, 4)
 	if got := poolOf(t, d).Stats().MaxOpenConnections; got != 4 {

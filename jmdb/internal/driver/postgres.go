@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -48,7 +49,8 @@ const (
 
 // PostgresDriver talks to PostgreSQL through database/sql and pgx's stdlib adapter.
 type PostgresDriver struct {
-	db *sql.DB
+	db       *sql.DB
+	readOnly bool
 }
 
 func (d *PostgresDriver) Name() string { return "postgres" }
@@ -109,6 +111,27 @@ func (d *PostgresDriver) limitPool(maxConns int) {
 	d.db.SetMaxIdleConns(maxConns)
 }
 
+func (d *PostgresDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
+
+// stmtHandle returns the handle one statement runs on plus its release: a read-only
+// transaction under the policy, the pool otherwise. The transaction is always rolled
+// back, never committed, and a preceding SET cannot lift it the way a session GUC can.
+func (d *PostgresDriver) stmtHandle() (querier, func(), error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !d.readOnly {
+		return handle, func() {}, nil
+	}
+	tx, err := handle.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	return tx, func() { _ = tx.Rollback() }, nil
+}
+
+// Metadata (Tables, Columns, Indexes, ForeignKeys, RowCount) stays on the pool: it only reads.
 func (d *PostgresDriver) Tables() ([]string, error) {
 	handle, err := d.conn()
 	if err != nil {
@@ -220,10 +243,11 @@ func (d *PostgresDriver) RowCount(table string) (int64, error) {
 }
 
 func (d *PostgresDriver) Query(query string) (columns []string, rows [][]any, err error) {
-	handle, err := d.conn()
+	handle, release, err := d.stmtHandle()
 	if err != nil {
 		return nil, nil, err
 	}
+	defer release()
 	columns, rows, err = queryRows(handle, query)
 	if err != nil {
 		return nil, nil, err
@@ -241,10 +265,11 @@ func (d *PostgresDriver) Query(query string) (columns []string, rows [][]any, er
 }
 
 func (d *PostgresDriver) Exec(query string) (int64, error) {
-	handle, err := d.conn()
+	handle, release, err := d.stmtHandle()
 	if err != nil {
 		return 0, err
 	}
+	defer release()
 	result, err := handle.Exec(query)
 	if err != nil {
 		return 0, err
@@ -261,9 +286,10 @@ func (d *PostgresDriver) Sample(table string, n int) (columns []string, rows [][
 }
 
 func (d *PostgresDriver) Explain(query string) ([]string, error) {
-	handle, err := d.conn()
+	handle, release, err := d.stmtHandle()
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	return explainLines(handle, query)
 }

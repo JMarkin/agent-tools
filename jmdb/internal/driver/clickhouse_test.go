@@ -27,7 +27,7 @@ func chURL(t *testing.T) string {
 
 func TestClickHouse(t *testing.T) {
 	url := chURL(t)
-	d, err := driver.Open(url)
+	d, err := driver.Open(url, driver.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestClickHouse(t *testing.T) {
 
 // TestClickHouseURL pins the URL rules, including the HTTP port refusal, without a server.
 func TestClickHouseURL(t *testing.T) {
-	opts, err := driver.ClickHouseOptions("clickhouse://alice:s3cret@example.com/shop?secure=true")
+	opts, err := driver.ClickHouseOptions("clickhouse://alice:s3cret@example.com/shop?secure=true", false)
 	if err != nil {
 		t.Fatalf("ClickHouseOptions: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestClickHouseURL(t *testing.T) {
 		t.Errorf("Protocol = %q, want native", got)
 	}
 
-	opts, err = driver.ClickHouseOptions("clickhouse://example.com:9440?read_timeout=5s&dial_timeout=2s&compress=zstd")
+	opts, err = driver.ClickHouseOptions("clickhouse://example.com:9440?read_timeout=5s&dial_timeout=2s&compress=zstd", false)
 	if err != nil {
 		t.Fatalf("ClickHouseOptions with params: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestClickHouseURL(t *testing.T) {
 		{"clickhouse://example.com:8443/shop", "port 8443 is HTTP"},
 		{"https://example.com:8443/shop", `unsupported scheme "https"`},
 	} {
-		_, err := driver.ClickHouseOptions(test.url)
+		_, err := driver.ClickHouseOptions(test.url, false)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("ClickHouseOptions(%q) error = %v, want it to contain %q", test.url, err, test.want)
 		}

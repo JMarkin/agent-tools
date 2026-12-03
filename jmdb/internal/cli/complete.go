@@ -82,7 +82,7 @@ func tableNames() []string {
 	if present && time.Since(cached.FetchedAt) < tableTTL {
 		return cached.Tables
 	}
-	tables, err := fetchTables(info.URL)
+	tables, err := fetchTables(info.URL, info.ReadOnly)
 	if err != nil {
 		if present {
 			return cached.Tables
@@ -101,7 +101,7 @@ func urlDigest(url string) string {
 
 // fetchTables lists tables under a hard deadline; the buffered channel lets the worker
 // finish after a timeout instead of blocking on a receiver that is gone.
-func fetchTables(url string) ([]string, error) {
+func fetchTables(url string, readOnly bool) ([]string, error) {
 	type result struct {
 		tables []string
 		err    error
@@ -109,7 +109,7 @@ func fetchTables(url string) ([]string, error) {
 	done := make(chan result, 1)
 	lister := listTables // read once here so the worker never touches the seam variable
 	go func() {
-		tables, err := lister(url)
+		tables, err := lister(url, readOnly)
 		done <- result{tables: tables, err: err}
 	}()
 	select {
@@ -120,8 +120,8 @@ func fetchTables(url string) ([]string, error) {
 	}
 }
 
-func openTables(url string) ([]string, error) {
-	d, err := driver.Open(url)
+func openTables(url string, readOnly bool) ([]string, error) {
+	d, err := driver.Open(url, driver.Options{ReadOnly: readOnly})
 	if err != nil {
 		return nil, err
 	}

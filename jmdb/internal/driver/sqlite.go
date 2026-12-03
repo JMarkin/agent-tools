@@ -10,7 +10,8 @@ import (
 
 // SQLiteDriver talks to a SQLite file (or :memory:) through database/sql.
 type SQLiteDriver struct {
-	db *sql.DB
+	db       *sql.DB
+	readOnly bool
 }
 
 func (d *SQLiteDriver) Name() string { return "sqlite" }
@@ -23,13 +24,25 @@ func (d *SQLiteDriver) Quote(ident string) string {
 func (d *SQLiteDriver) TypeClass(typ string) string { return TypeClass(typ) }
 
 func (d *SQLiteDriver) Connect(url string) error {
-	handle, err := sql.Open("sqlite", SQLitePath(url))
+	dsn := SQLitePath(url)
+	if d.readOnly {
+		dsn = SQLiteReadOnlyDSN(url)
+	}
+	handle, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("open sqlite: %w", err)
 	}
 	if _, err := handle.Exec("PRAGMA foreign_keys = ON"); err != nil {
 		closeQuietly(handle)
 		return fmt.Errorf("enable sqlite foreign keys: %w", err)
+	}
+	// mode=ro is the barrier; query_only is the second one, so a write fails in the
+	// planner instead of at the file.
+	if d.readOnly {
+		if _, err := handle.Exec("PRAGMA query_only = ON"); err != nil {
+			closeQuietly(handle)
+			return fmt.Errorf("enable sqlite query_only: %w", err)
+		}
 	}
 	if d.db != nil {
 		closeQuietly(d.db)
@@ -63,6 +76,8 @@ func (d *SQLiteDriver) limitPool(int) {
 	d.db.SetMaxOpenConns(1)
 	d.db.SetMaxIdleConns(1)
 }
+
+func (d *SQLiteDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
 
 func (d *SQLiteDriver) Tables() ([]string, error) {
 	handle, err := d.conn()

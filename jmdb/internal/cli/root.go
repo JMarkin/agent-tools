@@ -123,7 +123,7 @@ func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) 
 	if !ok {
 		return dberr.NoConn()
 	}
-	d, err := driver.Open(info.URL)
+	d, err := driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly})
 	if err != nil {
 		return dberr.Conn(err)
 	}
@@ -132,7 +132,7 @@ func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) (err error) 
 			err = dberr.Conn(closeErr)
 		}
 	}()
-	return fn(d)
+	return readOnlyRefusal(info, d.Name(), fn(d))
 }
 
 // activeDriverLimited is activeDriver with this invocation's pool capped at limit.
@@ -144,7 +144,7 @@ func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) e
 	if !ok {
 		return dberr.NoConn()
 	}
-	d, err := driver.OpenWithLimit(info.URL, limit)
+	d, err := driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly, MaxConns: limit})
 	if err != nil {
 		return dberr.Conn(err)
 	}
@@ -153,7 +153,20 @@ func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) e
 			err = dberr.Conn(closeErr)
 		}
 	}()
-	return fn(d)
+	return readOnlyRefusal(info, d.Name(), fn(d))
+}
+
+// readOnlyRefusal renders a write the engine refused on a protected connection as the
+// contract's two-line sql_error; every other error passes through untouched.
+func readOnlyRefusal(info store.Info, engine string, err error) error {
+	if !info.ReadOnly || !driver.ReadOnlyViolation(engine, err) {
+		return err
+	}
+	// The two lines live in one message: a new dberr type would change the agent-facing
+	// prefix and exit code the contract pins.
+	msg := fmt.Sprintf("connection %q is read-only by configuration in %q\n  > %s",
+		info.Alias, info.ConfigPath, err.Error())
+	return &dberr.Error{Type: "sql_error", Msg: msg}
 }
 
 // emit writes one newline-terminated item.

@@ -43,7 +43,7 @@ func uniqueTables(t *testing.T, d driver.Driver) (users, orders string) {
 
 func TestPostgres(t *testing.T) {
 	url := pgURL(t)
-	d, err := driver.Open(url)
+	d, err := driver.Open(url, driver.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

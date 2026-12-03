@@ -370,7 +370,7 @@ func openSaved(alias string) (driver.Driver, error) {
 	if !ok {
 		return nil, dberr.NotFound(fmt.Sprintf("connection '%s' not found", alias))
 	}
-	d, err := driver.Open(conn.URL)
+	d, err := driver.Open(conn.URL, driver.Options{ReadOnly: conn.ReadOnly})
 	if err != nil {
 		return nil, dberr.Conn(err)
 	}

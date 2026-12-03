@@ -13,6 +13,7 @@ import (
 
 func newConnectCmd() *cobra.Command {
 	var alias string
+	var readOnly bool
 	cmd := &cobra.Command{
 		Use:               "connect <url>",
 		Short:             "Connect to a database",
@@ -20,7 +21,20 @@ func newConnectCmd() *cobra.Command {
 		ValidArgsFunction: completeNoFiles,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			url := args[0]
-			d, err := driver.Open(url)
+			if alias == "" {
+				alias = defaultAlias(url)
+			}
+			// A plain re-connect keeps the stored protection; --readonly=false clears it.
+			if !cmd.Flags().Changed("readonly") {
+				conn, ok, err := store.Lookup(alias)
+				if err != nil {
+					return err
+				}
+				readOnly = ok && conn.ReadOnly
+			}
+			// The probe opens under the policy it is about to save, so an unusable
+			// read-only URL (a SQLite file that does not exist) fails here, not later.
+			d, err := driver.Open(url, driver.Options{ReadOnly: readOnly})
 			if err != nil {
 				return dberr.Conn(err)
 			}
@@ -28,16 +42,14 @@ func newConnectCmd() *cobra.Command {
 			if err := d.Close(); err != nil {
 				return dberr.Conn(err)
 			}
-			if alias == "" {
-				alias = defaultAlias(url)
-			}
-			if err := store.Save(alias, url, name); err != nil {
+			if err := store.SaveReadOnly(alias, url, name, readOnly); err != nil {
 				return err
 			}
 			return emit(cmd, "connected:"+alias)
 		},
 	}
 	cmd.Flags().StringVar(&alias, "as", "", "Connection alias")
+	cmd.Flags().BoolVar(&readOnly, "readonly", false, "Open this connection read-only")
 	return cmd
 }
 

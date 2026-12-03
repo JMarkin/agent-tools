@@ -1,11 +1,15 @@
 package store_test
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
 // setup isolates HOME, the XDG config dir and the working directory; JMDB_URL,
@@ -26,6 +30,16 @@ func setup(t *testing.T) (home, cwd string) {
 		t.Fatalf("Getwd: %v", err)
 	}
 	return home, realCwd
+}
+
+// readStore returns the store file's raw bytes, so a test can see what was written.
+func readStore(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store %s: %v", path, err)
+	}
+	return raw
 }
 
 // seed writes a store file, creating its directory.
@@ -144,7 +158,12 @@ func TestSaveShapeAndActive(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Active() = ok:%v err:%v", ok, err)
 	}
-	if info != (store.Info{Alias: "dev", URL: "sqlite:///tmp/app.db", Driver: "sqlite"}) {
+	if info != (store.Info{
+		Alias:      "dev",
+		URL:        "sqlite:///tmp/app.db",
+		Driver:     "sqlite",
+		ConfigPath: filepath.Join(".jmdb", "connections.json"),
+	}) {
 		t.Errorf("Active() = %+v", info)
 	}
 
@@ -267,5 +286,211 @@ func TestRedact(t *testing.T) {
 func TestWithoutPassword(t *testing.T) {
 	if got, want := store.WithoutPassword("postgresql://user:s3cret@host/shop"), "postgresql://user@host/shop"; got != want {
 		t.Errorf("WithoutPassword() = %q, want %q", got, want)
+	}
+}
+
+// TestSaveReadOnlyRoundTrip: the flag reaches the file, the active connection and a
+// named lookup.
+func TestSaveReadOnlyRoundTrip(t *testing.T) {
+	_, cwd := setup(t)
+	path := filepath.Join(cwd, ".jmdb", "connections.json")
+
+	if err := store.SaveReadOnly("prod", "postgres://db/prod", "postgres", true); err != nil {
+		t.Fatalf("SaveReadOnly: %v", err)
+	}
+	if raw := readStore(t, path); !bytes.Contains(raw, []byte(`"readonly": true`)) {
+		t.Errorf("stored json = %s, want a readonly key", raw)
+	}
+
+	want := store.Info{
+		Alias:      "prod",
+		URL:        "postgres://db/prod",
+		Driver:     "postgres",
+		ReadOnly:   true,
+		ConfigPath: filepath.Join(".jmdb", "connections.json"),
+	}
+	info, ok, err := store.Active()
+	if err != nil || !ok {
+		t.Fatalf("Active() = ok:%v err:%v", ok, err)
+	}
+	if info != want {
+		t.Errorf("Active() = %+v, want %+v", info, want)
+	}
+
+	conn, ok, err := store.Lookup("prod")
+	if err != nil || !ok {
+		t.Fatalf("Lookup() = ok:%v err:%v", ok, err)
+	}
+	if !conn.ReadOnly {
+		t.Errorf("Lookup() ReadOnly = false, want true")
+	}
+}
+
+// TestSaveOmitsReadOnlyKey: a writable connection writes no readonly key at all.
+func TestSaveOmitsReadOnlyKey(t *testing.T) {
+	_, cwd := setup(t)
+	path := filepath.Join(cwd, ".jmdb", "connections.json")
+
+	if err := store.Save("dev", "sqlite:///tmp/app.db", "sqlite"); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if raw := readStore(t, path); bytes.Contains(raw, []byte("readonly")) {
+		t.Errorf("stored json = %s, want no readonly key", raw)
+	}
+
+	info, ok, err := store.Active()
+	if err != nil || !ok {
+		t.Fatalf("Active() = ok:%v err:%v", ok, err)
+	}
+	if info.ReadOnly {
+		t.Errorf("Active() ReadOnly = true, want false")
+	}
+	conn, ok, err := store.Lookup("dev")
+	if err != nil || !ok {
+		t.Fatalf("Lookup() = ok:%v err:%v", ok, err)
+	}
+	if conn.ReadOnly {
+		t.Errorf("Lookup() ReadOnly = true, want false")
+	}
+}
+
+// TestOldFileResavesWithoutKey: a file written before the flag existed loads as
+// writable and gains no key when it is saved again.
+func TestOldFileResavesWithoutKey(t *testing.T) {
+	home, _ := setup(t)
+	path := filepath.Join(home, ".config", "jmdb", "connections.json")
+	old := `{
+  "connections": {
+    "prod": {
+      "url": "postgres://db/prod",
+      "driver": "postgres"
+    }
+  },
+  "active": "prod"
+}`
+	seed(t, path, old)
+
+	info, ok, err := store.Active()
+	if err != nil || !ok {
+		t.Fatalf("Active() = ok:%v err:%v", ok, err)
+	}
+	if info.ReadOnly || info.ConfigPath != path {
+		t.Errorf("Active() = %+v, want writable with config path %q", info, path)
+	}
+
+	if err := store.Save("prod", "postgres://db/prod", "postgres"); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if raw := readStore(t, path); string(raw) != old {
+		t.Errorf("re-saved json\n got: %s\nwant: %s", raw, old)
+	}
+}
+
+// TestActiveEnvReadOnlyZero: JMDB_URL has no stored entry, so both fields are empty.
+func TestActiveEnvReadOnlyZero(t *testing.T) {
+	setup(t)
+	t.Setenv("JMDB_URL", "postgresql://user@host/shop")
+
+	info, ok, err := store.Active()
+	if err != nil || !ok {
+		t.Fatalf("Active() = ok:%v err:%v", ok, err)
+	}
+	if info.ReadOnly || info.ConfigPath != "" {
+		t.Errorf("Active() = %+v, want ReadOnly false and no config path", info)
+	}
+}
+
+// fakeGit answers the ignore probe without a work tree.
+func fakeGit(t *testing.T, state libconfig.GitState) {
+	t.Helper()
+	prev := libconfig.IgnoreState
+	libconfig.IgnoreState = func(string, string) libconfig.GitState { return state }
+	t.Cleanup(func() { libconfig.IgnoreState = prev })
+}
+
+// TestCreateNewKeepsIgnoredPassword: a store git ignores may hold the password, and
+// the ignore file covering the temp names comes with it.
+func TestCreateNewKeepsIgnoredPassword(t *testing.T) {
+	_, cwd := setup(t)
+	fakeGit(t, libconfig.GitState{Ignored: true, InRepo: true})
+	path := filepath.Join(cwd, ".jmdb", "connections.json")
+
+	keep, err := store.CreateNew(path, "prod", "postgres://user:s3cret@db/shop", "postgres")
+	if err != nil {
+		t.Fatalf("CreateNew: %v", err)
+	}
+	if !keep {
+		t.Errorf("CreateNew() kept password = false, want true")
+	}
+	if raw := string(readStore(t, path)); !strings.Contains(raw, "s3cret") {
+		t.Errorf("store = %s, want the password kept", raw)
+	}
+	if ignore := string(readStore(t, filepath.Join(cwd, ".jmdb", ".gitignore"))); ignore != "connections.json*\n" {
+		t.Errorf(".gitignore = %q, want the temp names ignored too", ignore)
+	}
+}
+
+// TestCreateNewStripsPasswordWhenNotIgnored: inside a work tree that does not ignore
+// the store, the password must not reach the file a commit would publish.
+func TestCreateNewStripsPasswordWhenNotIgnored(t *testing.T) {
+	_, cwd := setup(t)
+	fakeGit(t, libconfig.GitState{InRepo: true})
+	path := filepath.Join(cwd, ".jmdb", "connections.json")
+
+	keep, err := store.CreateNew(path, "prod", "postgres://user:s3cret@db/shop", "postgres")
+	if err != nil {
+		t.Fatalf("CreateNew: %v", err)
+	}
+	if keep {
+		t.Errorf("CreateNew() kept password = true, want false")
+	}
+	if raw := string(readStore(t, path)); strings.Contains(raw, "s3cret") {
+		t.Errorf("store = %s, want the password dropped", raw)
+	}
+}
+
+// TestCreateNewRefusesExistingStore keeps a failed bootstrap from replacing a store.
+func TestCreateNewRefusesExistingStore(t *testing.T) {
+	_, cwd := setup(t)
+	dir := filepath.Join(cwd, ".jmdb")
+	path := filepath.Join(dir, "connections.json")
+	seed(t, filepath.Join(dir, ".gitignore"), "connections.json*\n")
+	seed(t, path, `{"connections":{}}`)
+
+	if _, err := store.CreateNew(path, "prod", "postgres://db/prod", "postgres"); err == nil {
+		t.Fatal("CreateNew() over an existing store = nil error, want a refusal")
+	}
+	if raw := string(readStore(t, path)); raw != `{"connections":{}}` {
+		t.Errorf("store = %q, want it untouched", raw)
+	}
+}
+
+// TestCreateNewReportsBlockedDirectory: a parent that is a file fails before any write.
+func TestCreateNewReportsBlockedDirectory(t *testing.T) {
+	_, cwd := setup(t)
+	blocker := filepath.Join(cwd, "blocked")
+	seed(t, blocker, "not a directory")
+
+	if _, err := store.CreateNew(filepath.Join(blocker, "connections.json"), "prod", "postgres://db/prod", "postgres"); err == nil {
+		t.Fatal("CreateNew() under a regular file = nil error, want a failure")
+	}
+}
+
+// TestCreateNewReportsUnwritableDirectory leaves nothing behind when the ignore file
+// cannot be written.
+func TestCreateNewReportsUnwritableDirectory(t *testing.T) {
+	_, cwd := setup(t)
+	dir := filepath.Join(cwd, "readonly")
+	if err := os.Mkdir(dir, 0o500); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	path := filepath.Join(dir, "connections.json")
+
+	if _, err := store.CreateNew(path, "prod", "postgres://db/prod", "postgres"); err == nil {
+		t.Fatal("CreateNew() in an unwritable directory = nil error, want a failure")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat %s = %v, want no file written", path, err)
 	}
 }

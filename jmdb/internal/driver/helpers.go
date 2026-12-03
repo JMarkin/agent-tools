@@ -16,17 +16,24 @@ func quoteDouble(ident string) string {
 	return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
 }
 
+// querier is the handle a statement runs on: the pool itself or a read-only
+// transaction, which database/sql exposes through the same two methods.
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
 // queryRows runs query and returns column names plus rows of plain values:
 // []byte becomes string, nil stays nil, time.Time is left for the format layer.
-func queryRows(db *sql.DB, query string, args ...any) (columns []string, rows [][]any, err error) {
-	columns, _, result, err := queryRowsWithTypes(db, query, args...)
+func queryRows(q querier, query string, args ...any) (columns []string, rows [][]any, err error) {
+	columns, _, result, err := queryRowsWithTypes(q, query, args...)
 	return columns, result, err
 }
 
 // queryRowsWithTypes is queryRows plus the driver's column types, which ClickHouse
 // needs to recover the scale dropped from a Decimal.
-func queryRowsWithTypes(db *sql.DB, query string, args ...any) (columns []string, types []*sql.ColumnType, rows [][]any, err error) {
-	handle, err := db.Query(query, args...)
+func queryRowsWithTypes(q querier, query string, args ...any) (columns []string, types []*sql.ColumnType, rows [][]any, err error) {
+	handle, err := q.Query(query, args...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -84,8 +91,8 @@ func queryStrings(db *sql.DB, query string, args ...any) ([]string, error) {
 
 // explainLines renders "EXPLAIN <query>" rows as " | "-joined lines, the plan shape a
 // dialect falls back to when it has no custom format.
-func explainLines(db *sql.DB, query string) ([]string, error) {
-	_, rows, err := queryRows(db, "EXPLAIN "+query)
+func explainLines(q querier, query string) ([]string, error) {
+	_, rows, err := queryRows(q, "EXPLAIN "+query)
 	if err != nil {
 		return nil, err
 	}

@@ -36,7 +36,7 @@ func TestWithApplicationName(t *testing.T) {
 // TestClickHouseClientIdentity pins the handshake product, which is the only way
 // ClickHouse learns a client name.
 func TestClickHouseClientIdentity(t *testing.T) {
-	opts, err := ClickHouseOptions("clickhouse://alice:s3cret@example.com/shop?client_info_product=evil/1")
+	opts, err := ClickHouseOptions("clickhouse://alice:s3cret@example.com/shop?client_info_product=evil/1", false)
 	if err != nil {
 		t.Fatalf("ClickHouseOptions: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestPostgresApplicationNameLive(t *testing.T) {
 		sep = "&"
 	}
 	// The URL asks for its own name; ours must win.
-	d, err := Open(url + sep + "application_name=lost")
+	d, err := Open(url+sep+"application_name=lost", Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
