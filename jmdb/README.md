@@ -31,6 +31,30 @@ export JMDB_URL="postgresql://user:pass@host/db"   # без connect
 Коннекты хранятся в `.jmdb/connections.json`: сначала в текущем каталоге, иначе
 в `~/.jmdb`. `JMDB_CONFIG` указывает файл явно.
 
+### Только чтение
+
+```sh
+jmdb connect "postgresql://user:pass@host:5432/shop" --as prod --readonly
+```
+
+Флаг пишет `"readonly": true` в запись коннекта. Поле необязательное: без него коннект
+пишущий, повторный `connect` без флага сохраняет значение, `--readonly=false` его снимает,
+ручная правка файла работает так же. Запись отбивает сам движок — транзакция только на
+чтение в PostgreSQL, `mode=ro` и `query_only` в SQLite, настройка `readonly=1` в ClickHouse,
+так что `SET default_transaction_read_only = off`, `PRAGMA query_only=OFF` и `SET readonly = 0`
+не помогают. Отказ выглядит так и выходит кодом 12:
+
+```text
+error:sql_error|connection "prod" is read-only by configuration in "/home/u/.config/jmdb/connections.json"
+  > ERROR: cannot execute INSERT in a read-only transaction (SQLSTATE 25006)
+```
+
+`jmdb status` добавляет четвёртое поле `readonly` только такому коннекту; вывод пишущего
+не меняется. Два ограничения: на read-only PostgreSQL состояние сессии между запросами не
+сохраняется (`SET search_path = …; SELECT …` не сработает), а SQLite `ATTACH '<другой файл>'`
+открывает тот файл на запись. `JMDB_URL` задаёт коннект без записи в конфиге — он никогда не
+бывает read-only.
+
 ## Команды
 
 ```sh

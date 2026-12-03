@@ -123,16 +123,16 @@ refused gracefully yet.
 **Goal**: the refusal is unambiguous, and the agent-facing docs describe it and the env-connection caveat.
 **Independent test**: `quickstart.md` §1, §7 plus the contract test in T020.
 
-- [ ] T020 [US2] [FR-006, FR-014, SC-005] Contract test: a refused single-statement write exits 12 with
+- [x] T020 [US2] [FR-006, FR-014, SC-005] Contract test: a refused single-statement write exits 12 with
       exactly two stderr lines (`^error:sql_error\|connection ".*" is read-only by configuration in ".*"$`,
       then `^  > `) and empty stdout; a multi-statement run prints only the earlier statements' rows;
       `status`/`q`/`tables` output for a writable connection is byte-identical to the pre-feature format —
       `jmdb/internal/cli/readonly_contract_test.go` (new file)
-- [ ] T021 [P] [US2] [FR-005, FR-011, FR-014, SC-002] Document in the agent skill: the `readonly` field, the
+- [x] T021 [P] [US2] [FR-005, FR-011, FR-014, SC-002] Document in the agent skill: the `readonly` field, the
       `connect --readonly` flag, both refusal lines, the `status` field, that a `JMDB_URL` connection is never
       read-only, and the two stated limits (no session state on read-only Postgres, SQLite `ATTACH`) —
       `skills/jmdb/SKILL.md`
-- [ ] T022 [P] [US2] [SC-002] Document the `readonly` field in the user README (Russian) and add the wiki page
+- [x] T022 [P] [US2] [SC-002] Document the `readonly` field in the user README (Russian) and add the wiki page
       mirroring `wiki/jmmail/pages/read-only-guard.md` — `jmdb/README.md`,
       `wiki/jmdb/pages/read-only-guard.md`, `wiki/jmdb/INDEX.md`
 
@@ -146,10 +146,10 @@ which resolution path is unprotected, and what the mode does not cover.
 **Goal**: read-only state visible before a statement is sent.
 **Independent test**: `quickstart.md` §2.
 
-- [ ] T023 [US3] [FR-010, FR-011, SC-003] RED: `status` tests — a read-only alias prints four fields, a
+- [x] T023 [US3] [FR-010, FR-011, SC-003] RED: `status` tests — a read-only alias prints four fields, a
       writable alias prints exactly the current three, a `JMDB_URL` connection is never marked —
       `jmdb/internal/cli/meta_test.go` (new file)
-- [ ] T024 [US3] [FR-010] Append `|readonly` to `status` output only when the resolved connection is
+- [x] T024 [US3] [FR-010] Append `|readonly` to `status` output only when the resolved connection is
       read-only — `jmdb/internal/cli/meta.go`
 
 **Checkpoint**: all three stories deliverable independently.

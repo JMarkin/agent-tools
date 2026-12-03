@@ -8,3 +8,4 @@ page files, not here.
 
 - [Nix toolchain, package and modules](./pages/nix-toolchain.md) — devShell, package, Home Manager/NixOS/darwin modules, accepted consequences
 - [Lint gate](./pages/lint-gate.md) — strict template config, the code changes it forced
+- [Read-only connections](./pages/read-only-guard.md) — engine-enforced read-only per connection, refusal shape, stated limits

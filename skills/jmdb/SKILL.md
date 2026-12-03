@@ -41,12 +41,58 @@ without it, and the hint names `JMDB_<ALIAS>_PASSWORD` and the keychain. Without
 terminal the command fails with exit code 3 (`error:no_conn|no config at <path>`) and
 creates nothing.
 
+### Read-only connections
+
+`jmdb connect <url> [--as alias] [--readonly]` stores the entry with `"readonly": true`. The key is
+optional in `connections.json` — absent means writable. A plain re-`connect` keeps the stored value,
+`--readonly=false` clears it, and hand-editing the file works the same.
+
+Each engine's own guard enforces it, so no statement lifts it in the same run:
+
+- Postgres: every statement runs in a read-only transaction. A preceding
+  `SET default_transaction_read_only = off` does not help.
+- SQLite: opened as `file:…?mode=ro` plus `PRAGMA query_only`. `PRAGMA query_only=OFF` does not help,
+  and a read-only connection to a missing path fails instead of creating the file.
+- ClickHouse: connection setting `readonly=1`. `SET readonly = 0` fails with code 164.
+
+Reads are unaffected — same formats, same exit codes, and `tables`, `schema`, `describe`, `explain`,
+`audit`, `diff`, `erd` all work.
+
+A refused statement prints exactly two stderr lines and exits 12:
+
+```text
+error:sql_error|connection "prod" is read-only by configuration in "/home/u/.config/jmdb/connections.json"
+  > ERROR: cannot execute INSERT in a read-only transaction (SQLSTATE 25006)
+```
+
+The first line keeps the existing `sql_error` type and the second is the engine's own text verbatim.
+A syntax or permission error on a read-only connection keeps the usual single line.
+
+`status` appends a fourth field only for a protected connection; a writable connection's output is
+byte-identical to before:
+
+```text
+prod|postgres|postgresql://user:***@host:5432/db|readonly
+dev|sqlite|shop.db
+```
+
+`JMDB_URL` names a database with no config entry, so such a connection is **never** read-only. Nothing
+at runtime turns a config-resolved connection writable except `--readonly=false` or editing the file.
+
+Two stated limits:
+
+- Read-only Postgres keeps no session state between statements — `SET search_path = …; SELECT …`,
+  temporary tables and `SET TIME ZONE …` do not carry over. Use a writable connection for scripts that
+  depend on session state.
+- SQLite `ATTACH '<other file>'` opens that file writable: `mode=ro` covers only the file in the URL.
+
 ## Quick Start
 
 ```bash
 # Connect
 jmdb connect mydata.db
 jmdb connect "postgresql://user:pass@host:5432/db" --as prod
+jmdb connect "postgresql://user:pass@host:5432/db" --as prod-ro --readonly
 jmdb connect "clickhouse://user:pass@host:9000/db" --as analytics
 
 # Explore
@@ -188,9 +234,9 @@ Use `jmdb snap` as the first command on any new database — it gives full conte
 
 | Command | Output | Purpose |
 |---------|--------|---------|
-| `connect <url> [--as alias]` | `connected:<alias>` | Connect to database |
+| `connect <url> [--as alias] [--readonly]` | `connected:<alias>` | Connect to database |
 | `use <alias>` | `active:<alias>` | Switch connection |
-| `status` | `alias\|driver\|url` (password `***`) | Show active connection |
+| `status` | `alias\|driver\|url[\|readonly]` (password `***`) | Show active connection |
 | `tables` | one per line | List tables |
 | `schema [table]` | compact notation | Show structure |
 | `describe <table>` | key:value lines | Rows, indexes, FKs |
@@ -249,3 +295,5 @@ ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=tru
 - Using `exec` for SELECT — use `q` instead; `exec` returns only `affected:N`.
 - Splitting multi-word SQL without quotes — wrap SQL in double quotes: `jmdb q "SELECT * FROM users"`.
 - Passing ClickHouse the HTTP port `8123` instead of the native `9000`.
+- Assuming `--readonly` or `"readonly": true` protects a `JMDB_URL` connection — an env-selected
+  connection has no config entry and is writable.

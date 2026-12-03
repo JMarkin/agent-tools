@@ -95,7 +95,12 @@ func newStatusCmd() *cobra.Command {
 			if !ok {
 				return dberr.NoConn()
 			}
-			return emit(cmd, info.Alias+"|"+info.Driver+"|"+store.Redact(info.URL))
+			line := info.Alias + "|" + info.Driver + "|" + store.Redact(info.URL)
+			// Appended only when protected, so a writable line stays byte-identical.
+			if info.ReadOnly {
+				line += "|readonly"
+			}
+			return emit(cmd, line)
 		},
 	}
 }
