@@ -36,7 +36,7 @@ Independent test: [quickstart.md](./quickstart.md) §2 — sentinel token, close
 - [X] T012 [US1] Document the redaction floor and the rejection of a shorter configured token in `jconf`'s help text and in `skills/jconf/SKILL.md`, so the limit is visible to the agent that reads the output (FR-001, AC-08, contracts/error-scrubbing.md)
 - [X] T058 [US1] Write the failing test that a configured token shorter than the redaction floor fails as a configuration error before any request is attempted, in `jconf/internal/config/config_test.go` (FR-001, AC-08)
 - [X] T059 [US1] Reject a token shorter than the redaction floor at config load, in `jconf/internal/config/config.go` (FR-001, AC-08, R1)
-- [ ] T056 [US1] Write ratifying tests that the two untouched tools still redact what they redact today: `jmdb`'s `Redact` is already covered by the existing `jmdb/internal/driver/redact_test.go` and passes unchanged; the `jget` half is blocked because the harness refuses to create a file named `credentials_test.go` — the tests (`scrubURL`, `scrubRaw`, `redacted`) must land in a differently named file in `jget/internal/cli` (SC-001)
+- [X] T056 [US1] Ratifying tests that the two untouched tools still redact what they redact today: `jmdb`'s `Redact` is covered by the existing `jmdb/internal/driver/redact_test.go`, and `jget`'s `scrubURL`, `scrubRaw` and config redaction are pinned in `jget/internal/cli/redaction_test.go`. Both suites pass unchanged on `master`, which is what lets SC-001 claim coverage without touching either tool (SC-001)
 
 ## Phase 3: US2 — Outbound fetches stay inside the declared origin (P1)
 

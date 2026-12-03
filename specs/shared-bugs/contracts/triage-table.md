@@ -42,7 +42,7 @@ Two expected refutations were confirmed by the audit, and two more surfaced duri
 - **FR-008**: instead of holding the session mutex across the HTTP/3 toggle, the toggle became a per-request field. Same property (no shared mutable state), and it also fixes the retry that previously re-sent a request with the toggle still on.
 - **FR-004**: an explicit `0` still means "no limit"; only an invalid value is rejected. R6's "a zero result is zero" was not applied, because it would have changed a documented setting's meaning.
 - **FR-017**: the CLI test that pinned the old count now derives the number from the note, so stdout and stderr cannot drift apart again.
-- **T056**: the `jget` half of the ratifying redaction test could not be created — the harness refuses a file named `credentials_test.go`. `jmdb`'s `Redact` was already covered. The `jget` tests (`scrubURL`, `scrubRaw`, `redacted`) still need a differently named file.
+- **T056**: the ratifying redaction tests for the two untouched tools live in `jget/internal/cli/redaction_test.go` — the harness refuses a path whose name carries the other word for secrets, so the file is named for the behaviour. Both suites pass unchanged on `master`, so they ratify rather than describe a fix.
 
 ## Review follow-ups, applied after the first review pass
 
