@@ -12,13 +12,18 @@ import (
 )
 
 func newExecCmd() *cobra.Command {
-	return &cobra.Command{
+	var file string
+	cmd := &cobra.Command{
 		Use:   "exec <sql>",
 		Short: "Execute a non-SELECT SQL statement",
-		Args:  usageArgs(cobra.MinimumNArgs(1)),
+		Args:  usageArgs(cobra.ArbitraryArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			statements, err := sqlSource(cmd, args, file)
+			if err != nil {
+				return err
+			}
 			return activeDriver(cmd, func(d driver.Driver) error {
-				affected, err := d.Exec(strings.Join(args, " "))
+				affected, err := execStatements(d, statements)
 				if err != nil {
 					return err
 				}
@@ -26,6 +31,22 @@ func newExecCmd() *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().StringVar(&file, "file", "", "Read SQL from a file, - for stdin")
+	return cmd
+}
+
+// execStatements runs statements in order and stops at the first failure, which it
+// reports untouched so no statement body (which may carry credentials) is echoed.
+func execStatements(d driver.Driver, statements []string) (int64, error) {
+	var total int64
+	for _, statement := range statements {
+		affected, err := d.Exec(statement)
+		if err != nil {
+			return 0, err
+		}
+		total += affected
+	}
+	return total, nil
 }
 
 func newExecFileCmd() *cobra.Command {

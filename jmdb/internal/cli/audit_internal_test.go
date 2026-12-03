@@ -33,6 +33,9 @@ type fakeDriver struct {
 	probeErr error
 	countErr error
 
+	execAffected map[string]int64
+	execErr      map[string]error
+
 	mu           sync.Mutex
 	calls        []string
 	active, peak int
@@ -125,7 +128,13 @@ func (f *fakeDriver) Query(query string) (columns []string, rows [][]any, err er
 	return []string{"1"}, f.probes[query], nil
 }
 
-func (f *fakeDriver) Exec(string) (int64, error) { return 0, nil }
+func (f *fakeDriver) Exec(query string) (int64, error) {
+	f.record("Exec:" + query)
+	if err := f.execErr[query]; err != nil {
+		return 0, err
+	}
+	return f.execAffected[query], nil
+}
 
 func (f *fakeDriver) Sample(string, int) (columns []string, rows [][]any, err error) {
 	return nil, nil, nil

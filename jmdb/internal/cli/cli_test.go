@@ -604,6 +604,7 @@ func TestWriteAndSchemaContract(t *testing.T) {
 	setup(t)
 	connectSeed(t)
 	twoInserts := writeSQL(t, "two.sql", "INSERT INTO users VALUES (3, 'carol');\nINSERT INTO users VALUES (4, 'dave');\n")
+	empty := writeSQL(t, "empty.sql", "  \n-- nothing\n")
 
 	runSteps(t, []step{
 		{
@@ -639,6 +640,39 @@ func TestWriteAndSchemaContract(t *testing.T) {
 			wantCode: 0,
 		},
 		{
+			// --file alone is a complete invocation: no positional argument is required.
+			name:     "exec-file-flag-sums",
+			args:     []string{"exec", "--file", writeSQL(t, "flag.sql", "INSERT INTO users VALUES (5, 'eve');\nINSERT INTO users VALUES (6, 'frank');\n")},
+			wantOut:  "affected:2\n",
+			wantCode: 0,
+		},
+		{
+			name:     "exec-no-input",
+			args:     []string{"exec"},
+			wantErr:  "error:usage|requires SQL or --file\n",
+			wantCode: 2,
+		},
+		{
+			name:     "exec-empty-input",
+			args:     []string{"exec", "--file", empty},
+			wantErr:  "error:usage|empty SQL input\n",
+			wantCode: 2,
+		},
+		{
+			// The conflict is refused before any statement runs.
+			name:     "exec-conflict",
+			args:     []string{"exec", "--file", empty, "INSERT INTO users VALUES (99, 'bad')"},
+			wantErr:  "error:usage|--file and SQL arguments are exclusive\n",
+			wantCode: 2,
+		},
+		{
+			// csv keeps its header on an empty set, so this proves the refused write left no row.
+			name:     "exec-conflict-wrote-nothing",
+			args:     []string{"q", "SELECT id FROM users WHERE id = 99"},
+			wantOut:  "id\n",
+			wantCode: 0,
+		},
+		{
 			name:     "schema-seeded",
 			args:     []string{"schema"},
 			wantOut:  "users(id:INTEGER PK, name:TEXT)\n",
@@ -658,4 +692,65 @@ func TestWriteAndSchemaContract(t *testing.T) {
 			wantCode: 4,
 		},
 	})
+}
+
+// TestExecFileParity pins `exec --file` to `exec-file`: same file, same output, same count.
+func TestExecFileParity(t *testing.T) {
+	setup(t)
+	connectSeed(t)
+	two := writeSQL(t, "parity.sql", "UPDATE users SET name = name WHERE id = 1;\nUPDATE users SET name = name WHERE id = 2;\n")
+	wantOut, wantErr, wantCode := run(t, "exec-file", two)
+	stdout, stderr, code := run(t, "exec", "--file", two)
+	if stdout != wantOut || stderr != wantErr || code != wantCode {
+		t.Errorf("exec --file = (%q, %q, %d), exec-file = (%q, %q, %d)", stdout, stderr, code, wantOut, wantErr, wantCode)
+	}
+	// A single-statement file and the inline form agree too.
+	one := writeSQL(t, "one.sql", "UPDATE users SET name = name WHERE id = 1\n")
+	wantOut, wantErr, wantCode = run(t, "exec", "UPDATE users SET name = name WHERE id = 1")
+	stdout, stderr, code = run(t, "exec", "--file", one)
+	if stdout != wantOut || stderr != wantErr || code != wantCode {
+		t.Errorf("exec --file one = (%q, %q, %d), inline = (%q, %q, %d)", stdout, stderr, code, wantOut, wantErr, wantCode)
+	}
+}
+
+// TestExecFromStdin pins `--file -` to the file form and empty stdin to a usage error.
+func TestExecFromStdin(t *testing.T) {
+	setup(t)
+	connectSeed(t)
+	sql := "UPDATE users SET name = name WHERE id = 1;\nUPDATE users SET name = name WHERE id = 2;\n"
+	wantOut, wantErr, wantCode := run(t, "exec", "--file", writeSQL(t, "stdin.sql", sql))
+	stdout, stderr, code := runIn(t, sql, "exec", "--file", "-")
+	if stdout != wantOut || stderr != wantErr || code != wantCode {
+		t.Errorf("--file - = (%q, %q, %d), file = (%q, %q, %d)", stdout, stderr, code, wantOut, wantErr, wantCode)
+	}
+	stdout, stderr, code = runIn(t, "", "exec", "--file", "-")
+	if stdout != "" || stderr != "error:usage|empty SQL input\n" || code != 2 {
+		t.Errorf("empty stdin = (%q, %q, %d), want a usage error", stdout, stderr, code)
+	}
+}
+
+// TestExecFileStopsAtFailure pins that a failure prints no summary, keeps the earlier
+// statements applied, runs nothing after it, and never echoes the statement body.
+func TestExecFileStopsAtFailure(t *testing.T) {
+	setup(t)
+	connectSeed(t)
+	sql := "INSERT INTO users VALUES (20, 'ok-row');\n" +
+		"INSERT INTO users VALUES (1, 'sekret-marker', 'too-many');\n" +
+		"INSERT INTO users VALUES (21, 'never-row');\n"
+	stdout, stderr, code := run(t, "exec", "--file", writeSQL(t, "bad.sql", sql))
+	if stdout != "" {
+		t.Errorf("stdout = %q, want no summary on failure", stdout)
+	}
+	if code != 12 {
+		t.Errorf("exit code = %d, want 12 (sql_error) from %q", code, stderr)
+	}
+	if !strings.HasPrefix(stderr, "error:sql_error|") {
+		t.Errorf("stderr = %q, want a sql_error", stderr)
+	}
+	if strings.Contains(stderr, "sekret-marker") {
+		t.Errorf("stderr = %q, want it to hide the statement body", stderr)
+	}
+	if stdout, _, _ := run(t, "q", "SELECT id FROM users WHERE id IN (20, 21)"); stdout != "id\n20\n" {
+		t.Errorf("rows = %q, want only the statement before the failure applied", stdout)
+	}
 }

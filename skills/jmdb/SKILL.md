@@ -59,6 +59,8 @@ jmdb q "SELECT * FROM users LIMIT 10"
 
 # Write
 jmdb exec "INSERT INTO users (name) VALUES ('Alice')"
+jmdb exec --file migrations/001.sql
+cat huge.sql | jmdb exec --file -
 ```
 
 ## Workflows
@@ -100,8 +102,18 @@ Default LIMIT is 20. A truncated result prints `note:rows 20+ (limit)` on stderr
 jmdb exec "INSERT INTO users (name, email) VALUES ('Alice', 'alice@example.com')"
 jmdb exec "UPDATE users SET active = 0 WHERE last_login < '2024-01-01'"
 jmdb exec "DELETE FROM users WHERE id = 42"
+jmdb exec --file migrations/001_create_tables.sql
+cat migrations/001_create_tables.sql | jmdb exec --file -
 jmdb exec-file migrations/001_create_tables.sql
 ```
+
+Inline text is **one** statement: arguments are joined with spaces and never split, so
+`affected:N` is that statement's count. `--file` runs every statement in the file, in order,
+and prints one `affected:N` line with the sum. The first failing statement stops the run: no
+`affected` line is printed and the error never repeats the statement body. `--file` with SQL
+arguments is refused (`--file and SQL arguments are exclusive`), and empty or comment-only
+input is refused (`empty SQL input`) — neither path executes anything. Without SQL and
+without `--file`, `exec` fails with `error:usage|requires SQL or --file` (exit code 2).
 
 Every write command returns `affected:N`. Verify the count matches expectations before proceeding.
 
@@ -200,7 +212,7 @@ Use `jmdb snap` as the first command on any new database — it gives full conte
 | `q --file <path>` | csv/tsv/json/jsonl | Query from a file, `-` reads stdin |
 | `sample <table> [N]` | like query | Random rows (default 5) |
 | `count <table> [where]` | number | Count rows |
-| `exec <sql>` | `affected:N` | Execute statement |
+| `exec <sql> [--file <path>]` | `affected:N` | Execute statement(s); `-` reads stdin |
 | `exec-file <path>` | `affected:N` | Execute SQL file |
 | `explain <sql> [--file <path>]` | plan lines | Query execution plan |
 | `audit` | issue per line | Find structural problems |
