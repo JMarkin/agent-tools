@@ -89,12 +89,12 @@ Independent test: [quickstart.md](./quickstart.md) §8.
 Goal: a budgeted `json`/`jsonl` payload parses at every budget that yields output, and the retained-byte count is the count actually written.
 Independent test: [quickstart.md](./quickstart.md) §9 — the document survives `jq .`.
 
-- [ ] T040 [P] [US5] Write the failing trimming tests per `contracts/output-truncation.md`: array tail trimming, oversized string replaced by a marker with its byte count, truncation key present, document parses, budget respected, budget landing inside a multi-byte character, budget exactly equal to the untrimmed payload producing no truncation key, `jsonl` lines each parsing, in `jconf/internal/output/output_test.go` (FR-006, AC-01)
-- [ ] T041 [US5] Trim structured output structurally until it fits, add the truncation key, and stop byte-slicing for `json` and `jsonl`, in `jconf/internal/output/output.go` (FR-006, R8)
-- [ ] T042 [P] [US5] Write the failing accounting test: for text output the reported retained count equals the bytes before the notice at a multi-byte boundary; for structured output the reported count equals the emitted document minus the trailing newline, as T043 defines it, in `jconf/internal/output/output_test.go` (FR-017, R9)
-- [ ] T043 [US5] Compute the retained count from what is actually written: for structured output the emitted document minus the trailing newline, including the truncation key; for text output the payload before the notice, in `jconf/internal/output/output.go` (FR-017, R9)
-- [ ] T044 [US5] Write the failing too-small-budget test: nothing on stdout, usage exit code, hint naming the smallest workable budget in bytes, in `jconf/internal/output/output_test.go` (FR-006, AC-02)
-- [ ] T045 [US5] Return the usage failure instead of emitting the notice alone when no valid document fits, in `jconf/internal/output/output.go` (FR-006, R9, AC-02)
+- [X] T040 [P] [US5] Write the failing trimming tests per `contracts/output-truncation.md`: array tail trimming, oversized string replaced by a marker with its byte count, truncation key present, document parses, budget respected, budget landing inside a multi-byte character, budget exactly equal to the untrimmed payload producing no truncation key, `jsonl` lines each parsing, in `jconf/internal/output/output_test.go` (FR-006, AC-01)
+- [X] T041 [US5] Trim structured output structurally until it fits, add the truncation key, and stop byte-slicing for `json` and `jsonl`, in `jconf/internal/output/output.go` (FR-006, R8)
+- [X] T042 [P] [US5] Write the failing accounting test: for text output the reported retained count equals the bytes before the notice at a multi-byte boundary; for structured output the reported count equals the emitted document minus the trailing newline, as T043 defines it, in `jconf/internal/output/output_test.go` (FR-017, R9)
+- [X] T043 [US5] Compute the retained count from what is actually written: for structured output the emitted document minus the trailing newline, including the truncation key; for text output the payload before the notice, in `jconf/internal/output/output.go` (FR-017, R9)
+- [X] T044 [US5] Write the failing too-small-budget test: nothing on stdout, usage exit code, hint naming the smallest workable budget in bytes, in `jconf/internal/output/output_test.go` (FR-006, AC-02)
+- [X] T045 [US5] Return the usage failure instead of emitting the notice alone when no valid document fits, in `jconf/internal/output/output.go` (FR-006, R9, AC-02)
 
 ## Phase 7: US6 — Windows report and the triage gate (P3)
 

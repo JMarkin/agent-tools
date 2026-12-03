@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
@@ -16,6 +17,13 @@ const (
 	JSON  = "json"
 	JSONL = "jsonl"
 )
+
+// truncatedKey is the document's own truncation notice: a sibling key rather
+// than bytes appended after the document, which is what broke parsers.
+const truncatedKey = "truncated"
+
+// markerKey replaces a value too large to keep, carrying its original byte count.
+const markerKey = "truncated_bytes"
 
 // Payload is one command result: Text is the default rendering, Fields the
 // structured one.
@@ -31,6 +39,7 @@ type Options struct {
 }
 
 // Info reports what went out, so the caller can warn an agent about a lossy read.
+// Bytes counts the payload without the trailing newline and without any notice.
 type Info struct {
 	Bytes     int
 	Tokens    int
@@ -39,19 +48,187 @@ type Info struct {
 
 // Render writes payload in the requested format, capped at Options.MaxBytes.
 func Render(w io.Writer, payload Payload, opts Options) (Info, error) {
+	limited := opts.MaxBytes > 0
+	if limited && structured(opts.Format) && payload.Fields != nil {
+		return renderStructured(w, payload.Fields, opts.MaxBytes)
+	}
 	raw, err := encode(payload, opts.Format)
 	if err != nil {
 		return Info{}, err
 	}
 	info := Info{Bytes: len(raw), Tokens: textcap.Tokens(string(raw))}
-	if opts.MaxBytes > 0 && len(raw) > opts.MaxBytes {
-		raw = truncate(raw, opts.MaxBytes)
-		info = Info{Bytes: len(raw), Tokens: textcap.Tokens(string(raw)), Truncated: true}
+	out := raw
+	if limited && len(raw) > opts.MaxBytes {
+		body, note := truncate(raw, opts.MaxBytes)
+		out = make([]byte, 0, len(body)+len(note))
+		out = append(out, body...)
+		out = append(out, note...)
+		// Text has no document to describe, so the count is the payload we kept.
+		info = Info{Bytes: len(body), Tokens: textcap.Tokens(string(out)), Truncated: true}
 	}
-	if _, err := w.Write(raw); err != nil {
+	if _, err := w.Write(out); err != nil {
 		return info, errs.Wrap(errs.Failure, err, "write output")
 	}
 	return info, nil
+}
+
+// renderStructured writes json or jsonl, trimming the document structurally so
+// it stays parseable at every budget that can hold one.
+func renderStructured(w io.Writer, fields map[string]any, budget int) (Info, error) {
+	original, err := json.Marshal(fields)
+	if err != nil {
+		return Info{}, errs.Wrap(errs.Failure, err, "encode json")
+	}
+	doc, truncated := original, false
+	if len(original)+1 > budget {
+		doc, err = fit(fields, len(original), budget)
+		if err != nil {
+			return Info{}, err
+		}
+		truncated = true
+	}
+	out := make([]byte, 0, len(doc)+1)
+	out = append(out, doc...)
+	out = append(out, '\n')
+	if _, err := w.Write(out); err != nil {
+		return Info{}, errs.Wrap(errs.Failure, err, "write output")
+	}
+	return Info{Bytes: len(doc), Tokens: textcap.Tokens(string(out)), Truncated: truncated}, nil
+}
+
+// fit shrinks the document one step at a time until it fits with its notice,
+// and fails with the smallest workable budget when nothing fits.
+func fit(fields map[string]any, originalBytes, budget int) ([]byte, error) {
+	work := copyFields(fields)
+	for {
+		doc := withNotice(work, originalBytes)
+		if len(doc)+1 <= budget {
+			return doc, nil
+		}
+		if !shrink(work) {
+			smallest := len(withNotice(map[string]any{}, originalBytes)) + 1
+			return nil, errs.New(errs.Usage, "max-bytes %d cannot hold a truncated document", budget).
+				WithHint("use at least %d bytes", smallest)
+		}
+	}
+}
+
+// withNotice marshals work with the truncation key, resolving the count that
+// describes the document it is written into.
+func withNotice(work map[string]any, originalBytes int) []byte {
+	doc := copyFields(work)
+	kept := 0
+	raw := marshal(doc, kept, originalBytes)
+	for i := 0; i < 4 && len(raw) != kept; i++ {
+		kept = len(raw)
+		raw = marshal(doc, kept, originalBytes)
+	}
+	return raw
+}
+
+// marshal renders doc plus the truncation key; impossible to fail on our values,
+// so a marshaling error falls back to an empty document.
+func marshal(doc map[string]any, kept, originalBytes int) []byte {
+	doc[truncatedKey] = map[string]any{"kept_bytes": kept, "original_bytes": originalBytes}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return []byte("{}")
+	}
+	return raw
+}
+
+// shrink applies one reduction step and reports whether anything changed: the
+// longest array loses its tail, then the longest string becomes a marker, then
+// the last top-level key goes.
+func shrink(doc map[string]any) bool {
+	if dropArrayTail(doc) {
+		return true
+	}
+	if markLongestString(doc) {
+		return true
+	}
+	return dropLastKey(doc)
+}
+
+// dropArrayTail removes the last element of the longest array value.
+func dropArrayTail(doc map[string]any) bool {
+	key, items := longestArray(doc)
+	if key == "" {
+		return false
+	}
+	doc[key] = items[:len(items)-1]
+	return true
+}
+
+// longestArray finds the array value with the most elements.
+func longestArray(doc map[string]any) (key string, items []any) {
+	best, bestLen := "", 1
+	for key, value := range doc {
+		items, ok := value.([]any)
+		if !ok || len(items) < bestLen {
+			continue
+		}
+		best, bestLen = key, len(items)
+	}
+	return best, asSlice(doc[best])
+}
+
+// asSlice reads a value as an element slice without inventing one.
+func asSlice(value any) []any {
+	items, _ := value.([]any)
+	return items
+}
+
+// markLongestString replaces the longest string value with a marker carrying its
+// byte count, so the caller still sees which field was cut and how much it held.
+func markLongestString(doc map[string]any) bool {
+	key := longestString(doc)
+	if key == "" {
+		return false
+	}
+	doc[key] = map[string]any{markerKey: len(doc[key].(string))}
+	return true
+}
+
+// longestString finds the key of the longest string value.
+func longestString(doc map[string]any) string {
+	best, bestLen := "", 0
+	for key, value := range doc {
+		text, ok := value.(string)
+		if !ok || len(text) <= bestLen {
+			continue
+		}
+		best, bestLen = key, len(text)
+	}
+	return best
+}
+
+// dropLastKey removes the alphabetically last top-level key.
+func dropLastKey(doc map[string]any) bool {
+	if len(doc) == 0 {
+		return false
+	}
+	keys := make([]string, 0, len(doc))
+	for key := range doc {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	delete(doc, keys[len(keys)-1])
+	return true
+}
+
+// copyFields copies the top level so trimming never mutates the caller's payload.
+func copyFields(fields map[string]any) map[string]any {
+	out := make(map[string]any, len(fields)+1)
+	for key, value := range fields {
+		out[key] = value
+	}
+	return out
+}
+
+// structured reports whether the format is a document format.
+func structured(format string) bool {
+	return format == JSON || format == JSONL
 }
 
 // encode picks the rendering; text ends with exactly one newline.
@@ -87,13 +264,18 @@ func CheckFormat(format string) error {
 	return errs.New(errs.Usage, "unknown format %q", format).WithHint("use text, json or jsonl")
 }
 
-// truncate cuts raw at a rune boundary and says how much was kept.
-func truncate(raw []byte, limit int) []byte {
-	note := fmt.Sprintf("\n[truncated: kept %d of %d bytes]\n", limit, len(raw))
-	keep := limit - len(note)
-	if keep <= 0 { // the note alone fills the cap; Cut's 0 means no cap
-		return []byte(note)
+// truncate cuts raw at a rune boundary and reports the payload kept and the note
+// that describes it; the note's own bytes are never part of the count.
+func truncate(raw []byte, limit int) (body, note []byte) {
+	allowance := limit - len(noteOf(len(raw), len(raw)))
+	if allowance <= 0 { // the note alone fills the cap; a zero allowance is no cap
+		return nil, noteOf(0, len(raw))
 	}
-	body, _ := textcap.Cut(string(raw), keep)
-	return append([]byte(body), note...)
+	kept, _ := textcap.Cut(string(raw), allowance)
+	return []byte(kept), noteOf(len(kept), len(raw))
+}
+
+// noteOf states how much of total survived the cap.
+func noteOf(kept, total int) []byte {
+	return []byte(fmt.Sprintf("\n[truncated: kept %d of %d bytes]\n", kept, total))
 }
