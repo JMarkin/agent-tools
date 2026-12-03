@@ -40,6 +40,16 @@ func (f FKInfo) String() string {
 	return f.Column + "->" + f.RefTable + "." + f.RefColumn
 }
 
+// Object is one catalog row: an object row when Column is empty, else one of its columns.
+// Kind is "table" or "view", taken from the catalog rather than guessed from the name.
+type Object struct {
+	Schema string
+	Object string
+	Kind   string
+	Column string
+	Type   string
+}
+
 // Driver is one connected database. Implementations are not safe for concurrent use.
 type Driver interface {
 	Name() string
@@ -47,6 +57,7 @@ type Driver interface {
 	Close() error
 	Tables() ([]string, error)
 	Columns(table string) ([]ColumnInfo, error)
+	Catalog() ([]Object, error)
 	Indexes(table string) ([]IndexInfo, error)
 	ForeignKeys(table string) ([]FKInfo, error)
 	RowCount(table string) (int64, error)

@@ -87,6 +87,11 @@ func (f *fakeDriver) Tables() ([]string, error) {
 	return f.tables, nil
 }
 
+func (f *fakeDriver) Catalog() ([]driver.Object, error) {
+	f.record("Catalog")
+	return nil, nil
+}
+
 // Columns tracks overlap and applies the per-table delay and failure hooks.
 func (f *fakeDriver) Columns(table string) ([]driver.ColumnInfo, error) {
 	f.record("Columns:" + table)

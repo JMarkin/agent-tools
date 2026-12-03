@@ -68,7 +68,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		"connections file; default: ./.jmdb/connections.json, then the XDG config dir")
 	root.AddCommand(
 		newConnectCmd(), newUseCmd(), newStatusCmd(), newTablesCmd(),
-		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(),
+		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(), newFindCmd(),
 		newQueryCmd("q", "Execute a SELECT query (alias for query)"),
 		newQueryCmd("query", "Execute a SELECT query"),
 		newSampleCmd(), newCountCmd(),

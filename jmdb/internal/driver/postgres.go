@@ -44,6 +44,16 @@ const (
 		JOIN information_schema.constraint_column_usage ccu
 			ON ccu.constraint_name = tc.constraint_name
 		WHERE tc.table_name = $1 AND tc.constraint_type = 'FOREIGN KEY'`
+
+	// pgCatalogSQL takes the class and the schema from the catalog, not from the columns.
+	pgCatalogSQL = `SELECT CASE t.table_type WHEN 'VIEW' THEN 'view' ELSE 'table' END,
+		c.table_schema, c.table_name, c.column_name, c.data_type
+		FROM information_schema.columns c
+		JOIN information_schema.tables t
+			ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+		WHERE t.table_type IN ('BASE TABLE', 'VIEW')
+			AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
+		ORDER BY c.table_schema, c.table_name, c.ordinal_position`
 )
 
 // PostgresDriver talks to PostgreSQL through database/sql and pgx's stdlib adapter.
@@ -115,6 +125,14 @@ func (d *PostgresDriver) Tables() ([]string, error) {
 		return nil, err
 	}
 	return queryStrings(handle, pgTablesSQL)
+}
+
+func (d *PostgresDriver) Catalog() ([]Object, error) {
+	handle, err := d.conn()
+	if err != nil {
+		return nil, err
+	}
+	return catalog(handle, pgCatalogSQL)
 }
 
 func (d *PostgresDriver) Columns(table string) ([]ColumnInfo, error) {

@@ -51,6 +51,7 @@ jmdb connect "clickhouse://user:pass@host:9000/db" --as analytics
 
 # Explore
 jmdb tables
+jmdb find orders        # which schema/table holds this name
 jmdb schema
 jmdb describe users
 
@@ -69,11 +70,16 @@ cat huge.sql | jmdb exec --file -
 
 ```bash
 jmdb connect <url> --as <alias>
+jmdb find orders              # unsure which schema or table holds a name
 jmdb tables
 jmdb schema
 jmdb fks <table>
 jmdb sample <table> 5
 ```
+
+`find` matches a case-insensitive literal substring; `%`, `_` and `*` are plain
+characters. Tables and views come before columns; `--tables` and `--columns` narrow
+the search and are mutually exclusive. Default limit 20, `-f json` for objects.
 
 Read the schema output first. Identify primary keys, foreign keys, and column types before writing any query.
 
@@ -204,6 +210,7 @@ Use `jmdb snap` as the first command on any new database — it gives full conte
 | `use <alias>` | `active:<alias>` | Switch connection |
 | `status` | `alias\|driver\|url` (password `***`) | Show active connection |
 | `tables` | one per line | List tables |
+| `find <pattern> [--tables\|--columns]` | csv/tsv/json/jsonl, `kind,schema,object,column,type` | Find tables, views and columns by name |
 | `schema [table]` | compact notation | Show structure |
 | `describe <table>` | key:value lines | Rows, indexes, FKs |
 | `indexes <table>` | one per line | List indexes |
