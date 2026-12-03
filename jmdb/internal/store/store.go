@@ -302,7 +302,7 @@ func write(data *contents) error {
 	// The ignore entry goes first: a store the operator cannot find is worse than a file that
 	// outlived a failed write.
 	if dir == Tool.Project {
-		if err := ensureIgnoreEntry(dir, libconfig.TempNameShape(path)); err != nil {
+		if _, err := ensureIgnoreEntry(dir, libconfig.TempNameShape(path)); err != nil {
 			return err
 		}
 	}
@@ -313,25 +313,26 @@ func write(data *contents) error {
 }
 
 // ensureIgnoreEntry keeps a project store and its temp names out of git: a converted
-// checkout can arrive with an ignore file that lists only the old name.
-func ensureIgnoreEntry(dir, glob string) error {
+// checkout can arrive with an ignore file that lists only the old name. It reports whether
+// this call created the file, so a failed write can remove what it made.
+func ensureIgnoreEntry(dir, glob string) (bool, error) {
 	created, err := libconfig.EnsureIgnoreFile(dir, glob)
 	if err != nil || created {
-		return err
+		return created, err
 	}
 	path := filepath.Join(dir, ".gitignore")
 	raw, err := os.ReadFile(path) // #nosec G304 -- dir is the store's own directory.
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		if strings.TrimSpace(line) == glob {
-			return nil
+			return false, nil
 		}
 	}
 	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
 		raw = append(raw, '\n')
 	}
 	// #nosec G703 -- the ignore file sits beside the store, whose directory we already own.
-	return os.WriteFile(path, append(raw, glob+"\n"...), 0o600)
+	return false, os.WriteFile(path, append(raw, glob+"\n"...), 0o600)
 }

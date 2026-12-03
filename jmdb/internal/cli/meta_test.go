@@ -1,8 +1,6 @@
 package cli_test
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -107,16 +105,6 @@ func TestStatusNeverMarksEnvConnection(t *testing.T) {
 	}
 }
 
-// configBytes returns the saved store, so a test can pin what connect wrote.
-func configBytes(t *testing.T) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(".jmdb", "config.toml"))
-	if err != nil {
-		t.Fatalf("read store: %v", err)
-	}
-	return string(data)
-}
-
 // TestNoBypassNoReadWriteFlags: a config-resolved connection has no flag that makes it
 // writable for one invocation (FR-013, cli-output.md §5).
 func TestNoBypassNoReadWriteFlags(t *testing.T) {
@@ -152,17 +140,17 @@ func TestPreserveReadOnlyOnReconnect(t *testing.T) {
 	url := sqliteURL(t, "prod.db")
 	connectSeeded(t, url, "prod")
 	connectAlias(t, url, "prod", "--readonly")
-	if stored := configBytes(t); !strings.Contains(stored, `readonly = true`) {
+	if stored := storeBody(t); !strings.Contains(stored, `readonly = true`) {
 		t.Fatalf("store after connect --readonly = %s, want readonly = true", stored)
 	}
 
 	connectAlias(t, url, "prod")
-	if stored := configBytes(t); !strings.Contains(stored, `readonly = true`) {
+	if stored := storeBody(t); !strings.Contains(stored, `readonly = true`) {
 		t.Errorf("store after a plain re-connect = %s, want the stored protection kept", stored)
 	}
 
 	connectAlias(t, url, "prod", "--readonly=false")
-	if stored := configBytes(t); strings.Contains(stored, "readonly") {
+	if stored := storeBody(t); strings.Contains(stored, "readonly") {
 		t.Errorf("store after --readonly=false = %s, want the key removed", stored)
 	}
 }

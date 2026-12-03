@@ -431,6 +431,22 @@ func TestCreateNewKeepsIgnoredPassword(t *testing.T) {
 	}
 }
 
+// TestCreateNewAddsStaleProjectIgnoreEntry: the interactive bootstrap shares the save path's
+// rule, so a converted checkout does not get an unignored store.
+func TestCreateNewAddsStaleProjectIgnoreEntry(t *testing.T) {
+	_, cwd := setup(t)
+	ignore := filepath.Join(cwd, ".jmdb", ".gitignore")
+	seed(t, ignore, "connections.json*")
+	path := filepath.Join(cwd, ".jmdb", "config.toml")
+
+	if _, err := store.CreateNew(path, "prod", "sqlite:///tmp/app.db", "sqlite"); err != nil {
+		t.Fatalf("CreateNew: %v", err)
+	}
+	if got, want := string(readStore(t, ignore)), "connections.json*\nconfig.toml*\n"; got != want {
+		t.Errorf(".gitignore = %q, want %q", got, want)
+	}
+}
+
 // TestCreateNewStripsPasswordWhenNotIgnored: inside a work tree that does not ignore
 // the store, the password must not reach the file a commit would publish.
 func TestCreateNewStripsPasswordWhenNotIgnored(t *testing.T) {

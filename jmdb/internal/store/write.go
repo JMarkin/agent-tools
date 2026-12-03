@@ -22,7 +22,7 @@ func CreateNew(path, alias, rawURL, drv string) (bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, err
 	}
-	createdIgnore, err := libconfig.EnsureIgnoreFile(dir, libconfig.TempNameShape(path))
+	createdIgnore, err := ensureIgnoreEntry(dir, libconfig.TempNameShape(path))
 	if err != nil {
 		cleanup(dir, createdDir, createdIgnore)
 		return false, err

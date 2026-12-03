@@ -88,6 +88,25 @@ func TestLegacyStoreRefusalCoversWritePaths(t *testing.T) {
 	}
 }
 
+// TestJMDBURLBeatsLegacyRefusal: JMDB_URL names the database directly, so a leftover old
+// store must not block a command that never needs the store (FR-008).
+func TestJMDBURLBeatsLegacyRefusal(t *testing.T) {
+	setup(t)
+	seedLegacy(t)
+	t.Setenv("JMDB_URL", "sqlite:///tmp/env.db")
+
+	stdout, stderr, code := run(t, "status")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "env|sqlite|") {
+		t.Errorf("stdout = %q, want the env connection", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want no refusal", stderr)
+	}
+}
+
 // TestLegacyStoreDoesNotBlockVersion: a command that never touches the store is not
 // refused, so the operator can always read the version or the help.
 func TestLegacyStoreDoesNotBlockVersion(t *testing.T) {

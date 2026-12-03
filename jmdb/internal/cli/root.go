@@ -104,11 +104,15 @@ func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 // active resolves the active connection and bootstraps a missing store when a
 // terminal can answer the questions. Nothing is created without one.
 func active(cmd *cobra.Command) (store.Info, bool, error) {
+	// JMDB_URL names the database directly, so it must not meet the store refusal at all.
+	if os.Getenv("JMDB_URL") != "" {
+		return store.Active()
+	}
 	location, err := store.Locate()
 	if err != nil {
 		return store.Info{}, false, dberr.Config("%v", err)
 	}
-	if location.Missing && os.Getenv("JMDB_URL") == "" {
+	if location.Missing {
 		if location.Explicit || !libconfig.Promptable() {
 			return store.Info{}, false, dberr.Config("no config at %s", location.Path)
 		}
