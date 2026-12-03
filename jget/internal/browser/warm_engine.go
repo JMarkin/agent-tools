@@ -2,14 +2,12 @@ package browser
 
 import (
 	"context"
-
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"syscall"
 	"time"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/browser/engine"
@@ -288,7 +286,7 @@ func (w Warm) spawnReaper() {
 	}
 	cmd := exec.Command(exe, warm.ReapArgs(w.Idle, filepath.Dir(w.Dir))...) //nolint:gosec // the executable is this binary
 	cmd.Stderr = log
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = detached()
 	if err := cmd.Start(); err != nil {
 		_ = held.Close()
 		_ = log.Close()

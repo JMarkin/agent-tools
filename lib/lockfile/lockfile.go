@@ -4,12 +4,10 @@
 package lockfile
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -30,13 +28,13 @@ func Acquire(path string, timeout time.Duration) (*Lock, error) {
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		flockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		flockErr := lockExclusive(file)
 		if flockErr == nil {
 			_ = file.Truncate(0)
 			_, _ = file.WriteAt([]byte(strconv.Itoa(os.Getpid())), 0)
 			return &Lock{file: file}, nil
 		}
-		if !errors.Is(flockErr, syscall.EWOULDBLOCK) && !errors.Is(flockErr, syscall.EAGAIN) {
+		if !lockBusy(flockErr) {
 			_ = file.Close()
 			return nil, fmt.Errorf("lockfile: lock %s: %w", path, flockErr)
 		}
@@ -54,7 +52,7 @@ func (l *Lock) Unlock() error {
 	if l == nil || l.file == nil {
 		return nil
 	}
-	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
+	_ = unlock(l.file)
 	return l.file.Close()
 }
 

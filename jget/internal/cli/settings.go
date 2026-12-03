@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -89,15 +88,6 @@ func (a *app) printableConfig() (string, error) {
 	return cfg.Render()
 }
 
-// settingsTrust reports why a settings file may not be used, empty when it may.
-func settingsTrust(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Sprintf("ignoring %s: %v", path, err)
-	}
-	return trustRefusal(path, info.Mode().Perm(), fileOwner(info), os.Getuid())
-}
-
 // trustRefusal names the first property that makes a settings file untrusted:
 // another owner, or any group or other permission bit.
 func trustRefusal(path string, mode os.FileMode, owner, uid int) string {
@@ -108,14 +98,6 @@ func trustRefusal(path string, mode os.FileMode, owner, uid int) string {
 		return fmt.Sprintf("ignoring %s: mode %04o is readable or writable by others, chmod 600 it", path, mode)
 	}
 	return ""
-}
-
-// fileOwner returns the uid that owns the file.
-func fileOwner(info os.FileInfo) int {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return int(st.Uid)
-	}
-	return -1
 }
 
 // applyProject overlays the project file onto c atomically and returns its

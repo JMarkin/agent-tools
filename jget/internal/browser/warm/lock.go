@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
@@ -34,35 +33,34 @@ func Open(path string) (*Lock, error) {
 
 // Shared takes a shared lease, retrying until the context deadline.
 func (l *Lock) Shared(ctx context.Context) error {
-	return l.acquire(ctx, syscall.LOCK_SH)
+	return l.acquire(ctx, lockShared)
 }
 
 // Exclusive takes an exclusive lease, retrying until the context deadline.
 func (l *Lock) Exclusive(ctx context.Context) error {
-	return l.acquire(ctx, syscall.LOCK_EX)
+	return l.acquire(ctx, lockExclusive)
 }
 
 // TryExclusive takes an exclusive lease once and reports whether it got it.
 func (l *Lock) TryExclusive() (bool, error) {
-	err := syscall.Flock(int(l.f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	switch err {
-	case nil:
+	err := flock(l.f, lockExclusive)
+	if err == nil {
 		return true, nil
-	case syscall.EWOULDBLOCK:
-		return false, nil
-	default:
-		return false, errs.Wrap(errs.Failure, err, "lock the engine state")
 	}
+	if lockBusy(err) {
+		return false, nil
+	}
+	return false, errs.Wrap(errs.Failure, err, "lock the engine state")
 }
 
 // acquire loops on a non-blocking flock so a canceled context wins over a lease.
 func (l *Lock) acquire(ctx context.Context, how int) error {
 	for {
-		err := syscall.Flock(int(l.f.Fd()), how|syscall.LOCK_NB)
+		err := flock(l.f, how)
 		if err == nil {
 			return nil
 		}
-		if err != syscall.EWOULDBLOCK {
+		if !lockBusy(err) {
 			return errs.Wrap(errs.Failure, err, "lock the engine state")
 		}
 		select {
@@ -75,7 +73,7 @@ func (l *Lock) acquire(ctx context.Context, how int) error {
 
 // Unlock releases the lease. The file stays open for a later lease.
 func (l *Lock) Unlock() error {
-	if err := syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN); err != nil {
+	if err := funlock(l.f); err != nil {
 		return errs.Wrap(errs.Failure, err, "unlock the engine state")
 	}
 	return nil
@@ -86,6 +84,6 @@ func (l *Lock) Close() error {
 	if l.f == nil {
 		return nil
 	}
-	_ = syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN)
+	_ = funlock(l.f)
 	return l.f.Close()
 }
