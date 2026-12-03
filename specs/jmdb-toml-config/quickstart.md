@@ -134,7 +134,7 @@ Expected: no parse error, one connection written.
 
 ```bash
 cd /projects/jmarkin/agent-tools
-nix build .#jmdb && ./result/bin/jmdb version
+nix build .#jmdb && ./result/bin/jmdb --version
 ```
 
 Then, in a Home Manager configuration with `programs.jmdb.connections` set, `home-manager
@@ -145,7 +145,7 @@ build` and check `~/.jmdb/config.toml` parses as TOML and `jmdb status` accepts 
 ```bash
 make jmdb-test       # unit tests, no live service
 make lint            # gofmt -l, go vet, golangci-lint
-nix build .#jmdb && ./result/bin/jmdb version
+nix build .#jmdb && ./result/bin/jmdb --version
 ```
 
 ## Docs to spot-check
