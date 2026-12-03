@@ -16,7 +16,7 @@ Feature: `specs/improvements/spec.md`. Only two stories move data: schema search
 
 Rules:
 
-- One row per column, plus nothing else: a table with no columns is reported through its first column row. A table always has at least one column in every supported engine.
+- One row per column, plus one row for an object with no columns: a zero-column table or view appears with empty `Column` and `Type`, so it is still findable by name. Every engine that allows an object without columns reports it this way.
 - `Kind` comes from the catalog (table vs view), never from a name heuristic.
 - No persistence, no cache: `find` reads the live catalog on every call.
 - Ordering is applied by the presenter: tables before columns, then schema, object, column — so the same catalog yields the same output.
