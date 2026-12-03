@@ -1,6 +1,6 @@
 # Implementation Plan: jmdb Connection Store in TOML
 
-**Branch**: `jmdb-toml-config` (workspace stays on `master`; no branch was created — see Gate notes) | **Date**: 2026-12-03 | **Spec**: `specs/jmdb-toml-config/spec.md`
+**Branch**: `feat/jmdb-toml-config` (intended name; the working tree still sits on `master` — no branch was created, see Gate notes) | **Date**: 2026-12-03 | **Spec**: `specs/jmdb-toml-config/spec.md`
 
 **Input**: Feature specification from `specs/jmdb-toml-config/spec.md`
 
@@ -34,10 +34,11 @@ uses a temp directory
 
 **Constraints**: keep exit codes, envelope types, stdout payloads, flag names, environment
 variable names and the store search order identical; the file stays `0600` in a `0750`
-directory and is written atomically
+directory, and neither write path's atomicity changes (bootstrap atomic, incremental save plain)
 
-**Scale/Scope**: 4 source files in `jmdb/internal/{store,cli}`, 1 Nix module, 6 documents,
-~8 test files with fixtures. Roughly 150 lines of production code changed or added.
+**Scale/Scope**: 3 production files (`jmdb/internal/store/store.go`, `jmdb/internal/store/write.go`,
+`jmdb/internal/cli/root.go`), 2 new test files, 7 existing test files with fixtures, 1 Nix module,
+6 documents. Roughly 150 lines of production code changed or added.
 
 ## Constitution Check
 
@@ -81,7 +82,8 @@ specs/jmdb-toml-config/
 ```text
 jmdb/
 ├── internal/store/
-│   ├── store.go            # fileName, struct tags, load/write via TOML, legacy probe, ErrLegacyStore
+├── store.go            # fileName, struct tags, load/write via TOML, legacy probe, ErrLegacyStore,
+│                       # git-ignore entry for a project store
 │   ├── store_test.go       # fixtures become TOML
 │   ├── legacy_test.go      # NEW: probe precedence, refusal, both-present, explicit old path
 │   └── write.go            # CreateNew marshals TOML
@@ -113,6 +115,18 @@ documents. `lib/` and the other tools are untouched: the store format is jmdb's 
 - **Silent fallback to "no connections"** if the refusal is only wired into `Locate()`: `Path()`
   swallows `Locate` errors by design, so `load()` must call `Locate()`. Covered by a dedicated
   test that an old file plus no new file fails, and by the CLI envelope test.
+- **Over-eager refusal on an explicit path**: reusing `libconfig.Locate` for the probe would
+  refuse every `--config mine.toml`, because that call reports any existing file as found. The
+  probe therefore skips explicit paths entirely, and a test pins `--config <existing>.toml` as
+  accepted and `--config connections.json` as refused.
+- **Stale ignore entry**: a converted project keeps `connections.json*` in `.jmdb/.gitignore`, so
+  the new store would not be ignored and a URL password saved by `jmdb connect` could be
+  committed. FR-020 adds the entry on the next write; `quickstart.md` S6b checks it.
+- **Old file beside a working new store is ignored** (FR-019): refuses only when no new-format
+  store resolves. Accepted: the operator already has a working store; blocking them would punish a
+  harmless leftover.
+- **Unparseable store keeps exit 12** (`sql_error`): classifying it as `no_conn`/3 would change
+  an exit code, which FR-014 forbids. Documented in `contracts/error-envelope.md`, not fixed here.
 - **Home Manager users** get a new path; the module must be updated in the same release, or a
   declarative setup writes a file the binary refuses.
 - **Comment loss** on the first write after hand-editing: accepted, documented (research D8).

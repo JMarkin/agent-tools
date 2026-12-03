@@ -42,7 +42,8 @@ entry).
 | Unknown keys are tolerated | FR-013 |
 | Comments and blank lines are allowed on read; a write normalises the file and drops them | FR-005, research D8 |
 | `readonly` absent = writable; hand-editing can set or clear it | FR-004 |
-| File is written `0600` inside a `0750` directory, atomically; a failed write leaves the previous file intact | FR-012 |
+| File is written `0600` inside a `0750` directory; `CreateNew` stays atomic through the shared writer, the incremental save path keeps its current plain write | FR-012 |
+| A project-directory store is listed in `<project>/.jmdb/.gitignore` (new name and temp names), even when the ignore file still lists the old name | FR-020 |
 | A URL whose password a commit would publish is stored without the password, with the existing hint | FR-012, `lib/config.SecretAllowed` |
 | The store in `./.jmdb/` is untrusted: no env or keychain password | FR-008 |
 
@@ -51,7 +52,7 @@ entry).
 ```text
 (no file) --connect--> file with one connection, active = alias
 file --connect--> connection added or replaced, active = alias
-file --use <alias>--> active = alias (unknown alias: unchanged, exit 2)
+file --use <alias>--> active = alias (unknown alias: unchanged, exit 4, error:not_found)
 file --connect --readonly--> readonly = true ; --readonly=false --> key removed
 old-name file only --any store access--> REFUSED (error:no_conn, exit 3), nothing written
 old-name file --convert manually--> new-name file ; old file deleted by the operator

@@ -35,7 +35,7 @@ url = 'postgresql://user@127.0.0.1:1/shop'
 driver = 'pg'
 readonly = true
 EOF
-JMDB_TEST_SQLITE_PATH=/tmp/s1.db /projects/jmarkin/agent-tools/bin/jmdb status
+/projects/jmarkin/agent-tools/bin/jmdb status
 ```
 
 Expected: exit 0, output names alias `dev` and the sqlite URL; the `#` comment causes no
@@ -63,7 +63,7 @@ grep -A3 'connections.guard' .jmdb/config.toml
 Expected: `readonly = true` present after the save; the write statement is refused with the
 two-line read-only error and exit 12.
 
-## S4 — Old store is refused loudly (FR-009, FR-020, FR-021)
+## S4 — Old store is refused loudly (FR-009, FR-019, FR-021)
 
 ```bash
 rm -rf .jmdb && mkdir -p .jmdb
@@ -80,15 +80,19 @@ Expected: one stderr line `error:no_conn|previous-format store .jmdb/connections
 (`connect` and `--as` both appear), `exit=3`, nothing printed to stdout, the old file byte
 identical, and no `config.toml` created.
 
-## S5 — Conversion is one documented step (FR-020)
+## S5 — Conversion is one documented step (FR-018)
 
 ```bash
+mv .jmdb/connections.json .jmdb/connections.json.bak
+grep -o '"url":"[^"]*"' .jmdb/connections.json.bak
 /projects/jmarkin/agent-tools/bin/jmdb connect 'sqlite:///tmp/s4.db' --as legacy
-mv .jmdb/connections.json /tmp/s4.old && /projects/jmarkin/agent-tools/bin/jmdb status
+/projects/jmarkin/agent-tools/bin/jmdb status
+rm .jmdb/connections.json.bak
 ```
 
-Expected: after re-adding the alias and deleting the old file, `status` works and reports
-`legacy`.
+Expected: the move comes first, because the refusal blocks `jmdb connect`; after re-adding
+the alias, `status` reports `legacy` and `.jmdb/config.toml` sits next to the backup. Running
+the `connect` line before the `mv` fails with the refusal — that order is intended.
 
 ## S6 — Broken file is reported, never rewritten (FR-010)
 
@@ -100,7 +104,21 @@ cp .jmdb/config.toml /tmp/s6.before
 cmp .jmdb/config.toml /tmp/s6.before && echo "file untouched"
 ```
 
-Expected: `error:no_conn|parse .jmdb/config.toml: …`, `exit=3`, file unchanged.
+Expected: `error:sql_error|parse .jmdb/config.toml: …`, `exit=12` (unchanged classification,
+see `contracts/error-envelope.md`), file unchanged.
+
+## S6b — A project store is git-ignored (FR-020)
+
+```bash
+cd $T && rm -rf .jmdb .git && git init -q . && mkdir -p .jmdb
+printf 'connections.json*\n' > .jmdb/.gitignore
+/projects/jmarkin/agent-tools/bin/jmdb connect 'sqlite:///tmp/s6b.db' --as first
+cat .jmdb/.gitignore
+git status --porcelain --ignored .jmdb
+```
+
+Expected: `.gitignore` covers `config.toml` and its temp names in addition to the stale
+`connections.json*` line, and `git status` lists no committable store.
 
 ## S7 — Empty file means no connections (FR-011)
 
@@ -133,8 +151,8 @@ nix build .#jmdb && ./result/bin/jmdb version
 ## Docs to spot-check
 
 ```bash
-rg -n 'connections\.json' skills/ jmdb/README.md llms.txt wiki/ nix/
+rg -n 'connections\.json' jmdb/ skills/ llms.txt wiki/ nix/
 ```
 
 Expected: only historical `specs/` entries and this feature's own artifacts mention the old
-name.
+name; no Go source, skill, README, `llms.txt`, wiki page or Nix module does.

@@ -2,7 +2,7 @@
 
 **Status**: replaces the `connections.json` document
 **Owner**: `jmdb/internal/store` (`store.go`, `write.go`)
-**Requirement coverage**: FR-001, FR-002, FR-003, FR-004, FR-005, FR-006, FR-011, FR-013
+**Requirement coverage**: FR-001, FR-002, FR-003, FR-004, FR-005, FR-006, FR-011, FR-013, FR-016, FR-020
 
 The file is an agent contract: agents read it, hand-edit it, and the Home Manager module
 generates it. Anything here changing again needs a spec.
@@ -18,7 +18,8 @@ generates it. Anything here changing again needs a spec.
 | 5 | `~/.config/jmdb/config.toml` | yes |
 | 6 | `~/.jmdb/config.toml` (legacy) | yes |
 
-Format is TOML. File mode `0600`, directory mode `0750`, written atomically.
+Format is TOML. File mode `0600`, directory mode `0750`. A store inside a project directory is
+listed in `<project>/.jmdb/.gitignore` (see `FR-020`); the ignore entry follows the rename.
 
 ## Document
 
@@ -53,12 +54,16 @@ Rules:
 ## Generated form (Home Manager)
 
 ```nix
-home.file.".jmdb/config.toml".source =
-  (pkgs.formats.toml { }).generate "config.toml" {
-    active = cfg.active;           # omitted when null
-    connections = lib.mapAttrs (_: c: { inherit (c) url driver; }) cfg.connections;
-  };
+body = { connections = lib.mapAttrs (_: c: { inherit (c) url driver; }) cfg.connections; }
+  // lib.optionalAttrs (cfg.active != null) { active = cfg.active; };
+
+home.file.".jmdb/config.toml".source = (pkgs.formats.toml { }).generate "config.toml" body;
 ```
+
+`active` goes in through `optionalAttrs` because TOML has no null: `nix build` of
+`(pkgs.formats.toml { }).generate` with a null value fails with
+`Cannot convert data to TOML (null values are not supported)`, and `programs.jmdb.active`
+defaults to null.
 
 ## Refused input
 

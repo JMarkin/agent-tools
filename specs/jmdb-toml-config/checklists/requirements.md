@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,8 +31,8 @@
 
 ## Notes
 
-- Two open markers, both scope-changing: FR-006 (file name) and FR-009 (old store
-  handling). Both are answered in the clarify phase before planning.
+- Both markers resolved in clarify: FR-006 → `config.toml`; FR-009 → hard break with a loud
+  refusal and a documented manual conversion.
 - Platform note: this repository's constitution treats file paths, environment
   variables and exit codes as an agent contract, so the specification keeps those
   explicit even though they are implementation-adjacent.

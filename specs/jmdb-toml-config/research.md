@@ -74,9 +74,20 @@ Locations, unchanged in precedence, only the name changes: `--config`,
 ## D4 — Legacy detection: local probe, no `lib/config` change
 
 **Decision**: `jmdb/internal/store` gains a sentinel `ErrLegacyStore`, a `legacyFile`
-constant, and a probe. The probe reuses `libconfig.Locate` a second time with a copy of
-`Tool` whose `File` is the old name and whose `Env` is blank, so the old file is looked for
-in exactly the same directories, in the same order, with zero new path logic.
+constant, and a probe with two disjoint rules:
+
+1. **Explicit path** (`--config`, `JMDB_CONFIG`): never probed. The resolved path is the store;
+   if it exists and its base name is `connections.json`, refuse; any other name is read as
+   today, and a missing explicit path keeps `no config at <path>`. Probing by reusing
+   `libconfig.Locate` here would refuse every `--config mine.toml`, because that call reports any
+   existing file as found.
+2. **Discovery**: only when the new-name location is missing — a resolvable new-format store wins
+   over any leftover old file (FR-019) — look for the old name with a second `libconfig.Locate`
+   call on a copy of `Tool` whose `File` is the old name and whose `Env` is blank, so the old file
+   is searched in exactly the same directories, in the same order, with no new path logic.
+
+`shortcut:` an old file left beside a working new store is not reported; upgrade to a
+  precedence-aware comparison if operators start converting into the wrong directory.
 
 The refusal is raised in `store.Locate()` and, crucially, `store.load()` switches from
 `Path()` to `Locate()`: `Path()` deliberately swallows a `Locate` error and returns the
@@ -107,16 +118,24 @@ the error renderer.
 `internal/dberr` import `internal/store`, a layering inversion); string-prefix matching on
 the message (fragile).
 
-## D6 — Migration is documented, not coded: re-add aliases with `jmdb connect`
+## D6 — Migration is documented, not coded: move the file aside, re-add aliases with `jmdb connect`
 
-**Decision**: the refusal message and the skill name the conversion step: read the old
-file, then re-create each alias with `jmdb connect <url> --as <alias>` (add `--readonly`
-where the old entry had it), then delete the old file.
+**Decision**: the refusal message and the skill name the conversion steps in this order:
 
-**Rationale**: the old file holds nothing that a `connect` cannot reproduce — passwords
-never live in it (environment or keychain, per `skills/jmdb/SKILL.md:26-31`), and `driver`
-is informational because detection uses the URL (`nix/home-manager/jmdb.nix:57-59`). Zero
-new code, exact behaviour, and the operator exercises the path they will use afterwards.
+1. move the old file aside (`mv .jmdb/connections.json .jmdb/connections.json.bak`) — its name
+   already matches the project ignore glob, so the backup is not committable;
+2. re-create each alias from the URLs in that backup with
+   `jmdb connect <url> --as <alias>`, adding `--readonly` where the entry had it;
+3. delete the backup.
+
+Step 1 comes first because the refusal blocks every store access, including `jmdb connect`.
+
+**Rationale**: the alias list survives only as URLs — `driver` is informational because
+engine detection uses the URL (`nix/home-manager/jmdb.nix:57-59`) — so a re-add reproduces the
+store exactly. A password can live in the old file: `CreateNew` keeps the URL password when
+the store and its temp names are git-ignored (`jmdb/internal/store/write.go:38-42`), so the
+operator copies those URLs from their own file and never has to paste a secret anywhere.
+Zero new code, and the operator exercises the path they will use afterwards.
 
 **Alternatives rejected**: an auto-conversion on first read (user chose a hard break, and
 it would keep a second format alive in the codebase); shipping a converter subcommand (a
@@ -127,7 +146,9 @@ permanent surface for a one-time step); a `jq`/`dasel` snippet inside the error 
 
 **Decision**: replace the `connectionsJson` let-binding with an attrset and install
 `home.file.".jmdb/config.toml".source = (pkgs.formats.toml { }).generate "config.toml" body`,
-keeping the assertion on `active` and the warning about a secret URL.
+keeping the assertion on `active` and the warning about a secret URL. `active` joins the body
+through `lib.optionalAttrs (cfg.active != null)`, because a null value fails the generator
+(`Cannot convert data to TOML (null values are not supported)`) and `active` defaults to null.
 
 **Rationale**: `pkgs.formats.toml` escapes TOML strings correctly and is the idiom the rest
 of nixpkgs uses; `builtins.toJSON` no longer applies. nixpkgs is `nixos-26.05`

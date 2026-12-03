@@ -134,7 +134,8 @@ change; only historical specs may still mention it.
   that does not exist is still an error, never traded for a discovered file.
 - A store inside a cloned repository stays untrusted: no password from the environment or
   the keychain for it, unchanged.
-- Writes are still owner-only and atomic; a failed write leaves the previous file intact.
+- Writes keep their current permissions and atomicity: owner-only file in an owner-only
+  directory; the bootstrap write is atomic and the incremental save is a plain write.
 - A URL whose password would be published by a commit is still written without the
   password, and the hint still names the password environment variable and the keychain.
 
@@ -161,22 +162,33 @@ change; only historical specs may still mention it.
   passwords identically to today: `JMDB_URL` beats the stored active alias, environment
   and keychain passwords apply only to a trusted store, a URL password wins.
 - **FR-009**: jmdb MUST NOT read a store written in the previous format (`connections.json`
-  at any searched location, or any explicit path). A hard break is intended, and it MUST
-  be loud: when a previous-format store is present, a command that needs a connection MUST
-  fail with an error naming that file, MUST NOT create or overwrite a store, and MUST NOT
-  fall back to treating the operator as new.
-- **FR-020**: The refusal in FR-009 MUST tell the operator how to convert, and the same
-  conversion snippet MUST be documented in the jmdb skill and `jmdb/README.md`.
-- **FR-021**: When a new-format store and a previous-format store are both present at the
-  same location, the new-format store MUST be used and the old file MUST produce no
-  error.
+  at any searched location, or any explicit path). A hard break is intended, and when no
+  new-format store is resolved it MUST be loud: a command that needs a connection MUST fail
+  with an error naming that file, MUST NOT create or overwrite a store, and MUST NOT fall back
+  to treating the operator as new.
+- **FR-018**: The refusal in FR-009 MUST tell the operator how to convert, and the same
+  conversion steps MUST be documented in the jmdb skill and `jmdb/README.md`. The steps MUST
+  move the old file aside before any alias is re-added; otherwise the refusal blocks the very
+  command the recipe tells the operator to run.
+- **FR-019**: A previous-format store produces a refusal only when no new-format store is
+  resolved. When a new-format store is resolved and an old file also exists, at any
+  precedence, the new-format store MUST be used and the old file MUST produce no error.
+  Finding the conversion target in the wrong location is the operator's mistake to notice, not a
+  reason to block a working store.
 - **FR-010**: A store that cannot be parsed MUST produce an error naming the file and the
   parse problem, MUST NOT be overwritten, and MUST NOT be treated as an empty store.
 - **FR-011**: An empty store file MUST be treated as "no connections", not as a parse
   error.
-- **FR-012**: A store file written by jmdb MUST remain owner-only (`0600`) in an
-  owner-only directory, written atomically, with the password-stripping and git-ignore
-  behavior unchanged.
+- **FR-012**: A store file written by jmdb MUST remain owner-only (`0600`) inside an
+  owner-only directory, and the password-stripping behavior MUST stay as it is. This feature
+  changes neither the permissions nor the atomicity of either write path.
+- **FR-020**: The git-ignore entry that protects a project-directory store MUST follow the
+  renamed file: after a project store is written, `<project>/.jmdb/.gitignore` MUST ignore the
+  new name and its temp names, including in a project whose ignore file still lists the old name.
+- **FR-021**: An explicit path MUST be refused only when the file it names is the old name.
+  An explicit existing path with any other name MUST be read as the store, and an explicit
+  missing path MUST keep its current `no config at <path>` failure — the legacy probe must
+  never turn a valid explicit path into a refusal.
 - **FR-013**: Unknown keys in a store file MUST be tolerated rather than rejected.
 - **FR-014**: Exit codes, stdout payloads, error envelope types and error text shapes for
   connection handling MUST NOT change, except the file name and format they name.
@@ -206,8 +218,9 @@ change; only historical specs may still mention it.
 - **SC-003**: An operator upgrading with an old store present gets exactly one blocking
   error that names the file and the conversion step; after following it, every saved
   alias resolves (verified by a start-from-old-file test and a post-conversion test).
-- **SC-004**: Zero occurrences of the old file name or format remain in jmdb's skill,
-  README, `llms.txt`, wiki pages or Home Manager module after the change.
+- **SC-004**: No document, skill or module presents the old file name as the live store: the
+  only occurrences of `connections.json` left are the sentinel constant and legacy tests in
+  `jmdb/internal/store`, and the conversion steps that FR-018 requires.
 - **SC-005**: Every command that reads the store reports the same alias, URL, driver and
   read-only state as before the change, for the same logical input.
 
