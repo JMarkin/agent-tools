@@ -9,6 +9,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // useKeychain answers vault lookups from memory, so no test reads the OS keychain.
@@ -34,7 +35,7 @@ func TestUntrustedConfigGetsNoEnvOrKeychainSecret(t *testing.T) {
 	useKeychain(t)
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
 
-	if got := accountPassword(imapAccount(), false); got != "" {
+	if got, _ := accountPassword(imapAccount(), false); got != "" {
 		t.Fatalf("password = %q, want none from an untrusted config", got)
 	}
 }
@@ -45,7 +46,7 @@ func TestUntrustedConfigKeepsItsOwnPassword(t *testing.T) {
 	acc := imapAccount()
 	acc.Password = "file-secret"
 
-	if got := accountPassword(acc, false); got != "file-secret" {
+	if got, _ := accountPassword(acc, false); got != "file-secret" {
 		t.Fatalf("password = %q, want the file value", got)
 	}
 }
@@ -54,7 +55,7 @@ func TestTrustedConfigFallsBackToTheKeychain(t *testing.T) {
 	useKeychain(t)
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
 
-	if got := accountPassword(imapAccount(), true); got != "keychain-secret" {
+	if got, _ := accountPassword(imapAccount(), true); got != "keychain-secret" {
 		t.Fatalf("password = %q, want the keychain value", got)
 	}
 }
@@ -64,7 +65,7 @@ func TestTrustedConfigPrefersTheKeychain(t *testing.T) {
 	useKeychain(t)
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
 
-	if got := accountPassword(imapAccount(), true); got != "keychain-secret" {
+	if got, _ := accountPassword(imapAccount(), true); got != "keychain-secret" {
 		t.Fatalf("password = %q, want the keychain value", got)
 	}
 }
@@ -76,9 +77,38 @@ func TestTrustedConfigUsesTheEnvironmentWhenTheKeyringIsEmpty(t *testing.T) {
 	t.Cleanup(func() { keychainLookup = previous })
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
 
-	if got := accountPassword(imapAccount(), true); got != "env-secret" {
+	if got, _ := accountPassword(imapAccount(), true); got != "env-secret" {
 		t.Fatalf("password = %q, want the env value", got)
 	}
+}
+
+// A locked vault is reported with the manual fix: the tool never unlocks it.
+func TestLockedKeyringNamesTheManualUnlock(t *testing.T) {
+	previous := keychainLookup
+	keychainLookup = func(_, _ string) (string, error) { return "", secret.ErrLocked }
+	t.Cleanup(func() { keychainLookup = previous })
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
+
+	_, err := connectAccount(imapAccount(), true)
+	if errs.Code(err) != errs.CodeConfig {
+		t.Fatalf("code = %d, want %d (%v)", errs.Code(err), errs.CodeConfig, err)
+	}
+	requireContains(t, err.Error(), "rbw unlock")
+	requireContains(t, err.Error(), "your own terminal")
+}
+
+func TestUnavailableKeyringKeepsThePlainDiagnostic(t *testing.T) {
+	previous := keychainLookup
+	keychainLookup = func(_, _ string) (string, error) { return "", errors.New("no rbw") }
+	t.Cleanup(func() { keychainLookup = previous })
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
+
+	_, err := connectAccount(imapAccount(), true)
+	if errs.Code(err) != errs.CodeConfig {
+		t.Fatalf("code = %d, want %d (%v)", errs.Code(err), errs.CodeConfig, err)
+	}
+	requireContains(t, err.Error(), "JMMMAIL_WORK_PASSWORD")
+	requireAbsent(t, err.Error(), "rbw unlock")
 }
 
 // The untrusted case must fail loud, name the variable and the flag, and create

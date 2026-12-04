@@ -119,6 +119,9 @@ type Info struct {
 	Driver     string
 	ReadOnly   bool
 	ConfigPath string
+	// KeyringLocked reports a vault that refused the password read, so the
+	// diagnostic can name the unlock the user performs outside this tool.
+	KeyringLocked bool
 }
 
 type contents struct {
@@ -173,7 +176,7 @@ func Active() (Info, bool, error) {
 	if !ok {
 		return Info{}, false, nil
 	}
-	info.URL = withPassword(info.Alias, info.URL, location.Trusted)
+	info.URL, info.KeyringLocked = withPassword(info.Alias, info.URL, location.Trusted)
 	info.ConfigPath = location.Path
 	return info, true, nil
 }
@@ -193,7 +196,7 @@ func Lookup(alias string) (Conn, bool, error) {
 	if !ok {
 		return Conn{}, false, nil
 	}
-	conn.URL = withPassword(alias, conn.URL, location.Trusted)
+	conn.URL, _ = withPassword(alias, conn.URL, location.Trusted)
 	return conn, true, nil
 }
 
@@ -220,20 +223,37 @@ func (c *contents) pick(alias *string) (Info, bool) {
 }
 
 // withPassword attaches the password resolved from the keyring or the
-// environment. A URL that carries its own password is the explicit source and wins.
-func withPassword(alias, rawURL string, trusted bool) string {
+// environment. A URL that carries its own password is the explicit source and
+// wins. The second result reports a locked vault, which the caller names instead
+// of unlocking it.
+func withPassword(alias, rawURL string, trusted bool) (string, bool) {
 	if !trusted {
-		return rawURL
+		return rawURL, false
 	}
 	user, ok := passwordUser(rawURL)
 	if !ok {
-		return rawURL
+		return rawURL, false
 	}
-	password := secret.Resolve(PasswordEnv(alias), KeychainService, alias, "", keychain)
+	value, err := keychain(KeychainService, alias)
+	password := value
 	if password == "" {
-		return rawURL
+		password = os.Getenv(PasswordEnv(alias))
 	}
-	return secret.WithPassword(withoutUser(rawURL), user, password)
+	if password == "" {
+		return rawURL, errors.Is(err, secret.ErrLocked)
+	}
+	return secret.WithPassword(withoutUser(rawURL), user, password), false
+}
+
+// URLCredential reports the password a saved URL carries itself, and whether the
+// URL names a user that still needs one from the environment or the keychain.
+func URLCredential(rawURL string) (password string, needs bool) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.User == nil {
+		return "", false
+	}
+	password, has := parsed.User.Password()
+	return password, !has
 }
 
 // passwordUser reports the user of a URL that carries no password of its own.

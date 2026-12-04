@@ -9,6 +9,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // write puts a config file into a temp dir and returns its path.
@@ -246,7 +247,7 @@ func TestResolveTokenUsesTheKeychain(t *testing.T) {
 	if got := target.Secret(); got != "from-keychain" {
 		t.Fatalf("Secret = %q, want the keychain value", got)
 	}
-	if len(*asked) != 1 || (*asked)[0] != keychainService+"/unit" {
+	if len(*asked) != 1 || (*asked)[0] != KeychainService+"/unit" {
 		t.Fatalf("keychain asked %v, want one lookup for the target", *asked)
 	}
 }
@@ -259,6 +260,26 @@ func TestResolveTokenFailsADiscoveredConfigWithoutAToken(t *testing.T) {
 		t.Fatalf("code = %d, want %d (%v)", errs.CodeOf(err), errs.Config, err)
 	}
 	for _, fragment := range []string{"has no token", TokenEnv("unit"), EnvPath} {
+		if !strings.Contains(err.Error(), fragment) {
+			t.Fatalf("error %q does not name %q", err, fragment)
+		}
+	}
+}
+
+// TestResolveTokenNamesTheManualUnlock covers FR-020: a locked vault is a
+// diagnostic, never something jconf retries or unlocks.
+func TestResolveTokenNamesTheManualUnlock(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "")
+	prev := keychain
+	keychain = func(string, string) (string, error) { return "", secret.ErrLocked }
+	t.Cleanup(func() { keychain = prev })
+	target := &Target{Name: "unit", URL: "https://example.com"}
+
+	err := target.ResolveToken("", true)
+	if errs.CodeOf(err) != errs.Config {
+		t.Fatalf("code = %d, want %d (%v)", errs.CodeOf(err), errs.Config, err)
+	}
+	for _, fragment := range []string{"keyring is locked", "rbw unlock", TokenEnv("unit")} {
 		if !strings.Contains(err.Error(), fragment) {
 			t.Fatalf("error %q does not name %q", err, fragment)
 		}

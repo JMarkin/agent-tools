@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
@@ -65,10 +67,10 @@ func stubGit(t *testing.T, allowed bool) {
 }
 
 // jget runs one jget invocation and returns its code and streams.
-func jget(t *testing.T, args ...string) (int, string, string) {
+func jget(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code := Main(args, &out, &errOut)
+	code = Main(args, &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
@@ -290,5 +292,115 @@ func TestConfigScopes(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "--global and --local cannot be combined") {
 		t.Errorf("the conflict is not named:\n%s", errOut)
+	}
+}
+
+// subcommand reports the named child of cmd, nil when it is absent.
+func subcommand(cmd *cobra.Command, name string) *cobra.Command {
+	for _, child := range cmd.Commands() {
+		if child.Name() == name {
+			return child
+		}
+	}
+	return nil
+}
+
+// jget has no required field, so the wizard would ask nothing.
+func TestConfigRegistersEveryActionButInit(t *testing.T) {
+	configHome(t)
+	root := NewRoot(&bytes.Buffer{}, &bytes.Buffer{})
+
+	configCmd := subcommand(root, "config")
+	if configCmd == nil {
+		t.Fatal("config is not registered")
+	}
+	for _, name := range []string{"show", "path", "set", "unset", "edit"} {
+		if subcommand(configCmd, name) == nil {
+			t.Errorf("config %s is missing", name)
+		}
+	}
+	if subcommand(configCmd, "init") != nil {
+		t.Fatal("jget has no required fields, so config init must stay absent")
+	}
+	if setup := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil).configAdapter(root).Setup; setup != nil {
+		t.Fatal("a Setup makes the shared command register config init")
+	}
+}
+
+const credentialFixture = `
+[github]
+token = "ghp-secret-token"
+
+[[code_hosts]]
+kind = "gitlab"
+url = "https://gitlab.example.com"
+token = "glpat-secret"
+
+[[code_hosts]]
+kind = "github"
+url = "https://github.com"
+`
+
+func TestCredentialsListEverySourceAsOptional(t *testing.T) {
+	home := configHome(t)
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GITLAB_TOKEN", "")
+	if err := os.MkdirAll(filepath.Dir(settingsPath(t)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath(t), []byte(credentialFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedSession(t, home, "work", "example.com")
+
+	creds, err := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil).credentialInventory(libconfig.Location{})
+	if err != nil {
+		t.Fatalf("credentials: %v", err)
+	}
+	want := []struct{ name, env, account string }{
+		{"github.token", "GITHUB_TOKEN", "github"},
+		{"code_hosts[0].token", "JGET_GITLAB_TOKEN", "gitlab.example.com"},
+		{"code_hosts[1].token", "GITHUB_TOKEN", "github.com"},
+		{"session work user", "JGET_LOGIN_WORK_USER", "work"},
+		{"session work password", "JGET_LOGIN_WORK_PASSWORD", "work"},
+		{"session work cookies", "", "work"},
+	}
+	if len(creds) != len(want) {
+		t.Fatalf("creds = %+v, want %d entries", creds, len(want))
+	}
+	for i, expected := range want {
+		got := creds[i]
+		if got.Name != expected.name || got.EnvName != expected.env || got.Account != expected.account {
+			t.Errorf("cred %d = %+v, want %s/%s/%s", i, got, expected.name, expected.env, expected.account)
+		}
+		if got.Required {
+			t.Errorf("%s is required, but an anonymous run works", got.Name)
+		}
+		if !got.Trusted {
+			t.Errorf("%s is untrusted, but the environment answers whatever file jget found", got.Name)
+		}
+		if got.Service != keyringService {
+			t.Errorf("%s service = %q, want %q", got.Name, got.Service, keyringService)
+		}
+	}
+	if creds[0].ConfigValue != "ghp-secret-token" || creds[1].ConfigValue != "glpat-secret" {
+		t.Error("the file source cannot answer for the token the file holds")
+	}
+	if creds[5].ConfigValue != "stored" {
+		t.Errorf("the cookie jar credential = %+v, want the stored jar reported", creds[5])
+	}
+}
+
+func TestCredentialsOfAnEmptyHomeAreEmpty(t *testing.T) {
+	configHome(t)
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GITLAB_TOKEN", "")
+
+	creds, err := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil).credentialInventory(libconfig.Location{})
+	if err != nil {
+		t.Fatalf("credentials: %v", err)
+	}
+	if len(creds) != 0 {
+		t.Fatalf("creds = %+v, want none when nothing is configured", creds)
 	}
 }

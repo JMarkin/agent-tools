@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"sort"
+
 	"github.com/spf13/cobra"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // newConfigAdapter binds the shared config commands to jmdb's store and key space.
@@ -16,7 +19,41 @@ func newConfigAdapter() configcmd.Adapter {
 		Tool:         store.Tool,
 		ExplicitPath: explicitStorePath,
 		Effective:    effectiveStore,
+		Credentials:  aliasCredentials,
+		Setup:        setupConfig,
 	}
+}
+
+// aliasCredentials lists one password per configured alias. Only the active
+// connection is required, and only when its URL carries no password: that is the
+// case a run cannot recover from on its own.
+func aliasCredentials(loc libconfig.Location) ([]secret.Credential, error) {
+	doc, err := libconfig.ReadDocument(loc.Path)
+	if err != nil {
+		return nil, err
+	}
+	connections, _ := doc["connections"].(map[string]any)
+	active, _ := doc["active"].(string)
+	aliases := make([]string, 0, len(connections))
+	for alias := range connections {
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	creds := make([]secret.Credential, 0, len(aliases))
+	for _, alias := range aliases {
+		table, _ := connections[alias].(map[string]any)
+		rawURL, _ := table["url"].(string)
+		creds = append(creds, secret.Credential{
+			Name:    "connections." + alias + ".url",
+			EnvName: store.PasswordEnv(alias),
+			Service: store.KeychainService,
+			Account: alias,
+			Trusted: loc.Trusted,
+			// A URL that names its own password needs nothing else.
+			Required: alias == active && store.WithoutPassword(rawURL) == rawURL,
+		})
+	}
+	return creds, nil
 }
 
 // explicitStorePath reads the flag only: libconfig.Locate adds $JMDB_CONFIG itself.

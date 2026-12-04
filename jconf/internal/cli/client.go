@@ -6,20 +6,14 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/confluence"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
-	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 )
 
-// loadTarget resolves the config, bootstraps it when it is absent, and picks the
-// target. It is the only place that can prompt.
+// loadTarget resolves the config and picks the target. A missing file is a
+// diagnostic naming `config init`, never a prompt.
 func loadTarget(cmd *cobra.Command) (*config.Target, error) {
 	loc, err := locateFor(cmd)
 	if err != nil {
 		return nil, err
-	}
-	if loc.Missing && !loc.Explicit && libconfig.Promptable() {
-		if err := bootstrap(cmd, loc.Path); err != nil {
-			return nil, err
-		}
 	}
 	return pickTarget(cmd, loc)
 }

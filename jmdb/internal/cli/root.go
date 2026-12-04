@@ -13,7 +13,6 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/dberr"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
-	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
@@ -120,9 +119,10 @@ func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	}
 }
 
-// active resolves the active connection and bootstraps a missing store when a
-// terminal can answer the questions. Nothing is created without one.
+// active resolves the active connection. A missing store never prompts: setup is
+// the explicit `config init`, so an ordinary command only reports where to start.
 func active(cmd *cobra.Command) (store.Info, bool, error) {
+	_ = cmd
 	// JMDB_URL names the database directly, so it must not meet the store refusal at all.
 	if os.Getenv("JMDB_URL") != "" {
 		return store.Active()
@@ -132,12 +132,7 @@ func active(cmd *cobra.Command) (store.Info, bool, error) {
 		return store.Info{}, false, dberr.Config("%v", err)
 	}
 	if location.Missing {
-		if location.Explicit || !libconfig.Promptable() {
-			return store.Info{}, false, dberr.Config("no config at %s", location.Path)
-		}
-		if err := bootstrap(cmd, location.Path); err != nil {
-			return store.Info{}, false, err
-		}
+		return store.Info{}, false, dberr.Config("no config at %s\nhint: run jmdb config init to create it", location.Path)
 	}
 	return store.Active()
 }

@@ -20,7 +20,7 @@ func stubGit(t *testing.T, ignored, repo bool) {
 	t.Cleanup(func() { libconfig.IgnoreState = prev })
 }
 
-// sample is a one-target config the writer accepts.
+// sample is a one-target config the wizard's builder accepts.
 func sample() *Config {
 	return &Config{
 		Default: "unit",
@@ -30,6 +30,19 @@ func sample() *Config {
 			Token: "s3cr3t",
 		}},
 	}
+}
+
+// publish writes the body the way the shared wizard does.
+func publish(t *testing.T, path string, cfg *Config) (string, bool) {
+	t.Helper()
+	body, keepToken, err := NewDocument(path, cfg)
+	if err != nil {
+		t.Fatalf("NewDocument: %v", err)
+	}
+	if err := libconfig.WriteNew(path, body); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	return string(body), keepToken
 }
 
 // assertMode fails when path has another permission mode.
@@ -44,30 +57,15 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 	}
 }
 
-// assertNoTemp fails when a write-temp file survived.
-func assertNoTemp(t *testing.T, dir string) {
-	t.Helper()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("readdir %s: %v", dir, err)
-	}
-	for _, entry := range entries {
-		if strings.Contains(entry.Name(), ".tmp-") {
-			t.Fatalf("temp file %q left behind", entry.Name())
-		}
-	}
-}
-
-func TestWriteNewCreatesPrivateFiles(t *testing.T) {
+func TestNewDocumentCreatesPrivateFiles(t *testing.T) {
 	stubGit(t, true, true)
-	dir := t.TempDir()
-	path := filepath.Join(dir, ProjectDir, ProjectFile)
-	written, err := WriteNew(path, sample())
-	if err != nil {
-		t.Fatalf("WriteNew: %v", err)
-	}
-	if !written {
+	path := filepath.Join(t.TempDir(), ProjectDir, ProjectFile)
+	body, keepToken := publish(t, path, sample())
+	if !keepToken {
 		t.Fatal("token dropped although git ignores the path")
+	}
+	if !strings.Contains(body, "s3cr3t") {
+		t.Fatalf("document = %q, want the token", body)
 	}
 	assertMode(t, path, 0o600)
 	assertMode(t, filepath.Dir(path), 0o700)
@@ -78,37 +76,12 @@ func TestWriteNewCreatesPrivateFiles(t *testing.T) {
 	if string(ignore) != ProjectFile+"*\n" {
 		t.Fatalf(".gitignore = %q, want the config glob", ignore)
 	}
-	assertNoTemp(t, filepath.Dir(path))
 }
 
-func TestWriteNewNeverReplaces(t *testing.T) {
+func TestNewDocumentRoundTrips(t *testing.T) {
 	stubGit(t, true, true)
 	path := filepath.Join(t.TempDir(), ProjectDir, ProjectFile)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	const original = "default = \"old\"\n"
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if _, err := WriteNew(path, sample()); err == nil {
-		t.Fatal("WriteNew replaced an existing config")
-	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if string(body) != original {
-		t.Fatalf("existing config = %q, want it untouched", body)
-	}
-}
-
-func TestWriteNewRoundTrips(t *testing.T) {
-	stubGit(t, true, true)
-	path := filepath.Join(t.TempDir(), ProjectDir, ProjectFile)
-	if _, err := WriteNew(path, sample()); err != nil {
-		t.Fatalf("WriteNew: %v", err)
-	}
+	publish(t, path, sample())
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -126,7 +99,7 @@ func TestWriteNewRoundTrips(t *testing.T) {
 	}
 }
 
-func TestWriteNewDropsTokenWhenIgnoredIsUnknown(t *testing.T) {
+func TestNewDocumentDropsTokenWhenIgnoredIsUnknown(t *testing.T) {
 	cases := []struct {
 		name    string
 		ignored bool
@@ -141,38 +114,24 @@ func TestWriteNewDropsTokenWhenIgnoredIsUnknown(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stubGit(t, tc.ignored, tc.repo)
 			path := filepath.Join(t.TempDir(), ProjectDir, ProjectFile)
-			written, err := WriteNew(path, sample())
-			if err != nil {
-				t.Fatalf("WriteNew: %v", err)
+			body, keepToken := publish(t, path, sample())
+			if keepToken != tc.want {
+				t.Fatalf("keepToken = %v, want %v", keepToken, tc.want)
 			}
-			if written != tc.want {
-				t.Fatalf("written = %v, want %v", written, tc.want)
-			}
-			body, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read: %v", err)
-			}
-			if hasToken := strings.Contains(string(body), "s3cr3t"); hasToken != tc.want {
-				t.Fatalf("file has token = %v, want %v (%q)", hasToken, tc.want, body)
+			if hasToken := strings.Contains(body, "s3cr3t"); hasToken != tc.want {
+				t.Fatalf("document has token = %v, want %v (%q)", hasToken, tc.want, body)
 			}
 		})
 	}
 }
 
-func TestWriteNewCleansUpAfterFailure(t *testing.T) {
+func TestNewDocumentReportsABlockedDirectory(t *testing.T) {
 	stubGit(t, true, true)
-	path := filepath.Join(t.TempDir(), ProjectDir, ProjectFile)
-	if err := os.MkdirAll(path, 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
+	blocker := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
+		t.Fatalf("write blocker: %v", err)
 	}
-	if _, err := WriteNew(path, sample()); err == nil {
-		t.Fatal("WriteNew wrote over a directory")
-	}
-	entries, err := os.ReadDir(filepath.Dir(path))
-	if err != nil {
-		t.Fatalf("readdir: %v", err)
-	}
-	if len(entries) != 1 || entries[0].Name() != ProjectFile {
-		t.Fatalf("leftovers = %v, want only %q", entries, ProjectFile)
+	if _, _, err := NewDocument(filepath.Join(blocker, ProjectFile), sample()); err == nil {
+		t.Fatal("NewDocument under a regular file = nil error, want a failure")
 	}
 }

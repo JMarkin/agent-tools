@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -9,6 +10,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // newConfigAdapter binds the shared config commands to jconf's file and key space.
@@ -20,7 +22,41 @@ func newConfigAdapter(root *cobra.Command) configcmd.Adapter {
 		ExplicitPath: explicitConfigPath,
 		Effective:    func(loc config.Location) ([]configcmd.Entry, error) { return effectiveConfig(root, loc) },
 		SecretKey:    tokenEnv,
+		Credentials:  targetCredentials,
+		Setup:        setupConfig,
 	}
+}
+
+// targetCredentials lists one token per configured target. Only the default
+// target's token is required: a run without --target cannot work without it.
+func targetCredentials(loc libconfig.Location) ([]secret.Credential, error) {
+	doc, err := libconfig.ReadDocument(loc.Path)
+	if err != nil {
+		return nil, err
+	}
+	targets, _ := doc["targets"].(map[string]any)
+	fallback, _ := doc["default"].(string)
+	names := make([]string, 0, len(targets))
+	for name := range targets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	creds := make([]secret.Credential, 0, len(names))
+	for _, name := range names {
+		table, _ := targets[name].(map[string]any)
+		token, _ := table["token"].(string)
+		creds = append(creds, secret.Credential{
+			Name:        "targets." + name + ".token",
+			EnvName:     config.TokenEnv(name),
+			Service:     config.KeychainService,
+			Account:     name,
+			ConfigKey:   "targets." + name + ".token",
+			ConfigValue: token,
+			Trusted:     loc.Trusted,
+			Required:    name == fallback,
+		})
+	}
+	return creds, nil
 }
 
 // explicitConfigPath reads the flag only: libconfig.Locate adds $JCONF_CONFIG itself.

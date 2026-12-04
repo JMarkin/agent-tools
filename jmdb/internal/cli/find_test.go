@@ -223,7 +223,7 @@ func TestFindWithoutConnection(t *testing.T) {
 	runSteps(t, []step{{
 		name:     "no-conn",
 		args:     []string{"find", "us"},
-		wantErr:  "error:no_conn|no config at .jmdb/config.toml\n",
+		wantErr:  "error:no_conn|no config at .jmdb/config.toml\nhint: run jmdb config init to create it\n",
 		wantCode: 3,
 	}})
 }

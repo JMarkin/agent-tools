@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"os"
 	"strconv"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
@@ -8,6 +10,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox/ews"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox/imap"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -21,30 +24,54 @@ var keychainLookup secret.Lookup = secret.Chain
 // connectAccount resolves the password and opens the backend for the account's
 // protocol. An untrusted config gets only the password written in the file.
 func connectAccount(acc *config.Account, trusted bool) (mailbox.Backend, error) {
-	password := accountPassword(acc, trusted)
+	password, keyringErr := accountPassword(acc, trusted)
 	if password == "" {
 		if !trusted {
 			return nil, errs.Config("account %q: a config in the working directory gets no env or "+
 				"keychain secret and has no password; set %s and pass --config, or put password in that file",
 				acc.Name, acc.EnvPasswordName())
 		}
-		return nil, errs.Config("account %q: no password in %s, keychain %q or the config file",
+		missing := liberrs.New(liberrs.Config, "account %q: no password in %s, keychain %q or the config file",
 			acc.Name, acc.EnvPasswordName(), acc.KeychainService)
+		if errors.Is(keyringErr, secret.ErrLocked) {
+			return nil, missing.WithHint("unlock the keyring in your own terminal first: rbw unlock")
+		}
+		return nil, missing
 	}
 	return openBackend(acc, password)
 }
 
-// accountPassword resolves the keyring, the env, then the file. A config that
-// arrived with a cloned repository must not receive the user's password.
-func accountPassword(acc *config.Account, trusted bool) string {
+// accountPassword resolves the keyring, the env, then the file, and returns the
+// keyring's failure so a locked vault can be named. A config that arrived with a
+// cloned repository must not receive the user's password.
+func accountPassword(acc *config.Account, trusted bool) (string, error) {
 	envName, service := acc.EnvPasswordName(), acc.KeychainService
 	if !trusted {
 		envName, service = "", ""
 	}
-	password := secret.Resolve(envName, service, acc.Email, acc.Password, keychainLookup)
+	password, keyringErr := keyringPassword(service, acc.Email)
+	if password == "" && envName != "" {
+		password = os.Getenv(envName)
+	}
+	if password == "" {
+		password = acc.Password
+	}
 	errs.Register(password)
 	errs.Register(acc.Password)
-	return password
+	return password, keyringErr
+}
+
+// keyringPassword reads the keyring seam; a run without service or account has
+// nothing to look up.
+func keyringPassword(service, account string) (string, error) {
+	if service == "" || account == "" {
+		return "", nil
+	}
+	value, err := keychainLookup(service, account)
+	if err != nil {
+		return "", err
+	}
+	return value, nil
 }
 
 // openBackend picks the protocol from the account, never from a default.

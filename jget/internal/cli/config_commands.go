@@ -11,12 +11,16 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/session"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // envKeys mirrors applyEnv: the variable that overrides a setting. A setting the
 // loader reads from no variable is absent here and stays a file or default value.
+//
+//nolint:gosec // variable names only: no credential value appears in this table.
 var envKeys = map[string]string{
 	"archive":            "JGET_ARCHIVE",
 	"archive_dir":        "JGET_ARCHIVE_DIR",
@@ -37,7 +41,8 @@ var envKeys = map[string]string{
 	"verbose":            "JGET_VERBOSE",
 }
 
-// configAdapter binds the shared `config` commands to jget's settings file.
+// configAdapter binds the shared `config` commands to jget's settings file. jget
+// has no required field, so it stays without Setup and registers no `config init`.
 func (a *app) configAdapter(root *cobra.Command) configcmd.Adapter {
 	return configcmd.Adapter{
 		Tool: Tool,
@@ -48,8 +53,82 @@ func (a *app) configAdapter(root *cobra.Command) configcmd.Adapter {
 		Effective: func(loc libconfig.Location) ([]configcmd.Entry, error) {
 			return a.effectiveEntries(loc, root.PersistentFlags())
 		},
-		SecretKey: a.tokenKey,
+		SecretKey:   a.tokenKey,
+		Credentials: a.credentialInventory,
 	}
+}
+
+// keyringService is the identity a jget credential would answer under. jget reads
+// tokens from the environment and the file only, so this names where one could
+// live: shortcut, revisit when a run reads a keyring.
+const keyringService = "jget"
+
+// credentialInventory lists every credential a run may read. jget answers
+// anonymously until one of them answers, so not one is required. The location is
+// irrelevant: jget reads the environment whatever file it found.
+func (a *app) credentialInventory(libconfig.Location) ([]secret.Credential, error) {
+	creds := a.tokenCredentials()
+	sessions, err := session.New(a.cfg.StateDir).List()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range sessions {
+		creds = append(creds, sessionCredentials(name)...)
+	}
+	return creds, nil
+}
+
+// tokenCredentials lists the token of every declaration: the [github] section
+// first, then the project file's code hosts, then the user's.
+func (a *app) tokenCredentials() []secret.Credential {
+	creds := make([]secret.Credential, 0, 1+len(a.cfg.CodeHosts)+len(a.project.CodeHosts))
+	if a.compatDeclared() {
+		creds = append(creds, tokenCredential("github.token", "GITHUB_TOKEN", "github",
+			"github.token", a.compatToken()))
+	}
+	for _, hosts := range [][]CodeHostEntry{a.project.CodeHosts, a.cfg.CodeHosts} {
+		for i, entry := range hosts {
+			key := "code_hosts[" + strconv.Itoa(i) + "].token"
+			creds = append(creds, tokenCredential(key, hostTokenEnv(hosts, key),
+				baseHost(entry.URL), key, entry.Token))
+		}
+	}
+	return creds
+}
+
+// tokenCredential describes one token field; its value stays a yes/no answer.
+func tokenCredential(name, envName, account, key, value string) secret.Credential {
+	return secret.Credential{
+		Name:        name,
+		EnvName:     envName,
+		Service:     keyringService,
+		Account:     account,
+		ConfigKey:   key,
+		ConfigValue: value,
+		Trusted:     true,
+	}
+}
+
+// compatToken is the [github] token the run would use, in its own order.
+func (a *app) compatToken() string {
+	for _, section := range []GitHubConfig{a.project.GitHub, a.cfg.GitHub} {
+		if token := strings.TrimSpace(section.Token); token != "" {
+			return token
+		}
+	}
+	return ""
+}
+
+// sessionCredentials names the two login variables and the stored jar of one
+// session: all three carry the same login.
+func sessionCredentials(name string) []secret.Credential {
+	prefix := "JGET_LOGIN_" + strings.ToUpper(name)
+	base := secret.Credential{Service: keyringService, Account: name, Trusted: true}
+	user, password, jar := base, base, base
+	user.Name, user.EnvName = "session "+name+" user", prefix+"_USER"
+	password.Name, password.EnvName = "session "+name+" password", prefix+"_PASSWORD"
+	jar.Name, jar.ConfigKey, jar.ConfigValue = "session "+name+" cookies", "session "+name, "stored"
+	return []secret.Credential{user, password, jar}
 }
 
 // effectiveEntries loads the destination the way a run would and flattens it, so
