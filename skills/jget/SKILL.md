@@ -223,6 +223,29 @@ jget --print-config             # the resolved configuration
 `JGET_*` variables beat the file (`JGET_MAX_STALE`, `JGET_VERBOSE`,
 `JGET_KITESURF_ARTIFACT`, ...); flags beat both.
 
+### Config commands
+
+```sh
+jget config                     # = config show: path plus every value with its origin
+jget config path                # the path only; creates nothing
+jget config set max_stale=2h
+jget config unset engine_idle   # absent key: notice on stderr, exit 0
+jget config edit                # $VISUAL, else $EDITOR; keeps comments and order
+jget config show --global       # user file; --local is ./.jget/settings.toml
+jget auth status                # sources per credential, never a value
+```
+
+`config show` prints `path = <path>` first, then sorted `key = value # origin` lines, origins
+`file`, `default`, `env`, `flag`; a token prints as `<masked>`. A missing file exits 0 with
+the defaults. `--global` with `--local` is a usage error. `config set` applies its whole batch
+or nothing and re-serialises the file, so comments and order are lost; `config edit` keeps
+them. jget has no required field, so it has no `config init` and no setup prompt.
+
+`auth status` lists `rbw`, `security`, `env` and `file` per credential with `selected`,
+`unavailable`, `locked`, `not applicable (untrusted config)` or `not tried`. A token reaches a
+run from the environment and the file only: the keyring rows name where one could live, and a
+locked vault is reported, never unlocked.
+
 ## Exit codes
 
 | Code | Meaning |

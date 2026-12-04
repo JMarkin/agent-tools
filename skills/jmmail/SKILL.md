@@ -21,14 +21,17 @@ when a script needs structure. Errors are one line on stderr.
   4. `$XDG_CONFIG_HOME/jmmail/config.toml`
   5. `~/.config/jmmail/config.toml`
 - A password, resolved in this order:
-  1. env `JMMMAIL_<ACCOUNT>_PASSWORD` (account name upper-cased, `-` → `_`)
-  2. macOS keychain: `security add-generic-password -s jmmail -a user@example.com -w`
+  1. the keyring: `rbw` (`rbw add jmmail user@example.com`), then the macOS keychain
+     (`security add-generic-password -s jmmail -a user@example.com -w`)
+  2. env `JMMMAIL_<ACCOUNT>_PASSWORD` (account name upper-cased, `-` → `_`)
   3. `password` in the account section (discouraged)
 
   Steps 1 and 2 apply only to a trusted config (`--config`, `JMMMAIL_CONFIG`,
   XDG or home). A file discovered in `./.jmmail/` can arrive with a cloned
-  repository, so it gets no env or keychain secret: put `password` in that
-  file, or move it and pass `--config`.
+  repository, so it gets no keyring or env secret: put `password` in that
+  file, or move it and pass `--config`. A locked `rbw` vault is never unlocked:
+  `auth status` reports `locked`, the diagnostic names `rbw unlock`, and the
+  run continues on the next source.
 
 Example config (`example.com` only, no real hosts):
 
@@ -59,6 +62,31 @@ username = "user@example.com"
 ```
 
 ## Commands
+
+### Config: `config` and `auth status`
+
+```
+jmmail config                   # = config show: path plus every value with its origin
+jmmail config path              # the path only; creates nothing
+jmmail config set accounts.work.body_days=14
+jmmail config unset accounts.work.sync_interval   # absent key: notice on stderr, exit 0
+jmmail config init              # asks account, protocol, email, endpoint, password
+jmmail config edit              # $VISUAL, else $EDITOR; keeps comments and order
+jmmail config show --global     # user file; --local is ./.jmmail/config.toml
+jmmail auth status              # credential sources and their state, never a value
+```
+
+`config show` prints `path = <path>` first, then sorted `key = value # origin` lines, origins
+`file`, `default`, `env`, `flag`; a password prints as `<masked>`. A missing file exits 0 with
+the defaults. `--global` with `--local` is a usage error. `config set` applies its whole batch
+or nothing and re-serialises the file, so comments and order are lost; `config edit` keeps
+them. `config init` needs a terminal and refuses to overwrite an existing file.
+
+`auth status` lists `rbw`, `security`, `env` and `file` per credential with `selected`,
+`unavailable`, `locked`, `not applicable (untrusted config)` or `not tried`.
+
+A missing config never prompts: an ordinary command reports `no config at <path>` with a
+`jmmail config init` hint and creates nothing.
 
 ### Headers: `list` and `search`
 

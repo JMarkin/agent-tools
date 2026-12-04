@@ -40,8 +40,9 @@ readonly = true
 ```
 
 `url` is required, `driver` is informational (engine detection uses the URL), and an absent
-`readonly` means writable. `#` comments and blank lines are legal on read; a write by jmdb
-re-serialises the file, so comments are dropped and keys are sorted in place.
+`readonly` means writable. `#` comments and blank lines are legal on read; a write by jmdb or
+by `config set` re-serialises the file, so comments are dropped and keys are sorted in place.
+`config edit` is the path that keeps them.
 
 A `connections.json` is never read. While one sits at a searched location and no
 `config.toml` resolves, every command that needs a connection stops with:
@@ -60,19 +61,21 @@ Convert in this order — the refusal blocks `jmdb connect`, so the old file mov
 A password comes from the first source that has one:
 
 1. a password inside the saved connection's URL (the explicit source),
-2. env `JMDB_<ALIAS>_PASSWORD` (alias upper-cased, anything outside `A-Z0-9` → `_`),
-3. the OS keychain: `security add-generic-password -s jmdb -a <alias> -w`.
+2. the keyring: `rbw` (`rbw add jmdb <alias>`), then the macOS keychain
+   (`security add-generic-password -s jmdb -a <alias> -w`),
+3. env `JMDB_<ALIAS>_PASSWORD` (alias upper-cased, anything outside `A-Z0-9` → `_`).
 
 Sources 2 and 3 apply only to a trusted file (`--config`, `JMDB_CONFIG`, XDG or home). A
-file discovered in `./.jmdb/` can arrive with a cloned repository, so it gets no env or
-keychain password: put `password` in the URL of that file, or name it with `--config`.
+file discovered in `./.jmdb/` can arrive with a cloned repository, so it gets no keyring or
+env password: put `password` in the URL of that file, or name it with `--config`. A locked
+`rbw` vault is never unlocked: the run reports it and falls through to the next source.
 
-With no file anywhere and a terminal attached, the first command that needs a connection
-asks `Connection URL:` and `Connection alias:`, writes `./.jmdb/config.toml` and
-continues with that alias active. A URL whose password git would publish is written
-without it, and the hint names `JMDB_<ALIAS>_PASSWORD` and the keychain. Without a
-terminal the command fails with exit code 3 (`error:no_conn|no config at <path>`) and
-creates nothing.
+With no file anywhere an ordinary command never prompts and never creates one: it exits 3
+with `error:no_conn|no config at <path>` plus the hint line
+`hint: run jmdb config init to create it`. `jmdb config init` asks `Connection URL:` and
+`Connection alias:`, needs a terminal, refuses to overwrite an existing file, and a
+cancellation creates nothing. A URL whose password git would publish is written without it,
+and the hint names `JMDB_<ALIAS>_PASSWORD` and the keyring.
 
 ### Read-only connections
 
@@ -118,6 +121,33 @@ Two stated limits:
   temporary tables and `SET TIME ZONE …` do not carry over. Use a writable connection for scripts that
   depend on session state.
 - SQLite `ATTACH '<other file>'` opens that file writable: `mode=ro` covers only the file in the URL.
+
+## Config commands
+
+```sh
+jmdb config                     # = config show
+jmdb config path                # the file path; creates nothing
+jmdb config set connections.prod.url=postgresql://user@host/shop
+jmdb config unset connections.prod.readonly       # absent key: notice on stderr, exit 0
+jmdb config init                # asks the URL and the alias, then writes the file
+jmdb config edit                # $VISUAL, else $EDITOR; keeps comments and order
+jmdb config show --global       # user file; --local is ./.jmdb/config.toml
+jmdb auth status                # credential sources with their state, never a value
+```
+
+`config show` prints `path = <path>` first, then lexicographically sorted
+`key = value # origin` lines, origins `file`, `default`, `env`, `flag`. A credential prints
+as `<masked>`. A missing file still exits 0 with the defaults. `--global` with `--local` is
+a usage error.
+
+`config set k=v …` applies the whole batch or none, refuses a credential for a
+git-published destination, and re-serialises the file, so comments and order are lost.
+`config edit` is the path that keeps them.
+
+`auth status` lists every source per credential in order — `rbw`, `security`, `env`, `file` —
+with `selected`, `unavailable`, `locked`, `not applicable (untrusted config)` or `not tried`.
+It exits 0 when no required credential is unanswered, and non-zero (the tool's config code)
+when one is. A locked `rbw` vault is reported, never unlocked.
 
 ## Quick Start
 
@@ -341,7 +371,7 @@ ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=tru
 
 ## Common Mistakes
 
-- Querying without connecting first — run `jmdb connect`, set `JMDB_URL`, or answer the setup prompt once.
+- Querying without connecting first — run `jmdb connect`, set `JMDB_URL`, or run `jmdb config init` once.
 - Forgetting that LIMIT 20 is applied by default — use `--limit 0` if you need all rows.
 - Treating `\N` as a literal value — it means NULL.
 - Using `exec` for SELECT — use `q` instead; `exec` returns only `affected:N`.

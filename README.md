@@ -26,7 +26,7 @@ inputs.agent-tools.url = "git+https://git.jmarkin.ru/jmarkin/agent-tools";
 ```nix
 home.packages = [ inputs.agent-tools.packages.${pkgs.system}.jmdb ];
 
-# или модуль: бинарь, env и декларативные подключения
+# или модуль: бинарь, env и shell-комплишены; файлы конфига модуль не пишет
 programs.jmdb.enable = true;
 ```
 

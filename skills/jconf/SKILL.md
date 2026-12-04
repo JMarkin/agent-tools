@@ -35,14 +35,41 @@ max_download = "52428800"             # bytes per attachment; default 50 MiB
 The token comes from the first source that has one:
 
 1. `--token`, which is never stored anywhere,
-2. `JCONF_<TARGET>_TOKEN`,
-3. the OS keychain, service `jconf`, account `<TARGET>`,
+2. the keyring: `rbw` (`rbw add jconf <target>`), then the macOS keychain,
+3. `JCONF_<TARGET>_TOKEN`,
 4. `token` in the file.
 
 Sources 2 and 3 apply only to a trusted config: one named by `--config` or `JCONF_CONFIG`, or
 found under the XDG directory or `$HOME`. A config discovered in `./.jconf/` arrives with a
 clone, so it never reaches outside its own file; put the token in the file, or name it with
 `--config`. A token-less discovered config fails with exit code 3 and names the alternatives.
+A locked `rbw` vault is never unlocked: `auth status` reports `locked`, the diagnostic names
+`rbw unlock`, and the run continues on the next source.
+
+A missing config never prompts: an ordinary command exits 3 with `no config at <path>` and a
+`jconf config init` hint, and creates nothing. `config init` asks the URL, the token and the
+target name, needs a terminal, and refuses to overwrite an existing file.
+
+```sh
+jconf config                    # = config show: path plus every value with its origin
+jconf config path               # the path only; creates nothing
+jconf config set targets.prod.timeout=30s
+jconf config unset targets.prod.max_download   # absent key: notice on stderr, exit 0
+jconf config init               # asks the URL, the token and the target name
+jconf config edit               # $VISUAL, else $EDITOR; keeps comments and order
+jconf config show --global      # user file; --local is ./.jconf/config.toml
+jconf auth status               # credential sources and their state, never a value
+```
+
+`config show` prints `path = <path>` first, then sorted `key = value # origin` lines, origins
+`file`, `default`, `env`, `flag`; a token prints as `<masked>`. `--global` with `--local` is a
+usage error. `config set` applies its whole batch or nothing, refuses a credential for a
+git-published destination, and re-serialises the file, so comments and order are lost;
+`config edit` keeps them.
+
+`auth status` lists `rbw`, `security`, `env` and `file` per credential with `selected`,
+`unavailable`, `locked`, `not applicable (untrusted config)` or `not tried`. It exits 0 when
+the default target's token has a source, and 3 when it has none. A value never appears.
 
 A token shorter than 3 characters fails with exit code 3 as well: it cannot be masked in a
 diagnostic, so the tool refuses it instead of risking a leak. Every error message masks the token
