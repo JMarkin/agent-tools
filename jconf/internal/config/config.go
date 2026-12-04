@@ -24,11 +24,11 @@ const EnvPath = "JCONF_CONFIG"
 // EnvTokenPrefix is the stem of the per-target token variable; see TokenEnv.
 const EnvTokenPrefix = "JCONF_"
 
-// keychainService is the keychain service name holding jconf's tokens.
-const keychainService = "jconf"
+// KeychainService is the keychain service name holding jconf's tokens.
+const KeychainService = "jconf"
 
-// keychain reads one token from the OS keychain; tests swap the seam.
-var keychain secret.Lookup = secret.Keychain
+// keychain reads one token from the keyring chain; tests swap the seam.
+var keychain secret.Lookup = secret.Chain
 
 // DefaultTimeout applies when a target sets none.
 const DefaultTimeout = 30 * time.Second
@@ -52,6 +52,9 @@ type Target struct {
 	// resolved is the token chosen from the flag, the environment, the keychain
 	// or the file; ResolveToken sets it and Secret never falls back past it.
 	resolved string
+	// locked reports a keyring that refused the read, so the no-token diagnostic
+	// can name the unlock the user performs outside this tool.
+	locked bool
 }
 
 // Load reads and validates the file at path.
@@ -59,7 +62,7 @@ func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path) // #nosec G304 -- path comes from the user's env or home.
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errs.New(errs.Config, "no config at %s", path).
-			WithHint("create the file or set %s", EnvPath)
+			WithHint("run `jconf config init`, or set %s", EnvPath)
 	}
 	if err != nil {
 		return nil, errs.Wrap(errs.Config, err, "read config %s", path)
@@ -197,7 +200,7 @@ func (t *Target) Secret() string {
 }
 
 // ResolveToken picks the token from the first allowed source: the explicit flag,
-// then the environment, then the keychain, then the file. A location that is not
+// then the keyring, then the environment, then the file. A location that is not
 // trusted never reaches outside the file, so a config cloned with a repository
 // cannot redirect a token that was meant for somewhere else.
 func (t *Target) ResolveToken(explicit string, trusted bool) error {
@@ -205,7 +208,7 @@ func (t *Target) ResolveToken(explicit string, trusted bool) error {
 	case explicit != "":
 		t.resolved = explicit
 	case trusted:
-		t.resolved = secret.Resolve(TokenEnv(t.Name), keychainService, t.Name, t.Token, keychain)
+		t.resolved, t.locked = t.trustedToken()
 	default:
 		t.resolved = t.Token
 	}
@@ -216,8 +219,26 @@ func (t *Target) ResolveToken(explicit string, trusted bool) error {
 		return errs.New(errs.Config, "target %q takes its token from the environment, which a discovered config cannot", t.Name).
 			WithHint("pass --token, or name a trusted config with --config or %s, where %s applies", EnvPath, TokenEnv(t.Name))
 	}
+	if t.locked {
+		return errs.New(errs.Config, "target %q has no token, the keyring is locked", t.Name).
+			WithHint("run `rbw unlock` in your own terminal, or set %s", TokenEnv(t.Name))
+	}
 	return errs.New(errs.Config, "target %q has no token", t.Name).
 		WithHint("add token to the config, pass --token, or set %s for a trusted config (--config or %s)", TokenEnv(t.Name), EnvPath)
+}
+
+// trustedToken reads the keyring, then the environment, then the file. The lock
+// survives to the caller so the diagnostic names the manual unlock; the tool
+// never unlocks and never prompts.
+func (t *Target) trustedToken() (value string, locked bool) {
+	value, err := keychain(KeychainService, t.Name)
+	if err == nil && value != "" {
+		return value, false
+	}
+	if env := os.Getenv(TokenEnv(t.Name)); env != "" {
+		return env, false
+	}
+	return t.Token, errors.Is(err, secret.ErrLocked)
 }
 
 // CheckURL reports whether raw is an http(s) URL with a host.

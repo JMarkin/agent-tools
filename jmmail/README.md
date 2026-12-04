@@ -45,9 +45,34 @@ tls = "implicit"                          # implicit | starttls | none
 username = "user@example.com"
 ```
 
-Пароль: `JMMMAIL_<ACCOUNT>_PASSWORD` (аккаунт в верхнем регистре, `-` → `_`), иначе
-macOS keychain (`security add-generic-password -s jmmail -a user@example.com -w`).
-`jmmail status` показывает источник пароля, но никогда сам пароль.
+Пароль ищется по порядку: keyring, затем `JMMMAIL_<ACCOUNT>_PASSWORD` (аккаунт в верхнем
+регистре, `-` → `_`), затем `password` в файле. Keyring — это `rbw` (service `jmmail`,
+account — email), а на macOS после него `security add-generic-password -s jmmail -a user@example.com -w`.
+Переменная и keyring работают только для доверенного файла: `--config`, `JMMMAIL_CONFIG`,
+XDG или домашний каталог. Заблокированное хранилище инструмент не разблокирует: диагностика
+зовёт `rbw unlock`, а попытка идёт дальше по следующим источникам. `jmmail status`
+показывает источник пароля, `jmmail auth status` — все источники со статусом; значение не
+печатает ни один из них.
+
+Конфиг правится командами:
+
+```sh
+jmmail config                      # он же config show: путь и значения с источником
+jmmail config path                 # только путь, ничего не создаёт
+jmmail config set accounts.work.body_days=14
+jmmail config unset accounts.work.sync_interval
+jmmail config init                 # вопросы про аккаунт, протокол, email, endpoint, пароль
+jmmail config edit                 # $VISUAL/$EDITOR; комментарии и порядок остаются
+jmmail config show --global        # пользовательский файл, --local — ./.jmmail/config.toml
+jmmail auth status                 # откуда возьмётся пароль, без значения
+```
+
+`config show` печатает `path = <путь>`, дальше ключи по алфавиту `key = value # origin`
+(`file`, `default`, `env`, `flag`); пароль — `<masked>`. Файла нет — дефолты и код 0.
+`--global` и `--local` вместе — ошибка использования. `config set` применяет пачку целиком
+или никак и пересобирает файл, поэтому комментарии и порядок теряются; `config edit` их
+сохраняет. Конфига нет — обычная команда не спрашивает и ничего не создаёт: прежняя
+диагностика плюс подсказка про `jmmail config init`.
 
 ## Команды
 

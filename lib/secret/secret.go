@@ -1,43 +1,69 @@
 // Package secret resolves a credential from the sources every tool supports:
-// an explicit value, the environment, the OS keychain, then the config file.
+// the keyring, the environment, then the config file.
 package secret
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	"os"
-	"os/exec"
 	"strings"
 )
 
 // Lookup reads a secret from an external store; tests swap it for a fake.
 type Lookup func(service, account string) (string, error)
 
-// runSecurity is the exec seam: tests answer without touching the keychain.
-var runSecurity = func(args ...string) ([]byte, error) {
-	// #nosec G204 — arguments are account names from the user's own config.
-	return exec.Command("security", args...).Output()
+// Chain is the production keyring lookup: rbw, then the macOS keychain.
+var Chain Lookup = chainLookup
+
+// chainLookup tries rbw first, then the macOS keychain. A miss, a lock or any
+// backend error advances instead of aborting.
+func chainLookup(service, account string) (string, error) {
+	rbwValue, rbwErr := RBW(service, account)
+	if rbwErr == nil && rbwValue != "" {
+		return rbwValue, nil
+	}
+	keychainValue, keychainErr := Keychain(service, account)
+	if keychainErr == nil && keychainValue != "" {
+		return keychainValue, nil
+	}
+	// Nothing answered: report the lock, so the caller can name the manual unlock.
+	if errors.Is(rbwErr, ErrLocked) {
+		return "", rbwErr
+	}
+	if rbwErr != nil {
+		return "", rbwErr
+	}
+	return "", keychainErr
 }
 
 // Keychain reads a generic password from the macOS keychain.
 func Keychain(service, account string) (string, error) {
-	out, err := runSecurity("find-generic-password", "-s", service, "-a", account, "-w")
+	ctx, cancel := context.WithTimeout(context.Background(), keyringTimeout)
+	defer cancel()
+
+	out, _, err := runKeyring(ctx, "security", "find-generic-password", "-s", service, "-a", account, "-w")
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimRight(string(out), "\r\n"), nil
+	value := strings.TrimRight(string(out), "\r\n")
+	if value == "" {
+		return "", errUnavailable
+	}
+	return value, nil
 }
 
-// Resolve returns the first non-empty source: env var, keychain, then the value
-// from the config file. A caller that must not attach env or keychain secrets to
-// a discovered config passes an empty envName and service.
-func Resolve(envName, service, account, fromConfig string, keychain Lookup) string {
-	if envName != "" {
-		if value := os.Getenv(envName); value != "" {
+// Resolve returns the first non-empty source: the keyring, the environment, then
+// the value from the config file. A caller that must not attach env or keyring
+// secrets to a discovered config passes an empty envName and service.
+func Resolve(envName, service, account, fromConfig string, keyring Lookup) string {
+	if keyring != nil && service != "" && account != "" {
+		if value, err := keyring(service, account); err == nil && value != "" {
 			return value
 		}
 	}
-	if keychain != nil && service != "" && account != "" {
-		if value, err := keychain(service, account); err == nil && value != "" {
+	if envName != "" {
+		if value := os.Getenv(envName); value != "" {
 			return value
 		}
 	}

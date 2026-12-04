@@ -42,8 +42,8 @@ var Tool = libconfig.Tool{
 	Legacy:  ".jmdb",
 }
 
-// keychain reads one password from the OS keychain; tests swap the seam.
-var keychain secret.Lookup = secret.Keychain
+// keychain reads one password from the keyring chain; tests swap the seam.
+var keychain secret.Lookup = secret.Chain
 
 // explicit is this invocation's --config value; empty means discover.
 var explicit string
@@ -119,6 +119,9 @@ type Info struct {
 	Driver     string
 	ReadOnly   bool
 	ConfigPath string
+	// KeyringLocked reports a vault that refused the password read, so the
+	// diagnostic can name the unlock the user performs outside this tool.
+	KeyringLocked bool
 }
 
 type contents struct {
@@ -156,7 +159,7 @@ func SetActive(alias string) (bool, error) {
 }
 
 // Active resolves JMDB_URL first, then the stored active alias. A trusted store
-// takes the alias password from the environment or the keychain.
+// takes the alias password from the keyring or the environment.
 func Active() (Info, bool, error) {
 	if rawURL := os.Getenv("JMDB_URL"); rawURL != "" {
 		return Info{Alias: "env", URL: rawURL, Driver: driver.Detect(rawURL)}, true, nil
@@ -173,7 +176,7 @@ func Active() (Info, bool, error) {
 	if !ok {
 		return Info{}, false, nil
 	}
-	info.URL = withPassword(info.Alias, info.URL, location.Trusted)
+	info.URL, info.KeyringLocked = withPassword(info.Alias, info.URL, location.Trusted)
 	info.ConfigPath = location.Path
 	return info, true, nil
 }
@@ -193,7 +196,7 @@ func Lookup(alias string) (Conn, bool, error) {
 	if !ok {
 		return Conn{}, false, nil
 	}
-	conn.URL = withPassword(alias, conn.URL, location.Trusted)
+	conn.URL, _ = withPassword(alias, conn.URL, location.Trusted)
 	return conn, true, nil
 }
 
@@ -219,21 +222,38 @@ func (c *contents) pick(alias *string) (Info, bool) {
 	return Info{Alias: *alias, URL: conn.URL, Driver: conn.Driver, ReadOnly: conn.ReadOnly}, true
 }
 
-// withPassword attaches the password resolved from the environment or the
-// keychain. A URL that carries its own password is the explicit source and wins.
-func withPassword(alias, rawURL string, trusted bool) string {
+// withPassword attaches the password resolved from the keyring or the
+// environment. A URL that carries its own password is the explicit source and
+// wins. The second result reports a locked vault, which the caller names instead
+// of unlocking it.
+func withPassword(alias, rawURL string, trusted bool) (string, bool) {
 	if !trusted {
-		return rawURL
+		return rawURL, false
 	}
 	user, ok := passwordUser(rawURL)
 	if !ok {
-		return rawURL
+		return rawURL, false
 	}
-	password := secret.Resolve(PasswordEnv(alias), KeychainService, alias, "", keychain)
+	value, err := keychain(KeychainService, alias)
+	password := value
 	if password == "" {
-		return rawURL
+		password = os.Getenv(PasswordEnv(alias))
 	}
-	return secret.WithPassword(withoutUser(rawURL), user, password)
+	if password == "" {
+		return rawURL, errors.Is(err, secret.ErrLocked)
+	}
+	return secret.WithPassword(withoutUser(rawURL), user, password), false
+}
+
+// URLCredential reports the password a saved URL carries itself, and whether the
+// URL names a user that still needs one from the environment or the keychain.
+func URLCredential(rawURL string) (password string, needs bool) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.User == nil {
+		return "", false
+	}
+	password, has := parsed.User.Password()
+	return password, !has
 }
 
 // passwordUser reports the user of a URL that carries no password of its own.

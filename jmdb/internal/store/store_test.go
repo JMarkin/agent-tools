@@ -409,6 +409,19 @@ func fakeGit(t *testing.T, state libconfig.GitState) {
 	t.Cleanup(func() { libconfig.IgnoreState = prev })
 }
 
+// createNew mirrors the wizard: build the document, then publish it, so the
+// store tests keep exercising the same password and ignore rules.
+func createNew(path, rawURL, drv string) (bool, error) {
+	body, keep, err := store.NewDocument(path, "prod", rawURL, drv)
+	if err != nil {
+		return false, err
+	}
+	if err := libconfig.WriteNew(path, body); err != nil {
+		return false, err
+	}
+	return keep, nil
+}
+
 // TestCreateNewKeepsIgnoredPassword: a store git ignores may hold the password, and
 // the ignore file covering the temp names comes with it.
 func TestCreateNewKeepsIgnoredPassword(t *testing.T) {
@@ -416,7 +429,7 @@ func TestCreateNewKeepsIgnoredPassword(t *testing.T) {
 	fakeGit(t, libconfig.GitState{Ignored: true, InRepo: true})
 	path := filepath.Join(cwd, ".jmdb", "config.toml")
 
-	keep, err := store.CreateNew(path, "prod", "postgres://user:s3cret@db/shop", "postgres")
+	keep, err := createNew(path, "postgres://user:s3cret@db/shop", "postgres")
 	if err != nil {
 		t.Fatalf("CreateNew: %v", err)
 	}
@@ -439,7 +452,7 @@ func TestCreateNewAddsStaleProjectIgnoreEntry(t *testing.T) {
 	seed(t, ignore, "connections.json*")
 	path := filepath.Join(cwd, ".jmdb", "config.toml")
 
-	if _, err := store.CreateNew(path, "prod", "sqlite:///tmp/app.db", "sqlite"); err != nil {
+	if _, err := createNew(path, "sqlite:///tmp/app.db", "sqlite"); err != nil {
 		t.Fatalf("CreateNew: %v", err)
 	}
 	if got, want := string(readStore(t, ignore)), "connections.json*\nconfig.toml*\n"; got != want {
@@ -454,7 +467,7 @@ func TestCreateNewStripsPasswordWhenNotIgnored(t *testing.T) {
 	fakeGit(t, libconfig.GitState{InRepo: true})
 	path := filepath.Join(cwd, ".jmdb", "config.toml")
 
-	keep, err := store.CreateNew(path, "prod", "postgres://user:s3cret@db/shop", "postgres")
+	keep, err := createNew(path, "postgres://user:s3cret@db/shop", "postgres")
 	if err != nil {
 		t.Fatalf("CreateNew: %v", err)
 	}
@@ -474,7 +487,7 @@ func TestCreateNewRefusesExistingStore(t *testing.T) {
 	seed(t, filepath.Join(dir, ".gitignore"), "config.toml*\n")
 	seed(t, path, "")
 
-	if _, err := store.CreateNew(path, "prod", "postgres://db/prod", "postgres"); err == nil {
+	if _, err := createNew(path, "postgres://db/prod", "postgres"); err == nil {
 		t.Fatal("CreateNew() over an existing store = nil error, want a refusal")
 	}
 	if raw := string(readStore(t, path)); raw != "" {
@@ -488,7 +501,7 @@ func TestCreateNewReportsBlockedDirectory(t *testing.T) {
 	blocker := filepath.Join(cwd, "blocked")
 	seed(t, blocker, "not a directory")
 
-	if _, err := store.CreateNew(filepath.Join(blocker, "config.toml"), "prod", "postgres://db/prod", "postgres"); err == nil {
+	if _, err := createNew(filepath.Join(blocker, "config.toml"), "postgres://db/prod", "postgres"); err == nil {
 		t.Fatal("CreateNew() under a regular file = nil error, want a failure")
 	}
 }
@@ -628,7 +641,7 @@ func TestCreateNewReportsUnwritableDirectory(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	path := filepath.Join(dir, "config.toml")
 
-	if _, err := store.CreateNew(path, "prod", "postgres://db/prod", "postgres"); err == nil {
+	if _, err := createNew(path, "postgres://db/prod", "postgres"); err == nil {
 		t.Fatal("CreateNew() in an unwritable directory = nil error, want a failure")
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

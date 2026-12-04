@@ -70,6 +70,78 @@ func Locate(t Tool, explicit string) (Location, error) {
 	return Location{Path: project, Missing: true}, nil
 }
 
+// Scope selects a write destination.
+type Scope uint8
+
+const (
+	ScopeDefault Scope = iota // whatever the tool reads today
+	ScopeGlobal               // user-level config directory
+	ScopeLocal                // ./<Tool.Project>/<Tool.File>
+)
+
+// LocateScope resolves a write destination without writing anything. The default
+// scope keeps Locate as the only owner of search precedence, so a write lands
+// where the tool reads. Conflicting choices are a usage error before any
+// filesystem access.
+func LocateScope(t Tool, explicit string, scope Scope) (Location, error) {
+	if err := checkScope(t, explicit, scope); err != nil {
+		return Location{}, err
+	}
+	switch scope {
+	case ScopeLocal:
+		return scoped(filepath.Join(t.Project, t.File), false)
+	case ScopeGlobal:
+		return scoped(userPath(t), true)
+	case ScopeDefault:
+		loc, err := Locate(t, explicit)
+		if err != nil || !loc.Missing || loc.Explicit {
+			return loc, err
+		}
+		// Nothing exists yet, so create at the user level rather than in a project
+		// directory that a clone can bring along.
+		return scoped(userPath(t), true)
+	}
+	return Location{}, errs.New(errs.Usage, "unknown config scope %d", scope)
+}
+
+// checkScope refuses an ambiguous selection before anything touches the disk.
+func checkScope(t Tool, explicit string, scope Scope) error {
+	if scope > ScopeLocal {
+		// Scopes are not a bitmask, so global|local can only arrive here.
+		return errs.New(errs.Usage, "--global and --local cannot be combined")
+	}
+	if scope == ScopeDefault {
+		return nil
+	}
+	if explicit != "" {
+		return errs.New(errs.Usage, "--config and a scope flag cannot be combined")
+	}
+	if os.Getenv(t.Env) != "" {
+		return errs.New(errs.Usage, "$%s and a scope flag cannot be combined", t.Env)
+	}
+	return nil
+}
+
+// scoped is a Location for a destination the caller forced.
+func scoped(path string, trusted bool) (Location, error) {
+	if path == "" {
+		return Location{}, errs.New(errs.Config, "no user config directory: HOME is unset")
+	}
+	found, err := usable(path)
+	if err != nil {
+		return Location{}, err
+	}
+	return Location{Path: path, Missing: !found, Trusted: trusted}, nil
+}
+
+// userPath is the user-level destination: XDG when set, else ~/.config.
+func userPath(t Tool) string {
+	if path := xdgPath(t); path != "" {
+		return path
+	}
+	return homePath(t)
+}
+
 // usable reports whether path is an existing regular file.
 func usable(path string) (bool, error) {
 	info, err := os.Stat(path) //nolint:gosec // Explicit config paths are supported.

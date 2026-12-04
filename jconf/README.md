@@ -30,13 +30,35 @@ timeout = "30s"
 max_download = "52428800"
 ```
 
-Первый запуск с терминалом спрашивает URL, токен и имя таргета, пишет
-`./.jconf/config.toml` (каталог `0700`, файл `0600`) и создаёт рядом `.jconf/.gitignore`.
-Без терминала сразу код `3` и подсказка про `JCONF_CONFIG`.
+Первый запуск без конфига ничего не спрашивает и файл не создаёт: код `3`, прежняя
+диагностика `no config at <путь>` и подсказка `jconf config init`. Файл создаёт только
+`config init`: спрашивает URL, токен и имя таргета, пишет `./.jconf/config.toml` (каталог
+`0700`, файл `0600`) и, если путь не покрыт git-ignore, кладёт рядом `.jconf/.gitignore`.
+Без терминала — код `3`, ничего не создано.
 
-Токен из окружения — `JCONF_<TARGET>_TOKEN` (`prod-eu` → `JCONF_PROD_EU_TOKEN`) —
-перекрывает `token` в файле, но не применяется к конфигу, найденному в текущем каталоге:
-чужой репозиторий мог бы увести секрет на свой URL. Разрешить — назвать файл явно.
+```sh
+jconf config                       # он же config show: путь и значения с источником
+jconf config path                  # только путь, ничего не создаёт
+jconf config set targets.prod.timeout="30s"
+jconf config unset targets.prod.max_download
+jconf config init                  # вопросы про URL, токен и имя таргета
+jconf config edit                  # $VISUAL/$EDITOR; комментарии и порядок остаются
+jconf config show --global         # пользовательский файл, --local — ./.jconf/config.toml
+jconf auth status                  # откуда возьмётся токен, без значения
+```
+
+`config show` печатает `path = <путь>`, дальше ключи по алфавиту `key = value # origin`
+(`file`, `default`, `env`, `flag`); токен — `<masked>`. `--global` и `--local` вместе —
+ошибка использования. `config set` применяет пачку целиком или никак и пересобирает файл,
+поэтому комментарии и порядок теряются; `config edit` их сохраняет.
+
+Токен ищется по порядку: `--token`, keyring (`rbw`, затем macOS keychain; service `jconf`,
+account — имя таргета), `JCONF_<TARGET>_TOKEN`, `token` в файле. Keyring и переменная
+работают только с доверенным файлом — тем, что назван `--config` или `JCONF_CONFIG`, лежит
+в XDG или `$HOME`. Заблокированное хранилище инструмент не разблокирует: диагностика зовёт
+`rbw unlock` в своём терминале, и запуск идёт дальше по следующим источникам. `auth status`
+перечисляет источники каждого токена со статусом (`selected`, `unavailable`, `locked`,
+`not applicable (untrusted config)`, `not tried`) и никогда не печатает значение.
 
 ## Команды
 
