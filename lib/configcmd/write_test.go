@@ -447,3 +447,37 @@ func TestPathFollowsTheScope(t *testing.T) {
 		}
 	}
 }
+
+// TestSetLocalCreatesTheIgnoreFile covers FR-009: the project write readies its own
+// directory and ignore file, so a credential may land there on the first attempt.
+func TestSetLocalCreatesTheIgnoreFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	swapGit(t, config.GitState{InRepo: true})
+	a := tokenAdapter(t)
+
+	if _, _, err := runTool(t, a, "config", "set", "--local", "default=work"); err != nil {
+		t.Fatalf("set --local: %v", err)
+	}
+	path := filepath.Join(a.Tool.Project, ".gitignore")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	if want := a.Tool.File + "*\n"; string(body) != want {
+		t.Errorf("ignore body = %q, want %q", body, want)
+	}
+}
+
+// TestSetLocalRollsBackTheIgnoreFileWithoutAWrite: a refused batch leaves no trace.
+func TestSetLocalRollsBackTheIgnoreFileWithoutAWrite(t *testing.T) {
+	t.Chdir(t.TempDir())
+	swapGit(t, config.GitState{InRepo: true})
+	a := tokenAdapter(t)
+
+	if _, _, err := runTool(t, a, "config", "set", "--local", "targets.work.token=secret"); err == nil {
+		t.Fatal("a credential into a file git does not ignore must be refused")
+	}
+	if _, err := os.Stat(filepath.Join(a.Tool.Project, ".gitignore")); !os.IsNotExist(err) {
+		t.Errorf("the refused batch left %s/.gitignore behind", a.Tool.Project)
+	}
+}

@@ -42,6 +42,10 @@ func setValues(cmd *cobra.Command, a Adapter, assignments []string) error {
 	if err != nil {
 		return err
 	}
+	undo, err := prepareLocal(cmd, loc)
+	if err != nil {
+		return err
+	}
 	doc, err := config.ReadDocument(loc.Path)
 	if err != nil {
 		return err
@@ -50,14 +54,36 @@ func setValues(cmd *cobra.Command, a Adapter, assignments []string) error {
 		return err
 	}
 	if err := refuseSecrets(a, loc.Path, assignments); err != nil {
+		undo()
 		return err
 	}
-	return publish(loc, doc)
+	if err := publish(loc, doc); err != nil {
+		undo()
+		return err
+	}
+	return nil
+}
+
+// prepareLocal readies the project directory and the ignore file this command
+// owns, so the secret check sees the coverage the write itself creates (FR-009).
+func prepareLocal(cmd *cobra.Command, loc config.Location) (func(), error) {
+	chosen, err := scope(cmd)
+	if err != nil || chosen != config.ScopeLocal {
+		return func() {}, err
+	}
+	if _, inRepo := config.SecretAllowed(loc.Path); !inRepo {
+		return func() {}, nil
+	}
+	return config.PrepareLocal(loc.Path)
 }
 
 // unsetValue reports an absent key on stderr and leaves the file alone.
 func unsetValue(cmd *cobra.Command, a Adapter, key string) error {
 	loc, err := destination(cmd, a)
+	if err != nil {
+		return err
+	}
+	undo, err := prepareLocal(cmd, loc)
 	if err != nil {
 		return err
 	}
@@ -70,10 +96,15 @@ func unsetValue(cmd *cobra.Command, a Adapter, key string) error {
 		return err
 	}
 	if !found {
+		undo()
 		fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s is not set\n", loc.Path, key)
 		return nil
 	}
-	return publish(loc, doc)
+	if err := publish(loc, doc); err != nil {
+		undo()
+		return err
+	}
+	return nil
 }
 
 // publish encodes the document and replaces the file, or creates it when this
