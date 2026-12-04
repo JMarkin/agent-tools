@@ -87,7 +87,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	flags.Int("max-bytes", 20000, "cap on output bytes; 0 disables the cap")
 	flags.String("config", "", "config file path; default: ./.jconf/config.toml, then the XDG config dir")
 	flags.String("target", "", "target name from the config; default: its default")
-	flags.String("token", "", "access token, at least 3 characters; wins over the environment, the keychain and the config")
+	flags.String("token", "", "access token, at least 3 characters; wins over the keyring, the environment and the config")
 	flags.Duration("timeout", 0, "per-request HTTP timeout (default: the target's timeout)")
 	cobrahelp.CompleteFlag(root, "target", completeTargets)
 	root.AddCommand(newPageCmd(), newCommentCmd(), newAttachmentCmd(), newLabelCmd(), newSearchCmd())

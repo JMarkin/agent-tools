@@ -27,8 +27,8 @@ const EnvTokenPrefix = "JCONF_"
 // keychainService is the keychain service name holding jconf's tokens.
 const keychainService = "jconf"
 
-// keychain reads one token from the OS keychain; tests swap the seam.
-var keychain secret.Lookup = secret.Keychain
+// keychain reads one token from the keyring chain; tests swap the seam.
+var keychain secret.Lookup = secret.Chain
 
 // DefaultTimeout applies when a target sets none.
 const DefaultTimeout = 30 * time.Second
@@ -197,7 +197,7 @@ func (t *Target) Secret() string {
 }
 
 // ResolveToken picks the token from the first allowed source: the explicit flag,
-// then the environment, then the keychain, then the file. A location that is not
+// then the keyring, then the environment, then the file. A location that is not
 // trusted never reaches outside the file, so a config cloned with a repository
 // cannot redirect a token that was meant for somewhere else.
 func (t *Target) ResolveToken(explicit string, trusted bool) error {

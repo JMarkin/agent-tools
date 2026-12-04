@@ -15,8 +15,8 @@ import (
 // or dials a server.
 var connectHook = connectAccount
 
-// keychainLookup is secret.Keychain; tests swap it so no test reads the OS keychain.
-var keychainLookup secret.Lookup = secret.Keychain
+// keychainLookup is the production keyring chain; tests swap it so no test reaches a real keyring.
+var keychainLookup secret.Lookup = secret.Chain
 
 // connectAccount resolves the password and opens the backend for the account's
 // protocol. An untrusted config gets only the password written in the file.
@@ -34,8 +34,8 @@ func connectAccount(acc *config.Account, trusted bool) (mailbox.Backend, error) 
 	return openBackend(acc, password)
 }
 
-// accountPassword resolves env, keychain, then the file. A config that arrived
-// with a cloned repository must not receive the user's password.
+// accountPassword resolves the keyring, the env, then the file. A config that
+// arrived with a cloned repository must not receive the user's password.
 func accountPassword(acc *config.Account, trusted bool) string {
 	envName, service := acc.EnvPasswordName(), acc.KeychainService
 	if !trusted {

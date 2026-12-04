@@ -42,8 +42,8 @@ var Tool = libconfig.Tool{
 	Legacy:  ".jmdb",
 }
 
-// keychain reads one password from the OS keychain; tests swap the seam.
-var keychain secret.Lookup = secret.Keychain
+// keychain reads one password from the keyring chain; tests swap the seam.
+var keychain secret.Lookup = secret.Chain
 
 // explicit is this invocation's --config value; empty means discover.
 var explicit string
@@ -156,7 +156,7 @@ func SetActive(alias string) (bool, error) {
 }
 
 // Active resolves JMDB_URL first, then the stored active alias. A trusted store
-// takes the alias password from the environment or the keychain.
+// takes the alias password from the keyring or the environment.
 func Active() (Info, bool, error) {
 	if rawURL := os.Getenv("JMDB_URL"); rawURL != "" {
 		return Info{Alias: "env", URL: rawURL, Driver: driver.Detect(rawURL)}, true, nil
@@ -219,8 +219,8 @@ func (c *contents) pick(alias *string) (Info, bool) {
 	return Info{Alias: *alias, URL: conn.URL, Driver: conn.Driver, ReadOnly: conn.ReadOnly}, true
 }
 
-// withPassword attaches the password resolved from the environment or the
-// keychain. A URL that carries its own password is the explicit source and wins.
+// withPassword attaches the password resolved from the keyring or the
+// environment. A URL that carries its own password is the explicit source and wins.
 func withPassword(alias, rawURL string, trusted bool) string {
 	if !trusted {
 		return rawURL

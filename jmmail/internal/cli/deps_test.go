@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,8 +59,21 @@ func TestTrustedConfigFallsBackToTheKeychain(t *testing.T) {
 	}
 }
 
-func TestTrustedConfigPrefersTheEnvironment(t *testing.T) {
+// The keyring outranks the environment, so a filled keyring hides the variable.
+func TestTrustedConfigPrefersTheKeychain(t *testing.T) {
 	useKeychain(t)
+	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
+
+	if got := accountPassword(imapAccount(), true); got != "keychain-secret" {
+		t.Fatalf("password = %q, want the keychain value", got)
+	}
+}
+
+// A keyring with nothing to answer leaves the environment as the next source.
+func TestTrustedConfigUsesTheEnvironmentWhenTheKeyringIsEmpty(t *testing.T) {
+	previous := keychainLookup
+	keychainLookup = func(_, _ string) (string, error) { return "", errors.New("not found") }
+	t.Cleanup(func() { keychainLookup = previous })
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
 
 	if got := accountPassword(imapAccount(), true); got != "env-secret" {

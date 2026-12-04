@@ -132,6 +132,12 @@ func TestEmptyConfigFlagIsUsage(t *testing.T) {
 
 // TestBootstrapWritesConfig covers FR-004..FR-006, FR-010: one first run, one notice.
 func TestBootstrapWritesConfig(t *testing.T) {
+	// A temp dir is no work tree, and an unknown git state refuses a secret; the
+	// wizard itself goes away in T033.
+	prevIgnore := libconfig.IgnoreState
+	libconfig.IgnoreState = func(_, _ string) libconfig.GitState { return libconfig.GitState{} }
+	t.Cleanup(func() { libconfig.IgnoreState = prevIgnore })
+
 	dir := clearConfig(t)
 	calls := fakeTerminal(t, []string{fakeWiki(t), ""}, []string{"s3cr3t"})
 	code, stdout, stderr := run(t, "page", "get", "1")
