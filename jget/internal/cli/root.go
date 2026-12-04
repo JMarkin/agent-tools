@@ -18,6 +18,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 )
 
 // version is reported by --version and `jget version`; a var, ldflags cannot set a const.
@@ -192,6 +193,7 @@ func newRoot(a *app) *cobra.Command {
 		return errs.Wrap(errs.Usage, err, "bad command line")
 	})
 	a.registerFlags(root)
+	configcmd.Add(root, a.configAdapter(root))
 	root.AddCommand(a.versionCmd(), a.fetchCmd(), a.cacheCmd(), a.cookiesCmd(), a.sessionCmd(), a.contextCmd(), a.submitCmd(), a.loginCmd(), a.otpCmd(), a.doctorCmd(), a.validateCmd(), a.benchCmd(), a.fingerprintCmd(), a.browserCmd(), a.engineCmd())
 	root.SetOut(a.out)
 	root.SetErr(a.errOut)

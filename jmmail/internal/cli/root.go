@@ -12,6 +12,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
@@ -62,6 +63,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	cobrahelp.CompleteFlag(root, "account", completeAccounts)
 	cobrahelp.CompleteFlag(root, "sync", cobra.FixedCompletions(
 		[]string{syncAuto, syncNever, syncForce}, cobrahelp.NoFileComp))
+	configcmd.Add(root, configAdapter())
 	root.AddCommand(
 		newStatusCmd(),
 		newListCmd(),

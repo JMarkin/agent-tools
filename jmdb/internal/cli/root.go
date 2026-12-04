@@ -14,6 +14,8 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
@@ -76,6 +78,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		newExecCmd(), newExecFileCmd(), newExplainCmd(),
 		newProfileCmd(), newSnapCmd(), newAuditCmd(), newERDCmd(), newDiffCmd(),
 	)
+	configcmd.Add(root, newConfigAdapter())
 	return root
 }
 
@@ -88,7 +91,23 @@ func classify(err error) error {
 	if strings.HasPrefix(err.Error(), "unknown command ") {
 		return dberr.Usage(err.Error())
 	}
+	if shared, ok := sharedConfigError(err); ok {
+		return shared
+	}
 	return dberr.Classify(err)
+}
+
+// sharedConfigError maps a lib/errs error onto jmdb's type table, so the shared
+// config commands keep jmdb's exit codes instead of reading as a SQL failure.
+func sharedConfigError(err error) (error, bool) {
+	var shared *liberrs.Error
+	if !errors.As(err, &shared) {
+		return nil, false
+	}
+	if shared.Code == liberrs.Usage {
+		return dberr.Usage(shared.Error()), true
+	}
+	return dberr.Config("%v", shared), true
 }
 
 // usageArgs turns cobra's argument-count errors into usage errors so the code is 5.
