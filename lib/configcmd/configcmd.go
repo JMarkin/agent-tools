@@ -1,5 +1,6 @@
 // Package configcmd is the one `config` command surface the CLIs share: show,
-// path, set and unset are identical, only each tool's key space differs.
+// path, set, unset, edit, init and auth status behave the same in every tool, only
+// each tool's key space differs.
 package configcmd
 
 import (
@@ -46,10 +47,14 @@ func Add(root *cobra.Command, a Adapter) {
 	// Persistent, so `config --global show` and `config show --global` agree.
 	cmd.PersistentFlags().Bool("global", false, "use the user-level config file")
 	cmd.PersistentFlags().Bool("local", false, "use the project-level config file")
-	cmd.AddCommand(showCommand(a), pathCommand(a), setCommand(a), unsetCommand(a))
-	// `config init`, `config edit` and `auth status` arrive with the Setup,
-	// editor and Credentials adapter fields.
+	cmd.AddCommand(showCommand(a), pathCommand(a), setCommand(a), unsetCommand(a), editCommand(a))
+	if a.Setup != nil {
+		cmd.AddCommand(initCommand(a))
+	}
 	root.AddCommand(cmd)
+	if a.Credentials != nil {
+		root.AddCommand(authCommand(a))
+	}
 }
 
 // destination resolves where an action reads or writes. LocateScope refuses
