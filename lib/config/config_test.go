@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
 // tool is a fixture shaped like a real CLI's directories.
@@ -261,6 +263,130 @@ func TestEnvName(t *testing.T) {
 		}
 		if got := EnvName(place, tc.name, kind); got != tc.want {
 			t.Errorf("EnvName(%q, %q) = %q, want %q", tc.tool, tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestLocateScopeDefaultFollowsLocate keeps Locate the only owner of search
+// precedence; only a missing default moves to the user level.
+func TestLocateScopeDefaultFollowsLocate(t *testing.T) {
+	_, xdg := isolate(t)
+	work, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(work, ".jt", "config.toml")
+	put(t, project)
+
+	loc, err := LocateScope(tool, "", ScopeDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(".jt", "config.toml"); loc.Path != want || loc.Trusted || loc.Missing {
+		t.Fatalf("loc = %+v, want the project file %s, untrusted", loc, want)
+	}
+
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	loc, err = LocateScope(tool, "", ScopeDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(xdg, "jt", "config.toml"); loc.Path != want || !loc.Missing || !loc.Trusted {
+		t.Fatalf("loc = %+v, want the user file %s, missing", loc, want)
+	}
+
+	named := filepath.Join(work, "named.toml")
+	loc, err = LocateScope(tool, named, ScopeDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc.Path != named || !loc.Explicit || !loc.Missing {
+		t.Fatalf("loc = %+v, want the explicit path, missing", loc)
+	}
+}
+
+func TestLocateScopeForcesTheDestination(t *testing.T) {
+	_, xdg := isolate(t)
+	work, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(work, ".jt", "config.toml")
+	user := filepath.Join(xdg, "jt", "config.toml")
+	put(t, project)
+	put(t, user)
+
+	global, err := LocateScope(tool, "", ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if global.Path != user || global.Missing || !global.Trusted {
+		t.Fatalf("global loc = %+v, want the user file %s", global, user)
+	}
+	local, err := LocateScope(tool, "", ScopeLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(".jt", "config.toml"); local.Path != want || local.Trusted || local.Missing {
+		t.Fatalf("local loc = %+v, want %s", local, want)
+	}
+
+	// A local write targets the project even when only the user file exists.
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	local, err = LocateScope(tool, "", ScopeLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(".jt", "config.toml"); local.Path != want || !local.Missing {
+		t.Fatalf("local loc = %+v, want %s missing", local, want)
+	}
+
+	// Without XDG_CONFIG_HOME the user level is ~/.config.
+	home := os.Getenv("HOME")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	global, err = LocateScope(tool, "", ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".config", "jt", "config.toml"); global.Path != want {
+		t.Fatalf("global path = %q, want %q", global.Path, want)
+	}
+}
+
+func TestLocateScopeRejectsConflicts(t *testing.T) {
+	isolate(t)
+	// A directory at the project path would fail the filesystem check, so a usage
+	// code proves the conflict is refused before any of it.
+	if err := os.MkdirAll(filepath.Join(".jt", "config.toml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	named := put(t, filepath.Join(os.Getenv("HOME"), "named.toml"))
+
+	cases := []struct {
+		name     string
+		explicit string
+		env      string
+		scope    Scope
+	}{
+		{"both scope flags", "", "", ScopeGlobal | ScopeLocal},
+		{"an unknown scope", "", "", Scope(42)},
+		{"global with an explicit path", named, "", ScopeGlobal},
+		{"local with an explicit path", named, "", ScopeLocal},
+		{"global with the env path", "", named, ScopeGlobal},
+		{"local with the env path", "", named, ScopeLocal},
+	}
+	for _, tc := range cases {
+		t.Setenv(tool.Env, tc.env)
+		_, err := LocateScope(tool, tc.explicit, tc.scope)
+		if err == nil {
+			t.Fatalf("%s: a conflict must be refused", tc.name)
+		}
+		if got := errs.CodeOf(err); got != errs.Usage {
+			t.Errorf("%s: code = %v (%v), want Usage", tc.name, got, err)
 		}
 	}
 }
