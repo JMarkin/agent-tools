@@ -208,3 +208,159 @@ func TestConfigUsageErrorsKeepTheJmdbExitCode(t *testing.T) {
 		t.Errorf("stderr = %q, want jmdb's usage line", stderr)
 	}
 }
+
+// keyringStubs puts rbw and security stubs first on PATH: a locked stub answers
+// the way a sealed agent does, otherwise both miss. No test reaches a vault.
+func keyringStubs(t *testing.T, locked bool) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\nexit 1\n"
+	if locked {
+		script = "#!/bin/sh\necho 'rbw unlocked: agent is locked' >&2\nexit 1\n"
+	}
+	for _, name := range []string{"rbw", "security"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
+			t.Fatalf("write %s stub: %v", name, err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestAuthStatusNamesASelectedSourceWithoutItsValue covers FR-018: the source that
+// answers is named, and neither the environment nor the URL value is printed.
+func TestAuthStatusNamesASelectedSourceWithoutItsValue(t *testing.T) {
+	path := storeFile(t)
+	keyringStubs(t, false)
+	t.Setenv("JMDB_PROD_PASSWORD", "env-secret-9c1d")
+	writeStore(t, path, `active = "prod"
+
+[connections.prod]
+url = "postgres://app@db.example.com:5432/app"
+driver = "postgres"
+
+[connections.legacy]
+url = "postgres://app:url-secret-4f2a@db.example.com:5432/legacy"
+driver = "postgres"
+`)
+
+	stdout, stderr, code := run(t, "auth", "status")
+	if code != dberr.CodeOK {
+		t.Fatalf("code = %d, want %d (%q)", code, dberr.CodeOK, stderr)
+	}
+	for _, want := range []string{
+		"credential: connections.legacy.url (optional)\n",
+		"credential: connections.prod.url (required)\n",
+		"  env: JMDB_PROD_PASSWORD - selected\n",
+		"  security: jmdb/prod - unavailable\n",
+		"  rbw: jmdb/prod - unavailable\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want the payload on stdout only", stderr)
+	}
+	for _, leak := range []string{"env-secret-9c1d", "url-secret-4f2a"} {
+		if strings.Contains(stdout+stderr, leak) {
+			t.Errorf("output printed the value %q", leak)
+		}
+	}
+}
+
+// TestAuthStatusReportsALockedKeyring covers FR-020: a locked backend prints
+// locked, the environment still answers, and nothing prompts or unlocks.
+func TestAuthStatusReportsALockedKeyring(t *testing.T) {
+	path := storeFile(t)
+	keyringStubs(t, true)
+	t.Setenv("JMDB_PROD_PASSWORD", "env-secret-9c1d")
+	writeStore(t, path, `active = "prod"
+
+[connections.prod]
+url = "postgres://app@db.example.com:5432/app"
+driver = "postgres"
+`)
+
+	stdout, stderr, code := run(t, "auth", "status")
+	if code != dberr.CodeOK {
+		t.Fatalf("code = %d, want %d (%q)", code, dberr.CodeOK, stderr)
+	}
+	for _, want := range []string{
+		"  rbw: jmdb/prod - locked\n",
+		"  security: jmdb/prod - unavailable\n",
+		"  env: JMDB_PROD_PASSWORD - selected\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want no diagnostic when a source answers", stderr)
+	}
+	if strings.Contains(stdout+stderr, "env-secret-9c1d") {
+		t.Errorf("output printed the value: %q", stdout+stderr)
+	}
+}
+
+// TestAuthStatusFailsWhenARequiredCredentialHasNoSource covers the exit rule: only
+// the active connection is required, and a run without its password fails.
+func TestAuthStatusFailsWhenARequiredCredentialHasNoSource(t *testing.T) {
+	path := storeFile(t)
+	keyringStubs(t, false)
+	t.Setenv("JMDB_PROD_PASSWORD", "")
+	writeStore(t, path, `active = "prod"
+
+[connections.legacy]
+url = "postgres://app@db.example.com:5432/legacy"
+driver = "postgres"
+
+[connections.prod]
+url = "postgres://app@db.example.com:5432/app"
+driver = "postgres"
+`)
+
+	stdout, stderr, code := run(t, "auth", "status")
+	if code != dberr.CodeNoConn {
+		t.Fatalf("code = %d, want %d (%q)", code, dberr.CodeNoConn, stderr)
+	}
+	for _, want := range []string{
+		"credential: connections.legacy.url (optional)\n",
+		"credential: connections.prod.url (required)\n",
+		"  env: JMDB_PROD_PASSWORD - unavailable\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+	if !strings.Contains(stderr, "no source answers for required credential connections.prod.url") {
+		t.Errorf("stderr = %q, want the required credential named", stderr)
+	}
+	if !strings.Contains(stderr, "JMDB_PROD_PASSWORD") {
+		t.Errorf("stderr = %q, want the hint to name the variable", stderr)
+	}
+}
+
+// TestAuthStatusHintsTheManualUnlock: a locked vault is the reason a required
+// credential stayed unanswered, so the hint names the unlock the tool never runs.
+func TestAuthStatusHintsTheManualUnlock(t *testing.T) {
+	path := storeFile(t)
+	keyringStubs(t, true)
+	t.Setenv("JMDB_PROD_PASSWORD", "")
+	writeStore(t, path, `active = "prod"
+
+[connections.prod]
+url = "postgres://app@db.example.com:5432/app"
+driver = "postgres"
+`)
+
+	stdout, stderr, code := run(t, "auth", "status")
+	if code != dberr.CodeNoConn {
+		t.Fatalf("code = %d, want %d (%q)", code, dberr.CodeNoConn, stderr)
+	}
+	if !strings.Contains(stdout, "  rbw: jmdb/prod - locked\n") {
+		t.Errorf("stdout = %q, want the locked source", stdout)
+	}
+	if !strings.Contains(stderr, "rbw unlock") {
+		t.Errorf("stderr = %q, want the manual unlock hint", stderr)
+	}
+}

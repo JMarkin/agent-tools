@@ -150,7 +150,7 @@ func openActiveDriver(cmd *cobra.Command, open func(store.Info) (driver.Driver, 
 	}
 	d, err := open(info)
 	if err != nil {
-		return dberr.Conn(err)
+		return lockedHint(info, dberr.Conn(err))
 	}
 	defer func() {
 		if closeErr := d.Close(); closeErr != nil && err == nil {
@@ -158,6 +158,19 @@ func openActiveDriver(cmd *cobra.Command, open func(store.Info) (driver.Driver, 
 		}
 	}()
 	return readOnlyRefusal(info, d.Name(), fn(d))
+}
+
+// lockedHint names the manual unlock when a locked vault is why the connection had
+// no password. jmdb never unlocks: the vault belongs to the user's own terminal.
+func lockedHint(info store.Info, err error) error {
+	if !info.KeyringLocked {
+		return err
+	}
+	var classified *dberr.Error
+	if errors.As(err, &classified) {
+		classified.Msg += "\nhint: unlock the keyring in your own terminal first: rbw unlock"
+	}
+	return err
 }
 
 // activeDriver opens the active connection, runs fn and always closes the driver.

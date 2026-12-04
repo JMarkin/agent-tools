@@ -43,14 +43,20 @@ func aliasCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 	for _, alias := range aliases {
 		table, _ := connections[alias].(map[string]any)
 		rawURL, _ := table["url"].(string)
+		// Only a URL that names a password answers for the credential.
+		password := ""
+		if store.WithoutPassword(rawURL) != rawURL {
+			password = rawURL
+		}
 		creds = append(creds, secret.Credential{
-			Name:    "connections." + alias + ".url",
-			EnvName: store.PasswordEnv(alias),
-			Service: store.KeychainService,
-			Account: alias,
-			Trusted: loc.Trusted,
-			// A URL that names its own password needs nothing else.
-			Required: alias == active && store.WithoutPassword(rawURL) == rawURL,
+			Name:        "connections." + alias + ".url",
+			EnvName:     store.PasswordEnv(alias),
+			Service:     store.KeychainService,
+			Account:     alias,
+			ConfigKey:   "connections." + alias + ".url",
+			ConfigValue: password,
+			Trusted:     loc.Trusted,
+			Required:    alias == active && password == "",
 		})
 	}
 	return creds, nil

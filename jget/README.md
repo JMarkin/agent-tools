@@ -105,6 +105,30 @@ engine_idle = "1h"        # 0 — держать машину рендера в�
 `JGET_STATE_DIR`, `JGET_SSRF_ALLOWLIST`. Секреты — только из окружения:
 `JGET_OTP_<NAME>_SECRET`, `JGET_<NAME>_TOKEN`.
 
+Файл правится командами:
+
+```sh
+jget config                        # он же config show: путь и значения с источником
+jget config path                   # только путь, ничего не создаёт
+jget config set max_stale="2h"
+jget config unset engine_idle
+jget config edit                   # $VISUAL/$EDITOR; комментарии и порядок остаются
+jget config show --global          # пользовательский файл, --local — ./.jget/settings.toml
+jget auth status                   # источники токенов и логинов, без значений
+```
+
+`config show` печатает `path = <путь>`, дальше `key = value # file|default|env|flag`;
+токен — `<masked>`. Файла нет — вывод строится на дефолтах, код 0. `--global` и `--local`
+вместе — ошибка использования. `config init` у jget нет: обязательных полей у него тоже
+нет. `config set` пересобирает файл, поэтому комментарии и порядок теряются; для правки
+руками есть `config edit`.
+
+`auth status` перечисляет источники каждого токена и логина со статусом (`selected`,
+`unavailable`, `locked`, `not applicable (untrusted config)`, `not tried`) и никогда не
+печатает значение. Токены jget берёт из окружения и файла; keyring он не читает, строки
+`rbw` и `security` в отчёте только называют место, где токен мог бы лежать. Заблокированное
+хранилище инструмент не разблокирует.
+
 Гарды: SSRF на dial и после каждого редиректа, две проверки на prompt-injection —
 эвристика по скрытой разметке и сигнатуры YARA-X. Подробности и замеры — `../wiki/jget/`.
 

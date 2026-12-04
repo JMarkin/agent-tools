@@ -69,6 +69,39 @@ error:sql_error|connection "prod" is read-only by configuration in "/home/u/.con
 открывает тот файл на запись. `JMDB_URL` задаёт коннект без записи в конфиге — он никогда не
 бывает read-only.
 
+## Конфиг
+
+```sh
+jmdb config                        # он же config show: путь и все значения с источником
+jmdb config path                   # только путь, ничего не создаёт
+jmdb config set connections.prod.url="postgresql://user@host:5432/shop"
+jmdb config unset connections.prod.readonly
+jmdb config init                   # вопросы про URL и алиас, файл пишет только он
+jmdb config edit                   # $VISUAL/$EDITOR; комментарии и порядок остаются
+jmdb config show --global          # пользовательский файл, --local — ./.jmdb/config.toml
+jmdb auth status                   # откуда возьмётся пароль, без значения
+```
+
+`config show` печатает первой строкой `path = <путь>`, дальше ключи по алфавиту в виде
+`key = value # origin`, где origin — `file`, `default`, `env` или `flag`. Пароль печатается
+как `<masked>`: ни префикса, ни длины. Файла нет — вывод строится на дефолтах, код 0.
+`--global` и `--local` вместе — ошибка использования.
+
+`config set` принимает пачку `k=v` и применяет её целиком или никак. Запись пересобирает
+файл, поэтому комментарии и порядок ключей теряются. `config edit` их сохраняет.
+
+Пароль коннекта берётся по порядку: пароль в URL (явный), затем keyring, затем
+`JMDB_<ALIAS>_PASSWORD`. Keyring — это `rbw` (service `jmdb`, account — алиас), а на macOS
+после него `security`. Заблокированное хранилище инструмент не разблокирует: `auth status`
+показывает `locked`, а выполнение идёт дальше по переменной окружения и файлу. `auth status`
+перечисляет все источники со статусом (`selected`, `unavailable`, `locked`,
+`not applicable (untrusted config)`, `not tried`) и ни одного значения.
+
+Конфига нет — команда не спрашивает и файл не создаёт: падает с прежним
+`error:no_conn|no config at <путь>` и строкой `hint: run jmdb config init to create it`.
+`config init` требует терминал, отказывается перезаписывать существующий файл, а отмена
+ничего не создаёт.
+
 ## Команды
 
 ```sh

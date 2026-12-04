@@ -25,10 +25,9 @@ $B/jget config path
 
 ```sh
 mkdir -p work && cd work
+git init -q
 $B/jconf config set --local default=prod targets.prod.url=https://wiki.example.com targets.prod.token=secret-token
-# expect: refused as a whole, exit non-zero, the offending key and JCONF_PROD_TOKEN hint on stderr
-# then, in a git-ignored directory (git init -q && echo '.jconf/' >> .gitignore):
-$B/jconf config set --local default=prod targets.prod.url=https://wiki.example.com targets.prod.token=secret-token
+# expect: exit 0 and both files created, because the write readies its own ignore file
 cat .jconf/config.toml
 cat .jconf/.gitignore
 $B/jconf config --local

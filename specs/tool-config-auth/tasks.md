@@ -24,9 +24,9 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 
 **Purpose**: record the baseline and the labels the wizard must keep.
 
-- [ ] T001 Record the pre-change baseline in the PR notes: `make test`, `make lint`, `nix build .#jmdb .#jget .#jmmail .#jconf` outputs (FR-022)
-- [ ] T002 [P] Capture the field labels, validation rules and retry behaviour of the two existing prompt flows (`jconf/internal/cli/prompt.go`, `jmdb/internal/cli/bootstrap.go`) into `lib/config/testdata/setup/*.txt`, since the wizard keeps them while the implicit trigger goes away (FR-012, FR-015)
-- [ ] T003 [P] Inventory jget credential paths in `jget/internal/cli/credentials.go` and `jget/internal/cli/config.go` (per-host `token`, `GITHUB_TOKEN`/`GITLAB_TOKEN`, `JGET_LOGIN_*`, cookie sessions), mark every one optional per the gate decision, confirm each is settable through `config set`, and record the table in `specs/tool-config-auth/research.md` (FR-005, FR-017, FR-018)
+- [x] T001 Record the pre-change baseline in the PR notes: `make test`, `make lint`, `nix build .#jmdb .#jget .#jmmail .#jconf` outputs (FR-022)
+- [x] T002 [P] Capture the field labels, validation rules and retry behaviour of the two existing prompt flows (`jconf/internal/cli/prompt.go`, `jmdb/internal/cli/bootstrap.go`) into `lib/config/testdata/setup/*.txt`, since the wizard keeps them while the implicit trigger goes away (FR-012, FR-015)
+- [x] T003 [P] Inventory jget credential paths in `jget/internal/cli/credentials.go` and `jget/internal/cli/config.go` (per-host `token`, `GITHUB_TOKEN`/`GITLAB_TOKEN`, `JGET_LOGIN_*`, cookie sessions), mark every one optional per the gate decision, confirm each is settable through `config set`, and record the table in `specs/tool-config-auth/research.md` (FR-005, FR-017, FR-018)
 
 ---
 
@@ -56,11 +56,11 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 - [x] T014 [US1] Implement `Adapter`, `Entry` and the show/path rendering in `lib/configcmd/configcmd.go` and `lib/configcmd/show.go` (FR-001, FR-002, FR-003, FR-004)
 - [x] T015 [P] [US1] Test `config set`/`unset` wiring in `lib/configcmd/write_test.go`: batch applied or refused as a whole, usage errors, secret refusal naming the key and the env hint, managed-symlink message, unparsable-file refusal (FR-005, FR-006, FR-010, FR-011)
 - [x] T016 [US1] Implement the set/unset commands and error mapping in `lib/configcmd/write.go` (FR-005, FR-006, FR-010, FR-011)
-- [ ] T017 [P] [US1] Add the jconf adapter (keys `default`, `targets.<name>.*`, secret predicate for `token`) in `jconf/internal/cli/config_commands.go` and register it in `jconf/internal/cli/root.go` (FR-001, FR-025)
-- [ ] T018 [P] [US1] Add the jmdb adapter (keys `active`, `connections.<alias>.{url,driver,readonly}`, URL userinfo as secret) in `jmdb/internal/cli/config_commands.go` and register it in `jmdb/internal/cli/root.go` (FR-001, FR-025)
-- [ ] T019 [P] [US1] Add the jmmail adapter (`default_account`, every `accounts.<name>.*` field including `keychain_service` and the `ews`/`imap` tables, `password` predicate) in `jmmail/internal/cli/config_commands.go` and register it in `jmmail/internal/cli/root.go` (FR-001, FR-025)
-- [ ] T020 [P] [US1] Add the jget adapter (all `Config` fields with loader provenance, `github.*`, `code_hosts[*].*`, `confluence.instances.*`, session and `JGET_LOGIN_*` credentials as settable keys) in `jget/internal/cli/config_commands.go` and register it in `jget/internal/cli/root.go` (FR-001, FR-002, FR-025)
-- [ ] T021 [US1] Add per-tool scenario tests: `config`, `config path`, `config set`, `config unset` against a temporary home, including dynamic account/alias names and a jget token set through `config set`, in `jconf/internal/cli/config_commands_test.go`, `jmdb/internal/cli/config_commands_test.go`, `jmmail/internal/cli/config_commands_test.go`, `jget/internal/cli/config_commands_test.go` (FR-001…FR-006)
+- [x] T017 [P] [US1] Add the jconf adapter (keys `default`, `targets.<name>.*`, secret predicate for `token`) in `jconf/internal/cli/config_commands.go` and register it in `jconf/internal/cli/root.go` (FR-001, FR-025)
+- [x] T018 [P] [US1] Add the jmdb adapter (keys `active`, `connections.<alias>.{url,driver,readonly}`, URL userinfo as secret) in `jmdb/internal/cli/config_commands.go` and register it in `jmdb/internal/cli/root.go` (FR-001, FR-025)
+- [x] T019 [P] [US1] Add the jmmail adapter (`default_account`, every `accounts.<name>.*` field including `keychain_service` and the `ews`/`imap` tables, `password` predicate) in `jmmail/internal/cli/config_commands.go` and register it in `jmmail/internal/cli/root.go` (FR-001, FR-025)
+- [x] T020 [P] [US1] Add the jget adapter (all `Config` fields with loader provenance, `github.*`, `code_hosts[*].*`, `confluence.instances.*`, session and `JGET_LOGIN_*` credentials as settable keys) in `jget/internal/cli/config_commands.go` and register it in `jget/internal/cli/root.go` (FR-001, FR-002, FR-025)
+- [x] T021 [US1] Add per-tool scenario tests: `config`, `config path`, `config set`, `config unset` against a temporary home, including dynamic account/alias names and a jget token set through `config set`, in `jconf/internal/cli/config_commands_test.go`, `jmdb/internal/cli/config_commands_test.go`, `jmmail/internal/cli/config_commands_test.go`, `jget/internal/cli/config_commands_test.go` (FR-001…FR-006)
 
 ---
 
@@ -72,7 +72,7 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 
 - [x] T022 [P] [US2] Test scope flags end to end across the shared commands in `lib/configcmd/write_test.go`: default/global/local destinations, both-flag conflict, conflict with `--config` and with the tool config env variable, nothing written on any conflict (FR-008, FR-009)
 - [x] T023 [US2] Wire the `--global` and `--local` flags into every `config` action and the conflict checks into `lib/configcmd/configcmd.go` (FR-008)
-- [ ] T024 [US2] Add scope cases to each per-tool scenario test (local directory creation, ignore file, global path) in the four `*/internal/cli/config_commands_test.go` files (FR-008, FR-009)
+- [x] T024 [US2] Add scope cases to each per-tool scenario test (local directory creation, ignore file, global path) in the four `*/internal/cli/config_commands_test.go` files (FR-008, FR-009)
 
 ---
 
@@ -84,10 +84,10 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 
 - [x] T025 [P] [US3] Test `Status` in `lib/secret/status_test.go`: source order `rbw` → `security` → `env` → `file`, `selected`/`unavailable`/`locked`/`not applicable (untrusted config)`/`not tried`, no value retained, a failing or locked backend advancing instead of aborting, required versus optional (FR-017, FR-018, FR-019, FR-020)
 - [x] T026 [US3] Implement `Credential`, `SourceStatus`, `StatusResult` and `Status` in `lib/secret/status.go` (FR-017, FR-018)
-- [ ] T027 [P] [US3] Test the `configcmd` auth rendering in `lib/configcmd/auth_test.go`: block layout, stream separation (payload on stdout, diagnostics on stderr), non-zero only for a required credential with no source, exit zero when nothing is configured, untrusted config marking, no prompt when a backend is locked (FR-017, FR-018, FR-020, FR-023)
-- [ ] T028 [US3] Implement the `auth status` command in `lib/configcmd/auth.go` (FR-017, FR-018, FR-023)
-- [ ] T029 [US3] Supply `Credentials` in all four adapters, using the T003 table and existing names (`store.PasswordEnv`, `config.TokenEnv`, `Account.EnvPasswordName`, jget's `GITHUB_TOKEN`/`GITLAB_TOKEN`/`JGET_LOGIN_*`), in the four `*/internal/cli/config_commands.go` files; set `Required: true` only for the three cases named in `contracts/cli.md` (active jmdb connection whose URL carries no password, default jconf target token, jmmail account password) and leave every other credential false (FR-017, FR-018, FR-025)
-- [ ] T030 [US3] Add `auth status` scenarios to the four `*/internal/cli/config_commands_test.go` files, asserting the value never appears in either stream (FR-018)
+- [x] T027 [P] [US3] Test the `configcmd` auth rendering in `lib/configcmd/auth_test.go`: block layout, stream separation (payload on stdout, diagnostics on stderr), non-zero only for a required credential with no source, exit zero when nothing is configured, untrusted config marking, no prompt when a backend is locked (FR-017, FR-018, FR-020, FR-023)
+- [x] T028 [US3] Implement the `auth status` command in `lib/configcmd/auth.go` (FR-017, FR-018, FR-023)
+- [x] T029 [US3] Supply `Credentials` in all four adapters, using the T003 table and existing names (`store.PasswordEnv`, `config.TokenEnv`, `Account.EnvPasswordName`, jget's `GITHUB_TOKEN`/`GITLAB_TOKEN`/`JGET_LOGIN_*`), in the four `*/internal/cli/config_commands.go` files; set `Required: true` only for the three cases named in `contracts/cli.md` (active jmdb connection whose URL carries no password, default jconf target token, jmmail account password) and leave every other credential false (FR-017, FR-018, FR-025)
+- [x] T030 [US3] Add `auth status` scenarios to the four `*/internal/cli/config_commands_test.go` files, asserting the value never appears in either stream (FR-018)
 
 ---
 
@@ -97,12 +97,12 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 
 **Independent test**: with no config and a terminal, `config init` asks exactly the required fields and writes one file; an ordinary command with no config fails with today's diagnostic plus the `config init` hint and prompts nothing.
 
-- [ ] T031 [P] [US4] Test `RunSetup` in `lib/config/setup_test.go`: field order, hidden input, one retry per invalid answer, default prefill, cancellation at every prompt leaves nothing behind, no terminal refuses, existing destination refused and the kept path named (FR-012, FR-013, FR-014)
-- [ ] T032 [US4] Implement `SetupField`, `SetupNotice`, `SetupBuild` and `RunSetup` in `lib/config/setup.go` (FR-012, FR-013, FR-014)
-- [ ] T033 [US4] Rewrite the jconf missing-config path: delete `jconf/internal/cli/prompt.go`, replace the `bootstrap(cmd, loc.Path)` call at `jconf/internal/cli/client.go:20` with the existing diagnostic plus a `jconf config init` hint, and move the URL/token/name validators and labels into the adapter's `Setup` using the T002 fixtures; update `jconf/internal/cli/prompt_test.go` and `jconf/internal/cli/bootstrap_test.go` to assert the new failure (FR-015, FR-016, FR-012)
-- [ ] T034 [US4] Rewrite the jmdb missing-config path: delete `jmdb/internal/cli/bootstrap.go` and its test, replace the `bootstrap(cmd, location.Path)` call at `jmdb/internal/cli/root.go:119` with the diagnostic plus a `jmdb config init` hint, and move the URL/alias validators, driver detection and password-stripped notices into the adapter's `Setup` (FR-015, FR-012)
-- [ ] T035 [US4] Add `config init` to `lib/configcmd/configcmd.go` for the tools that supply `Setup`; set `Setup` in the jconf and jmdb adapters, and add the jmmail builder (account, protocol, e-mail, endpoint, password) in `jmmail/internal/cli/config_commands.go` (FR-012, FR-013)
-- [ ] T036 [US4] Confirm jget registers no `config init` (no required fields) and that a `Setup`-less adapter omits the subcommand, in `jget/internal/cli/config_commands_test.go` (FR-012)
+- [x] T031 [P] [US4] Test `RunSetup` in `lib/config/setup_test.go`: field order, hidden input, one retry per invalid answer, default prefill, cancellation at every prompt leaves nothing behind, no terminal refuses, existing destination refused and the kept path named (FR-012, FR-013, FR-014)
+- [x] T032 [US4] Implement `SetupField`, `SetupNotice`, `SetupBuild` and `RunSetup` in `lib/config/setup.go` (FR-012, FR-013, FR-014)
+- [x] T033 [US4] Rewrite the jconf missing-config path: delete `jconf/internal/cli/prompt.go`, replace the `bootstrap(cmd, loc.Path)` call at `jconf/internal/cli/client.go:20` with the existing diagnostic plus a `jconf config init` hint, and move the URL/token/name validators and labels into the adapter's `Setup` using the T002 fixtures; update `jconf/internal/cli/prompt_test.go` and `jconf/internal/cli/bootstrap_test.go` to assert the new failure (FR-015, FR-016, FR-012)
+- [x] T034 [US4] Rewrite the jmdb missing-config path: delete `jmdb/internal/cli/bootstrap.go` and its test, replace the `bootstrap(cmd, location.Path)` call at `jmdb/internal/cli/root.go:119` with the diagnostic plus a `jmdb config init` hint, and move the URL/alias validators, driver detection and password-stripped notices into the adapter's `Setup` (FR-015, FR-012)
+- [x] T035 [US4] Add `config init` to `lib/configcmd/configcmd.go` for the tools that supply `Setup`; set `Setup` in the jconf and jmdb adapters, and add the jmmail builder (account, protocol, e-mail, endpoint, password) in `jmmail/internal/cli/config_commands.go` (FR-012, FR-013)
+- [x] T036 [US4] Confirm jget registers no `config init` (no required fields) and that a `Setup`-less adapter omits the subcommand, in `jget/internal/cli/config_commands_test.go` (FR-012)
 
 ---
 
@@ -112,8 +112,8 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 
 **Independent test**: a commented file survives an edit; an invalid result exits non-zero and stays on disk.
 
-- [ ] T037 [P] [US5] Test editor resolution (`$VISUAL` before `$EDITOR`, whitespace split, no shell), the no-editor usage error, and post-edit parse validation with an injected editor seam, in `lib/configcmd/edit_test.go` (FR-016, FR-023)
-- [ ] T038 [US5] Implement the `config edit` command and its exec seam in `lib/configcmd/edit.go` (FR-016)
+- [x] T037 [P] [US5] Test editor resolution (`$VISUAL` before `$EDITOR`, whitespace split, no shell), the no-editor usage error, and post-edit parse validation with an injected editor seam, in `lib/configcmd/edit_test.go` (FR-016, FR-023)
+- [x] T038 [US5] Implement the `config edit` command and its exec seam in `lib/configcmd/edit.go` (FR-016)
 
 ---
 
@@ -129,7 +129,7 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 - [x] T042 [US6] Implement `Chain` in `lib/secret/secret.go`, change `Resolve` so the keyring wins over the environment, and apply the same 2 s deadline, process-group kill and noninteractive rule to the `security` caller (FR-019, FR-020)
 - [x] T043 [US6] Switch all three call sites to `secret.Chain` — `jmmail/internal/cli/deps.go`, `jmdb/internal/store/store.go`, `jconf/internal/config/config.go` — update their test seams so no test reaches a real keyring, and correct the now-stale resolution order in the `--token` help text at `jconf/internal/cli/root.go:90` (FR-019, FR-020)
 - [x] T044 [P] [US6] Test the locked/unavailable classification in `lib/secret/secret_test.go` and `lib/secret/rbw_test.go`, with golden stderr fixtures from the probe: a failed read with empty stdout triggers exactly one `rbw unlocked` probe; `agent is locked` and `agent not running` become `ErrLocked`; `unlocked` exit 0 means unavailable; `pinentry cancelled`, `Inappropriate ioctl for device` and `No such device or address` mean unavailable, never locked; no command ever runs `rbw unlock` or `rbw stop-agent`; `auth status` reports `locked` without prompting (FR-020, FR-026)
-- [ ] T045 [US6] Implement the classification step in `Chain` in `lib/secret/secret.go` (probe `rbw unlocked` on a failed read, map lock/agent messages to `ErrLocked`, everything else to unavailable) and the manual-unlock hint in the adapters' diagnostics; assert no `unlock`/`stop-agent` call exists anywhere in `lib/secret` (FR-020, FR-026)
+- [x] T045 [US6] Implement the classification step in `Chain` in `lib/secret/secret.go` (probe `rbw unlocked` on a failed read, map lock/agent messages to `ErrLocked`, everything else to unavailable) and the manual-unlock hint in the adapters' diagnostics; assert no `unlock`/`stop-agent` call exists anywhere in `lib/secret` (FR-020, FR-026)
 
 ---
 
@@ -137,13 +137,13 @@ Monorepo: shared code in `lib/`, per-tool code in `<tool>/internal/`, packaging 
 
 **Purpose**: packaged configuration removal, contract documentation, full verification.
 
-- [ ] T046 [P] Remove the `home.file` block and the `connections`/`active` options from `nix/home-manager/jmdb.nix`, keeping `sessionVariables` and the URL-secret warning (FR-024)
-- [ ] T047 [P] Remove `settings.config`, its `home.file` block, the `configLooksSecret` binding and its `warnings` entry from `nix/home-manager/jmmail.nix`, keeping `sessionVariables` (FR-024)
-- [ ] T048 [P] Document the eight command surfaces (`config`, `config show`, `config path`, `config set`, `config unset`, `config init`, `config edit`, `auth status`), the `rbw` source and the locked-keyring behaviour in `jmdb/README.md`, `jget/README.md`, `jmmail/README.md`, `jconf/README.md` (user-facing, Russian) and in `skills/jmdb/SKILL.md`, `skills/jget/SKILL.md`, `skills/jmmail/SKILL.md`, `skills/jconf/SKILL.md`; jget documents no `config init`, matching T036, and every tool documents the missing-config hint and that a locked keyring is never unlocked by these tools (FR-013, FR-020, FR-022, FR-023, FR-026)
-- [ ] T049 [P] Assert `jget login` and `jget otp` keep their flags, prompts and behaviour (no new `auth` parent above them) in `jget/internal/cli/auth_test.go` (FR-021)
-- [ ] T050 Run `make test` and `make lint`, fix every regression, and confirm changed non-CLI packages hold ≥80% coverage (FR-025)
-- [ ] T051 Run `nix build .#jmdb .#jget .#jmmail .#jconf` and `<tool> version` for each binary (FR-022)
-- [ ] T052 Walk `specs/tool-config-auth/quickstart.md` against a throwaway home and record the result in the PR notes (FR-001…FR-026)
+- [x] T046 [P] Remove the `home.file` block and the `connections`/`active` options from `nix/home-manager/jmdb.nix`, keeping `sessionVariables` and the URL-secret warning (FR-024)
+- [x] T047 [P] Remove `settings.config`, its `home.file` block, the `configLooksSecret` binding and its `warnings` entry from `nix/home-manager/jmmail.nix`, keeping `sessionVariables` (FR-024)
+- [x] T048 [P] Document the eight command surfaces (`config`, `config show`, `config path`, `config set`, `config unset`, `config init`, `config edit`, `auth status`), the `rbw` source and the locked-keyring behaviour in `jmdb/README.md`, `jget/README.md`, `jmmail/README.md`, `jconf/README.md` (user-facing, Russian) and in `skills/jmdb/SKILL.md`, `skills/jget/SKILL.md`, `skills/jmmail/SKILL.md`, `skills/jconf/SKILL.md`; jget documents no `config init`, matching T036, and every tool documents the missing-config hint and that a locked keyring is never unlocked by these tools (FR-013, FR-020, FR-022, FR-023, FR-026)
+- [x] T049 [P] Assert `jget login` and `jget otp` keep their flags, prompts and behaviour (no new `auth` parent above them) in `jget/internal/cli/auth_test.go` (FR-021)
+- [x] T050 Run `make test` and `make lint`, fix every regression, and confirm changed non-CLI packages hold ≥80% coverage (FR-025)
+- [x] T051 Run `nix build .#jmdb .#jget .#jmmail .#jconf` and `<tool> version` for each binary (FR-022)
+- [x] T052 Walk `specs/tool-config-auth/quickstart.md` against a throwaway home and record the result in the PR notes (FR-001…FR-026)
 
 ---
 

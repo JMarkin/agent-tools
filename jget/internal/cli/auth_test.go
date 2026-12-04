@@ -169,3 +169,27 @@ func TestLoginWithoutCredentialsIsUsageError(t *testing.T) {
 		t.Fatalf("stderr = %q", errOut)
 	}
 }
+
+// login and otp keep their root-level commands, flags and prompts: the shared
+// `auth` parent carries status only.
+func TestLoginAndOtpStayAtTheRoot(t *testing.T) {
+	configHome(t)
+	var out, errOut strings.Builder
+	root := NewRoot(&out, &errOut)
+
+	login, otp := subcommand(root, "login"), subcommand(root, "otp")
+	if login == nil || otp == nil {
+		t.Fatalf("login = %v, otp = %v, want both top-level", login, otp)
+	}
+	if login.Flags().Lookup("otp-secret-env") == nil {
+		t.Fatal("login lost --otp-secret-env")
+	}
+	if root.PersistentFlags().Lookup("session") == nil {
+		t.Fatal("login lost --session")
+	}
+	if authCmd := subcommand(root, "auth"); authCmd != nil {
+		if subcommand(authCmd, "login") != nil || subcommand(authCmd, "otp") != nil {
+			t.Fatal("login and otp must not move under auth")
+		}
+	}
+}

@@ -404,3 +404,134 @@ func TestCredentialsOfAnEmptyHomeAreEmpty(t *testing.T) {
 		t.Fatalf("creds = %+v, want none when nothing is configured", creds)
 	}
 }
+
+// keyringStubs puts rbw and security stubs first on PATH: a locked stub answers the
+// way a sealed agent does, otherwise both miss. No test reaches a vault.
+func keyringStubs(t *testing.T, locked bool) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\nexit 1\n"
+	if locked {
+		script = "#!/bin/sh\necho 'rbw unlocked: agent is locked' >&2\nexit 1\n"
+	}
+	for _, name := range []string{"rbw", "security"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
+			t.Fatalf("write %s stub: %v", name, err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// authFixture holds one token per source and no duplicate host, so a status run
+// prints no warning beside its payload.
+const authFixture = `
+[github]
+token = "ghp-secret-token"
+
+[[code_hosts]]
+kind = "gitlab"
+url = "https://gitlab.example.com"
+token = "glpat-secret"
+`
+
+// writeSettings stores body at the default destination.
+func writeSettings(t *testing.T, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(settingsPath(t)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath(t), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAuthStatusNamesASelectedSourceWithoutItsValue covers FR-018: the file source
+// answers and no token value reaches either stream.
+func TestAuthStatusNamesASelectedSourceWithoutItsValue(t *testing.T) {
+	configHome(t)
+	keyringStubs(t, false)
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GITLAB_TOKEN", "")
+	writeSettings(t, authFixture)
+
+	code, stdout, stderr := jget(t, "auth", "status")
+	if code != int(errs.OK) {
+		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
+	}
+	for _, want := range []string{
+		"credential: github.token (optional)\n",
+		"  file: github.token - selected\n",
+		"  rbw: jget/github - unavailable\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want the payload on stdout only", stderr)
+	}
+	for _, leak := range jgetSecrets {
+		if strings.Contains(stdout+stderr, leak) {
+			t.Errorf("output printed the value %q", leak)
+		}
+	}
+}
+
+// TestAuthStatusReportsALockedKeyring covers FR-020: a locked backend prints
+// locked, the file still answers, and nothing prompts or unlocks.
+func TestAuthStatusReportsALockedKeyring(t *testing.T) {
+	configHome(t)
+	keyringStubs(t, true)
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GITLAB_TOKEN", "")
+	writeSettings(t, authFixture)
+
+	code, stdout, stderr := jget(t, "auth", "status")
+	if code != int(errs.OK) {
+		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
+	}
+	for _, want := range []string{
+		"  rbw: jget/github - locked\n",
+		"  security: jget/github - unavailable\n",
+		"  file: github.token - selected\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want no diagnostic when a source answers", stderr)
+	}
+	for _, leak := range jgetSecrets {
+		if strings.Contains(stdout+stderr, leak) {
+			t.Errorf("output printed the value %q", leak)
+		}
+	}
+}
+
+// TestAuthStatusExitsZeroForOptionalCredentials covers the exit rule: every jget
+// credential is optional, so one without a source still exits zero.
+func TestAuthStatusExitsZeroForOptionalCredentials(t *testing.T) {
+	configHome(t)
+	keyringStubs(t, false)
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GITLAB_TOKEN", "")
+	writeSettings(t, "[[code_hosts]]\nkind = \"gitlab\"\nurl = \"https://gitlab.example.com\"\n")
+
+	code, stdout, stderr := jget(t, "auth", "status")
+	if code != int(errs.OK) {
+		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
+	}
+	for _, want := range []string{
+		"credential: code_hosts[0].token (optional)\n",
+		"  env: JGET_GITLAB_TOKEN - unavailable\n",
+		"  file: code_hosts[0].token - unavailable\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want an optional miss to stay silent", stderr)
+	}
+}

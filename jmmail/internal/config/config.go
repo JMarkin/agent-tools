@@ -12,6 +12,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
 // EnvPath overrides the config file location.
@@ -97,7 +98,9 @@ func Locate(explicit string) (libconfig.Location, error) {
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path) // #nosec G304 — path comes from the user's own config env or home.
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, errs.Config("no config at %s: set JMMMAIL_CONFIG or create the file", path)
+		return nil, liberrs.New(liberrs.Code(errs.CodeConfig),
+			"no config at %s: set JMMMAIL_CONFIG or create the file", path).
+			WithHint("run jmmail config init to create it")
 	}
 	if err != nil {
 		return nil, errs.Config("read %s: %v", path, err)
