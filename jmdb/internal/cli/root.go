@@ -76,6 +76,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		newSampleCmd(), newCountCmd(),
 		newExecCmd(), newExecFileCmd(), newExplainCmd(),
 		newProfileCmd(), newSnapCmd(), newAuditCmd(), newERDCmd(), newDiffCmd(),
+		newRecipeCmd(),
 	)
 	configcmd.Add(root, newConfigAdapter())
 	return root

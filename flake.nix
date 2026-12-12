@@ -66,6 +66,10 @@
                 pname = "jmdb";
                 description = "Database CLI for AI agents: schema snapshot, queries, writes";
                 homepage = "https://git.jmarkin.ru/jmarkin/jmdb";
+                # The shipped recipe catalog is MIT, from dataegret/pg-utils.
+                postInstallExtra = ''
+                  install -Dm644 ${./jmdb/internal/cli/recipes/NOTICE} $out/share/jmdb/recipes/NOTICE
+                '';
               };
 
               jmmail = mk {

@@ -116,6 +116,8 @@ jmdb exec --file migrations/001.sql  # "-" читает stdin
 jmdb exec-file migrations/001.sql
 jmdb diff --from staging --to prod   # схемы двух коннектов
 jmdb audit                        # пропавшие PK, индексы, фантомные FK
+jmdb recipe list                  # встроенные и локальные SQL-рецепты
+jmdb recipe run pg_strange_fk     # FK, у которых не совпадают типы
 jmdb erd                          # связи таблиц текстом
 ```
 

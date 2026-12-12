@@ -134,6 +134,18 @@ func scoped(path string, trusted bool) (Location, error) {
 	return Location{Path: path, Missing: !found, Trusted: trusted}, nil
 }
 
+// UserDir is the tool's user-level config directory: $XDG_CONFIG_HOME/<Dir>, else
+// ~/.config/<Dir>. It errors when neither variable names a directory.
+func UserDir(t Tool) (string, error) {
+	if path := xdgPath(t); path != "" {
+		return filepath.Dir(path), nil
+	}
+	if path := homePath(t); path != "" {
+		return filepath.Dir(path), nil
+	}
+	return "", errs.New(errs.Config, "no user config directory: HOME is unset")
+}
+
 // userPath is the user-level destination: XDG when set, else ~/.config.
 func userPath(t Tool) string {
 	if path := xdgPath(t); path != "" {

@@ -390,3 +390,36 @@ func TestLocateScopeRejectsConflicts(t *testing.T) {
 		}
 	}
 }
+
+// TestUserDir pins the directory a tool's non-file state lives in: XDG first, then
+// ~/.config, and an error rather than a guess when neither is available.
+func TestUserDir(t *testing.T) {
+	home, xdg := isolate(t)
+	cases := []struct {
+		name, xdg, home, want string
+		wantErr               bool
+	}{
+		{name: "xdg wins", xdg: xdg, home: home, want: filepath.Join(xdg, "jt")},
+		{name: "home without xdg", xdg: "", home: home, want: filepath.Join(home, ".config", "jt")},
+		{name: "no home, no xdg", xdg: "", home: "", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", tc.xdg)
+			t.Setenv("HOME", tc.home)
+			got, err := UserDir(tool)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("UserDir = %q, want an error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("UserDir: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("UserDir = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

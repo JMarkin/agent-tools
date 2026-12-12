@@ -248,6 +248,8 @@ Always run `jmdb status` after switching to confirm the active connection.
 
 ```bash
 jmdb audit                     # find missing PKs, phantom FKs, empty tables
+jmdb recipe list               # stored PostgreSQL checks, shipped and local
+jmdb recipe run pg_strange_fk  # FK columns whose types do not match
 jmdb explain "SELECT ..."      # compact query plan
 jmdb erd                       # entity-relationship map
 jmdb describe <table>          # row count, indexes, FKs
@@ -332,10 +334,44 @@ Use `jmdb snap` as the first command on any new database — it gives full conte
 | `exec-file <path>` | `affected:N` | Execute SQL file |
 | `explain <sql> [--file <path>]` | plan lines | Query execution plan |
 | `audit` | issue per line | Find structural problems |
+| `recipe list [--json] [--engine E]` | one per line / JSON array | List stored SQL recipes |
+| `recipe show <name>` | header + SQL | Read a recipe without a database |
+| `recipe run <name> [-f fmt] [--limit N]` | like query | Run a stored recipe against the active connection |
 | `erd` | compact diagram | Entity-relationship map |
 | `diff --from a --to b` | `+/-/~` lines | Compare schemas |
 | `profile <table>` | per-column stats | Data profiling |
 | `snap` | schema+erd+profiles | Full DB context |
+
+## Recipes
+
+A recipe is one stored read-only SQL statement with a comment header. Use it instead of recalling catalog SQL.
+
+```bash
+jmdb recipe list                     # name, engines, origin, cost, description
+jmdb recipe list --json              # one array, includes every SQL body
+jmdb recipe list --engine postgres
+jmdb recipe show pg_seq_scans        # header + body, no database needed
+jmdb recipe run pg_seq_scans         # runs on the active connection
+jmdb recipe run pg_statements -f json --limit 50
+```
+
+Sources merge in ascending precedence: shipped (embedded in the binary), `<config dir>/recipes/` (`$XDG_CONFIG_HOME/jmdb`, else `~/.config/jmdb`), `./.jmdb/recipes/`. A later source replaces a name from an earlier one; `list` shows `origin` and `overrides`, and `run` prints `note:recipe <name> from <path>` to stderr whenever the recipe is not shipped.
+
+Recipe file format:
+
+```sql
+-- name: tenant_missing_index
+-- engines: postgres
+-- description: tenant tables missing the tenant_id index
+-- tags: tenant,index
+SELECT c.relname AS relation FROM pg_catalog.pg_class c ...
+```
+
+Required keys: `name` (equals the file stem), `engines`, `description`. Optional: `min_version` (`server_version_num`, e.g. `120000`), `requires` (extensions), `cost` (`light`/`medium`/`heavy`), `source`, `tags`. A malformed file is reported as `recipe <path>: <detail>` on stderr and never hides the other recipes.
+
+Refusals before the recipe SQL runs: engine mismatch, `min_version` not met, a `requires` extension missing — all exit 2 with the recipe and the unmet requirement named.
+
+Body rules: exactly one statement, first keyword `SELECT`/`WITH`/`TABLE`/`VALUES`, no mutation keyword at any depth (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `INTO`, `CREATE`, …), no second statement, no psql meta-command, no bind placeholder (`$1`) or psql variable (`:name`). Known limit: a write hidden inside a function call (`nextval()`, `dblink_exec()`) passes the scanner; a connection configured `readonly` is additionally wrapped in a server-side read-only transaction, a normal connection is not.
 
 ## Supported Databases
 
@@ -353,7 +389,7 @@ ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=tru
 
 - Errors go to stderr: `error:<type>|<message>` — stdout is always clean.
 - Truncation notes go to stderr too: `note:rows 20+ (limit)`, `note:rows 12/20 (budget)` — stdout stays parseable.
-- Exit codes: 0=ok, 12=sql_error, 13=conn_error, 3=no_conn, 4=not_found, 2=usage.
+- Exit codes: 0=ok, 12=sql_error, 13=conn_error, 3=no_conn, 4=not_found, 2=usage, 1=config (bad recipe or config file).
 - Schema is compact: `users(id:INTEGER PK, name:TEXT, email:TEXT FK->accounts.email)`.
 - CSV is the default query format, with `\N` for NULL and an empty cell for an empty string; midnight timestamps print as `2024-01-02`. Use `-f json` when structured parsing is needed, `--pretty` to indent it.
 - `JMDB_BUDGET` (bytes) caps rendered output: whole rows are dropped and the rest is reported on stderr. Unset or `-1` means unlimited.
