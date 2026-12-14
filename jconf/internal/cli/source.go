@@ -182,7 +182,7 @@ func renderBody(cmd *cobra.Command, body, format string) (string, error) {
 			return "", err
 		}
 		if len(result.Dropped) > 0 {
-			report(cmd.ErrOrStderr(), fmt.Sprintf("conversion dropped %d elements", len(result.Dropped)))
+			report(cmd.ErrOrStderr(), "conversion dropped: "+strings.Join(result.Dropped, ", "))
 		}
 		return result.Markdown, nil
 	}

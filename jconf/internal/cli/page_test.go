@@ -182,7 +182,7 @@ func TestPageGetNotesDroppedElements(t *testing.T) {
 		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
 	}
 	wantContains(t, "stdout", stdout, "hi")
-	wantContains(t, "stderr", stderr, "conversion dropped 2 elements")
+	wantContains(t, "stderr", stderr, "conversion dropped: ac:structured-macro, ri:page")
 }
 
 // TestPageGetUsageErrors covers the reference, format and flag usage failures.
@@ -1186,31 +1186,28 @@ func TestPageGetConversionParity(t *testing.T) {
 		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
 	}
 	wantContains(t, "stdout", stdout, strings.TrimSpace(string(golden)))
-	wantContains(t, "stderr", stderr, fmt.Sprintf("conversion dropped %d elements", len(converted.Dropped)))
+	wantContains(t, "stderr", stderr, "conversion dropped: "+strings.Join(converted.Dropped, ", "))
 }
 
 // droppedBody is Markdown carrying two storage-only elements the write direction cannot express.
 const droppedBody = `<ac:structured-macro ac:name="info"><ac:rich-text-body>hi</ac:rich-text-body>` +
 	`</ac:structured-macro>`
 
-// TestWriteReportsDroppedElements covers D5: the write direction counts what it had to escape.
+// TestWriteReportsDroppedElements covers D5: the write direction names what it had to escape.
 func TestWriteReportsDroppedElements(t *testing.T) {
-	cases := map[string]struct {
-		args []string
-		want int
-	}{
-		"create":  {[]string{"page", "create", "--space", "DEV", "--title", "New page", "--body", droppedBody}, 2},
-		"update":  {[]string{"page", "update", "1", "--body", droppedBody}, 2},
-		"section": {[]string{"page", "update", "1", "--section", "Details", "--body", droppedBody}, 2},
+	cases := map[string][]string{
+		"create":  {"page", "create", "--space", "DEV", "--title", "New page", "--body", droppedBody},
+		"update":  {"page", "update", "1", "--body", droppedBody},
+		"section": {"page", "update", "1", "--section", "Details", "--body", droppedBody},
 	}
-	for name, tc := range cases {
+	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
 			newCanned(t, writeServer(sectionBody))
-			code, _, stderr := run(t, tc.args...)
+			code, _, stderr := run(t, args...)
 			if code != int(errs.OK) {
 				t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
 			}
-			wantContains(t, "stderr", stderr, fmt.Sprintf("conversion dropped %d elements", tc.want))
+			wantContains(t, "stderr", stderr, "conversion dropped: ac:rich-text-body, ac:structured-macro")
 		})
 	}
 }

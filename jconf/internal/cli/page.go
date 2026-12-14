@@ -524,7 +524,7 @@ func bodyForWrite(cmd *cobra.Command, body, format string) (string, error) {
 			return "", err
 		}
 		if len(dropped) > 0 {
-			report(cmd.ErrOrStderr(), fmt.Sprintf("conversion dropped %d elements", len(dropped)))
+			report(cmd.ErrOrStderr(), "conversion dropped: "+strings.Join(dropped, ", "))
 		}
 		return string(storage), nil
 	}

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/renderer/html"
+	stdhtml "golang.org/x/net/html"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 )
@@ -30,7 +32,31 @@ func MarkdownToStorageWithDrops(md []byte) (storage []byte, dropped []string, er
 	if err := r.Convert(md, &buf); err != nil {
 		return nil, nil, errs.Wrap(errs.Failure, err, "convert markdown to storage")
 	}
-	return buf.Bytes(), storageElements(md), nil
+	return fencesToCodeMacros(buf.Bytes()), storageElements(md), nil
+}
+
+// fencedCode matches the deterministic goldmark output for one fenced or indented
+// code block: the body is entity-escaped and cannot nest markup.
+var fencedCode = regexp.MustCompile(`(?s)<pre><code( class="language-([A-Za-z0-9_.+-]+)")?>(.*?)</code></pre>`)
+
+// fencesToCodeMacros rewrites goldmark pre/code into Confluence code macros, so
+// a page updated from Markdown keeps its code blocks editable in the editor.
+func fencesToCodeMacros(storage []byte) []byte {
+	return fencedCode.ReplaceAllFunc(storage, func(m []byte) []byte {
+		sub := fencedCode.FindSubmatch(m)
+		lang := ""
+		if len(sub) > 2 {
+			lang = string(sub[2])
+		}
+		langParam := ""
+		if lang != "" {
+			langParam = `<ac:parameter ac:name="language">` + lang + `</ac:parameter>`
+		}
+		// CDATA cannot hold ]]>; Confluence escapes it by splitting the section.
+		body := strings.ReplaceAll(stdhtml.UnescapeString(string(sub[3])), "]]>", "]]]]><![CDATA[>")
+		return []byte(`<ac:structured-macro ac:name="code">` + langParam +
+			`<ac:plain-text-body><![CDATA[` + body + `]]></ac:plain-text-body></ac:structured-macro>`)
+	})
 }
 
 // storageElement matches the ac:*/ri:* element name the renderer escapes into visible text.

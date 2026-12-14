@@ -110,7 +110,7 @@ func TestDroppedOnLayout(t *testing.T) {
 func TestFixtureCorpus(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"article", "attributes", "boilerplate", "decorations", "docs", "forum", "gallery",
+		"article", "attributes", "boilerplate", "code-macro", "decorations", "docs", "forum", "gallery",
 		"illustration", "javascript", "listing", "minimal", "nested", "storage-layout",
 		"storage-macro", "table", "unicode",
 	}

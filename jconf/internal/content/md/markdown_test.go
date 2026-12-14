@@ -31,7 +31,7 @@ func TestMarkdownToStorage(t *testing.T) {
 		{
 			name: "fenced code",
 			md:   "```go\nfmt.Println(1)\n```\n",
-			want: "<pre><code class=\"language-go\">fmt.Println(1)\n</code></pre>\n",
+			want: "<ac:structured-macro ac:name=\"code\"><ac:parameter ac:name=\"language\">go</ac:parameter><ac:plain-text-body><![CDATA[fmt.Println(1)\n]]></ac:plain-text-body></ac:structured-macro>\n",
 		},
 		{
 			name: "links",
@@ -98,5 +98,41 @@ func TestMarkdownToStorageWithDrops(t *testing.T) {
 	want := []string{"ac:structured-macro", "ri:page"}
 	if !slices.Equal(dropped, want) {
 		t.Fatalf("dropped = %v, want %v (deduplicated and sorted)", dropped, want)
+	}
+}
+
+func TestCodeRoundTrip(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		md   string
+	}{
+		{name: "fenced with language", md: "```go\nfmt.Println(1)\n```\n"},
+		{name: "fenced without language", md: "```\nplain\n```\n"},
+		{name: "body keeps entities and cdata end", md: "```text\na <b> & c ]]> d\n```\n"},
+		{name: "inline code is not a macro", md: "use `fmt.Println(1)` inline\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			storage, err := MarkdownToStorage([]byte(tc.md))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := ConvertStorage(storage, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSuffix(res.Markdown, "\n") + "\n"; got != tc.md {
+				t.Fatalf("round trip:\n got %q\nwant %q\nstorage %q", got, tc.md, storage)
+			}
+			if tc.name == "inline code is not a macro" {
+				if strings.Contains(string(storage), "<ac:structured-macro") {
+					t.Fatalf("inline code became a macro: %q", storage)
+				}
+			} else if !strings.Contains(string(storage), `<ac:structured-macro ac:name="code">`) {
+				t.Fatalf("fence did not become a code macro: %q", storage)
+			}
+		})
 	}
 }
