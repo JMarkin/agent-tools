@@ -4,11 +4,30 @@ import (
 	"database/sql"
 	"io"
 	"strings"
+	"time"
+
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // closeQuietly drops close errors: reads already report failure through rows.Err.
 func closeQuietly(closer io.Closer) {
 	_ = closer.Close()
+}
+
+// took renders a duration at a stable millisecond resolution for log lines.
+func took(start time.Time) time.Duration {
+	return time.Since(start).Round(time.Millisecond)
+}
+
+// logStmt keeps statement contents private at every verbosity.
+func logStmt(l liblog.Logger, kind, query string, count int, start time.Time, err error) {
+	if err != nil {
+		l.Debugf("%s failed in %s (query %d bytes)", kind, took(start), len(query))
+		l.Tracef("sql: bytes=%d", len(query))
+		return
+	}
+	l.Debugf("%s %d rows in %s (query %d bytes)", kind, count, took(start), len(query))
+	l.Tracef("sql: bytes=%d", len(query))
 }
 
 // quoteDouble is the ANSI identifier quoting PostgreSQL, ClickHouse and SQLite accept.

@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
 // WriteJSON writes one indented envelope.
@@ -92,7 +94,7 @@ func (d Diagnostics) Notice(level, format string, args ...any) {
 	if level == "info" && !d.verbose {
 		return
 	}
-	fmt.Fprintf(d.w, "jget: %s: %s\n", d.levelWord(level), fmt.Sprintf(format, args...))
+	fmt.Fprintf(d.w, "jget: %s: %s\n", d.levelWord(level), liberrs.Scrub(fmt.Sprintf(format, args...)))
 }
 
 // levelWord wraps the level in SGR when the mode allows ANSI on this stream.

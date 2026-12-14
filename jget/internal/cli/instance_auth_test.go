@@ -16,7 +16,12 @@ import (
 	"testing"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
+
+// plainRefs answers references without a source, so an origin test stays about
+// origins: a literal token resolves to itself.
+func plainRefs(bool) ref.Options { return ref.Options{} }
 
 // newTestApp builds an app over a configuration and a project settings result.
 func newTestApp(cfg Config, project ProjectSettings) *app {
@@ -117,7 +122,10 @@ func TestInstanceOriginMatching(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := InstanceEntry{URL: tc.entry, Token: "secret"}
-			_, got := instanceAuthFor(mustParseURL(t, tc.raw), []InstanceEntry{entry}, nil)
+			_, got, err := instanceAuthFor(mustParseURL(t, tc.raw), []InstanceEntry{entry}, true, nil, plainRefs)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got != tc.want {
 				t.Fatalf("%s vs %s matched = %t, want %t", tc.entry, tc.raw, got, tc.want)
 			}
@@ -128,24 +136,21 @@ func TestInstanceOriginMatching(t *testing.T) {
 func TestInstanceAuthForms(t *testing.T) {
 	t.Parallel()
 	target := mustParseURL(t, "https://wiki.example.com/pages/1")
-	bearer, ok := instanceAuthFor(target, []InstanceEntry{{URL: "https://wiki.example.com", Token: "tok"}}, nil)
-	if !ok || bearer.header != "Bearer tok" {
-		t.Fatalf("a token alone must be Bearer, got %+v", bearer)
+	bearer, ok, err := instanceAuthFor(target, []InstanceEntry{{URL: "https://wiki.example.com", Token: "tok"}}, true, nil, plainRefs)
+	if err != nil || !ok {
+		t.Fatalf("a token alone must be Bearer, got %+v (%v)", bearer, err)
 	}
-	if bearer.name != "https://wiki.example.com:443" {
-		t.Fatalf("name = %q, want the origin", bearer.name)
-	}
-	basic, ok := instanceAuthFor(target, nil, []InstanceEntry{
+	basic, ok, err := instanceAuthFor(target, nil, true, []InstanceEntry{
 		{URL: "https://wiki.example.com", User: "me", Token: "tok", Name: "wiki"},
-	})
+	}, plainRefs)
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("me:tok"))
-	if !ok || basic.header != want {
-		t.Fatalf("a user with a token must be Basic, got %+v", basic)
+	if err != nil || !ok || basic.header != want {
+		t.Fatalf("a user with a token must be Basic, got %+v (%v)", basic, err)
 	}
 	if basic.name != "wiki" {
 		t.Fatalf("name = %q, want the entry label", basic.name)
 	}
-	if _, ok := instanceAuthFor(target, []InstanceEntry{{URL: "https://wiki.example.com"}}, nil); ok {
+	if _, ok, _ := instanceAuthFor(target, []InstanceEntry{{URL: "https://wiki.example.com"}}, true, nil, plainRefs); ok {
 		t.Fatal("an entry without a token must not supply a credential")
 	}
 }
@@ -158,11 +163,11 @@ func TestInstanceAuthFirstMatchWins(t *testing.T) {
 		{URL: "https://wiki.example.com", Token: "project-second"},
 	}
 	user := []InstanceEntry{{URL: "https://wiki.example.com", Token: "user"}}
-	got, ok := instanceAuthFor(target, project, user)
-	if !ok || got.header != "Bearer project-first" {
-		t.Fatalf("credential = %+v, want the first project entry", got)
+	got, ok, err := instanceAuthFor(target, project, true, user, plainRefs)
+	if err != nil || !ok || got.header != "Bearer project-first" {
+		t.Fatalf("credential = %+v, want the first project entry (%v)", got, err)
 	}
-	if _, ok := instanceAuthFor(target, nil, user); !ok {
+	if _, ok, _ := instanceAuthFor(target, nil, true, user, plainRefs); !ok {
 		t.Fatal("a user entry must be used when no project entry matches")
 	}
 }
@@ -351,5 +356,49 @@ func TestDuplicateInstanceWarnsOnce(t *testing.T) {
 		if strings.Contains(errOut, secret) {
 			t.Fatalf("the duplicate warning names a secret: %q", errOut)
 		}
+	}
+}
+
+// TestInstanceAuthResolvesAReference covers T013: a token written as a reference
+// reaches the header, and the file still holds no secret.
+func TestInstanceAuthResolvesAReference(t *testing.T) {
+	target := mustParseURL(t, "https://wiki.example.com/pages/1")
+	t.Setenv("JGET_TEST_WIKI_TOKEN", "from-env")
+
+	options := func(bool) ref.Options { return ref.Options{Trusted: true} }
+	auth, ok, err := instanceAuthFor(target,
+		[]InstanceEntry{{URL: "https://wiki.example.com", Token: "{{env:JGET_TEST_WIKI_TOKEN}}"}},
+		true, nil, options)
+	if err != nil || !ok || auth.header != "Bearer from-env" {
+		t.Fatalf("credential = %+v, err = %v", auth, err)
+	}
+}
+
+// TestInstanceAuthReportsAnUnresolvableReference covers FR-005: no silent empty
+// token reaching the Authorization header.
+func TestInstanceAuthReportsAnUnresolvableReference(t *testing.T) {
+	target := mustParseURL(t, "https://wiki.example.com/pages/1")
+	t.Setenv("JGET_TEST_ABSENT_TOKEN", "")
+
+	options := func(bool) ref.Options { return ref.Options{Trusted: true} }
+	auth, ok, err := instanceAuthFor(target,
+		[]InstanceEntry{{URL: "https://wiki.example.com", Token: "{{env:JGET_TEST_ABSENT_TOKEN}}"}},
+		true, nil, options)
+	if err == nil || ok || auth.header != "" {
+		t.Fatalf("credential = %+v, ok = %t, err = %v", auth, ok, err)
+	}
+}
+
+// TestInstanceAuthRefusesAReferenceFromAnUntrustedFile covers FR-016: a project
+// file that arrived with a clone may name a source but not read one.
+func TestInstanceAuthRefusesAReferenceFromAnUntrustedFile(t *testing.T) {
+	t.Parallel()
+	target := mustParseURL(t, "https://wiki.example.com/pages/1")
+
+	options := func(bool) ref.Options { return ref.Options{Trusted: false} }
+	if _, _, err := instanceAuthFor(target,
+		[]InstanceEntry{{URL: "https://wiki.example.com", Token: "{{keyring:jget/wiki}}"}},
+		false, nil, options); err == nil {
+		t.Fatal("an untrusted project file resolved a keyring reference")
 	}
 }

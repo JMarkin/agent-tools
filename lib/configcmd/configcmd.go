@@ -32,6 +32,10 @@ type Entry struct {
 	Key    string
 	Value  any
 	Origin string // "file" | "default" | "env" | "flag"
+	// Ref is the reference the file writes for this key, when it writes one. It
+	// holds no secret: it names a source. A tool fills it while flattening, so a
+	// report can show what a masked value actually reads.
+	Ref string
 }
 
 // Add registers `config` with its show, path, set and unset actions. It prints

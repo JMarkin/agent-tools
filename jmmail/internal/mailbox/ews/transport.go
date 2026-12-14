@@ -11,6 +11,7 @@ import (
 	ewsclient "github.com/mhewedy/ews"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // callTimeout bounds one SOAP round trip, so a half-open socket cannot hang the CLI.
@@ -20,6 +21,7 @@ const callTimeout = 30 * time.Second
 type transport struct {
 	client  ewsClient
 	timeout time.Duration // zero means callTimeout; tests shorten it
+	log     liblog.Logger
 }
 
 // ewsClient is the package's own seam, so tests can answer with fixtures.
@@ -27,11 +29,14 @@ type ewsClient interface {
 	SendAndReceive(body []byte) ([]byte, error)
 }
 
-func newTransport(url, login, password, authType string, skipTLS bool) *transport {
-	return &transport{client: ewsclient.NewClient(url, login, password, &ewsclient.Config{
+func newTransport(url, login, password, authType string, skipTLS bool, log liblog.Logger) *transport {
+	if os.Getenv("JMMMAIL_DEBUG") != "" {
+		log = log.Raise(liblog.LevelTrace)
+	}
+	// SDK wire dumps expose auth headers and mail; retain only sanitized transport events.
+	return &transport{log: log, client: ewsclient.NewClient(url, login, password, &ewsclient.Config{
 		NTLM:    authType == "ntlm",
 		SkipTLS: skipTLS,
-		Dump:    os.Getenv("JMMMAIL_DEBUG") != "",
 	})}
 }
 
@@ -53,6 +58,9 @@ func (t *transport) call(ctx context.Context, body string) ([]byte, error) {
 		return nil, lostContext(err, timeout)
 	}
 	// shortcut: a stalled send holds this goroutine until the socket dies (no ctx in the library)
+	start := time.Now()
+	t.log.Debugf("ews soap: request %d bytes", len(body))
+	t.log.Tracef("ews request: bytes=%d", len(body))
 	answer := make(chan soapAnswer, 1)
 	go func() {
 		response, err := t.client.SendAndReceive([]byte(body))
@@ -60,13 +68,22 @@ func (t *transport) call(ctx context.Context, body string) ([]byte, error) {
 	}()
 	select {
 	case <-ctx.Done():
+		t.log.Debugf("ews soap: canceled after %s", took(start))
 		return nil, lostContext(ctx.Err(), timeout)
 	case got := <-answer:
 		if got.err != nil {
+			t.log.Debugf("ews soap: failed after %s: %T", took(start), got.err)
 			return nil, classify(got.err)
 		}
+		t.log.Debugf("ews soap: %d bytes in %s", len(got.response), took(start))
+		t.log.Tracef("ews response: bytes=%d", len(got.response))
 		return got.response, nil
 	}
+}
+
+// took renders a duration at a stable millisecond resolution for log lines.
+func took(start time.Time) time.Duration {
+	return time.Since(start).Round(time.Millisecond)
 }
 
 // soapAnswer carries one library response across the goroutine boundary.

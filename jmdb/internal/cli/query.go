@@ -42,6 +42,8 @@ func newQueryCmd(use, short string) *cobra.Command {
 			if opts.Format == "json" && len(statements) > 1 {
 				return dberr.Usage("-f json supports one statement, use -f jsonl")
 			}
+			loggerOf(cmd).Debugf("query: %d statement(s), format=%s, limit=%d, pretty=%t",
+				len(statements), opts.Format, opts.Limit, opts.Pretty)
 			return activeDriver(cmd, func(d driver.Driver) error {
 				return runStatements(cmd, d, statements, opts)
 			})

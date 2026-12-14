@@ -28,3 +28,12 @@ const (
 	Unreadable Code = liberrs.Unreadable
 	CacheMiss  Code = liberrs.CacheMiss
 )
+
+// The upstream code jget now reaches: a secret store that did not answer is a
+// connection failure, reported as 13 like every other upstream failure.
+const Upstream Code = liberrs.Upstream
+
+var (
+	Register = liberrs.Register
+	Scrub    = liberrs.Scrub
+)

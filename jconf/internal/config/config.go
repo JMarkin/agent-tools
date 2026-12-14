@@ -15,6 +15,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -40,6 +41,27 @@ const DefaultDownloadCap int64 = 50 << 20
 type Config struct {
 	Default string             `toml:"default"`
 	Targets map[string]*Target `toml:"targets"`
+	// Vault names the secret store a reference may read. Decoding it here is free;
+	// only backends() reads it, so a command that needs no credential stays offline.
+	Vault VaultConfig `toml:"vault,omitempty"`
+}
+
+// VaultConfig is the [vault] table. It holds an address and never a secret value:
+// the token arrives through the credential chain like any other.
+type VaultConfig struct {
+	VaultSettings
+	Backends map[string]VaultSettings `toml:"backends,omitempty"`
+}
+
+// VaultSettings are the keys one vault table holds. [vault] and
+// [vault.backends.<name>] share them, so one decoder covers both.
+type VaultSettings struct {
+	Address   string `toml:"address,omitempty"`
+	Namespace string `toml:"namespace,omitempty"`
+	CAFile    string `toml:"ca_file,omitempty"`
+	KV        int    `toml:"kv,omitempty"`
+	Timeout   string `toml:"timeout,omitempty"`
+	Token     string `toml:"token,omitempty"`
 }
 
 // Target is one endpoint the CLI talks to.
@@ -55,6 +77,9 @@ type Target struct {
 	// locked reports a keyring that refused the read, so the no-token diagnostic
 	// can name the unlock the user performs outside this tool.
 	locked bool
+	// vault is the file's [vault] table, which Load attaches so a reference in the
+	// token can name a backend without ResolveToken taking a third argument.
+	vault VaultConfig
 }
 
 // Load reads and validates the file at path.
@@ -73,6 +98,7 @@ func Load(path string) (*Config, error) {
 	}
 	for name, target := range cfg.Targets {
 		target.Name = name
+		target.vault = cfg.Vault
 		if target.URL == "" {
 			return nil, errs.New(errs.Config, "target %q has no url", name)
 		}
@@ -200,17 +226,19 @@ func (t *Target) Secret() string {
 }
 
 // ResolveToken picks the token from the first allowed source: the explicit flag,
-// then the keyring, then the environment, then the file. A location that is not
-// trusted never reaches outside the file, so a config cloned with a repository
-// cannot redirect a token that was meant for somewhere else.
+// then a reference the file wrote, then the keyring, the environment and the file.
+// A location that is not trusted never reaches outside the file, so a config
+// cloned with a repository cannot redirect a token meant for somewhere else.
 func (t *Target) ResolveToken(explicit string, trusted bool) error {
 	switch {
 	case explicit != "":
 		t.resolved = explicit
-	case trusted:
-		t.resolved, t.locked = t.trustedToken()
 	default:
-		t.resolved = t.Token
+		value, locked, err := t.credential(trusted)
+		if err != nil {
+			return err
+		}
+		t.resolved, t.locked = value, locked
 	}
 	if t.resolved != "" {
 		return nil
@@ -227,18 +255,105 @@ func (t *Target) ResolveToken(explicit string, trusted bool) error {
 		WithHint("add token to the config, pass --token, or set %s for a trusted config (--config or %s)", TokenEnv(t.Name), EnvPath)
 }
 
-// trustedToken reads the keyring, then the environment, then the file. The lock
-// survives to the caller so the diagnostic names the manual unlock; the tool
-// never unlocks and never prompts.
-func (t *Target) trustedToken() (value string, locked bool) {
-	value, err := keychain(KeychainService, t.Name)
-	if err == nil && value != "" {
-		return value, false
+// credential expands a reference the file wrote, which wins over every other
+// source because the config named it; a literal keeps the keyring, environment
+// and file order. The lock survives to the caller so the diagnostic names the
+// manual unlock; the tool never unlocks and never prompts.
+func (t *Target) credential(trusted bool) (value string, locked bool, err error) {
+	vaults, err := t.vault.backends(trusted)
+	if err != nil {
+		return "", false, err
 	}
-	if env := os.Getenv(TokenEnv(t.Name)); env != "" {
-		return env, false
+	source, expanded, err := ref.Options{
+		Trusted: trusted, Keyring: keychain, Vaults: vaults, Token: t.vault.token,
+	}.ExpandResolved(tokenKey(t.Name), t.Token)
+	if err != nil {
+		return "", false, err
 	}
-	return t.Token, errors.Is(err, secret.ErrLocked)
+	if source != "" {
+		return expanded, false, nil
+	}
+	if !trusted {
+		return expanded, false, nil
+	}
+	value, err = secret.Resolve(TokenEnv(t.Name), KeychainService, t.Name, expanded, keychain)
+	return value, errors.Is(err, secret.ErrLocked), nil
+}
+
+// tokenKey names the config key a reference diagnostic quotes.
+func tokenKey(name string) string { return "targets." + name + ".token" }
+
+// token resolves the vault token through the credential chain only: never a flag,
+// never persisted. VAULT_ADDR and VAULT_NAMESPACE stay unread, so a stray variable
+// in the environment cannot redirect a credential.
+func (v VaultConfig) token() (string, error) {
+	return secret.Resolve("VAULT_TOKEN", "vault", "token", v.Token, keychain)
+}
+
+// backends turns the [vault] tables into the backends a reference may name. Only a
+// trusted file declares one, so an untrusted config yields none.
+func (v VaultConfig) backends(trusted bool) (map[string]ref.Backend, error) {
+	if !trusted {
+		return nil, nil
+	}
+	backends := map[string]ref.Backend{}
+	if v.Address != "" {
+		defaults, err := v.backend(defaultBackend)
+		if err != nil {
+			return nil, err
+		}
+		backends[ref.DefaultBackend] = defaults
+	}
+	for name, declared := range v.Backends {
+		backend, err := declared.backend(name)
+		if err != nil {
+			return nil, err
+		}
+		backends[name] = backend
+	}
+	return backends, nil
+}
+
+// backend validates one vault table and turns it into a backend. An address is what
+// makes the source configured; name only reaches a diagnostic.
+func (s VaultSettings) backend(name string) (ref.Backend, error) {
+	version, err := kvVersion(s.KV)
+	if err != nil {
+		return ref.Backend{}, errs.Wrap(errs.Config, err, "vault %s kv", name)
+	}
+	bound, err := vaultTimeout(s.Timeout)
+	if err != nil {
+		return ref.Backend{}, errs.Wrap(errs.Config, err, "vault %s timeout", name)
+	}
+	return ref.Backend{Name: name, Address: s.Address, Namespace: s.Namespace, CAFile: s.CAFile,
+		Version: version, Timeout: bound}, nil
+}
+
+// defaultBackend names the bare [vault] table in a diagnostic.
+const defaultBackend = "default"
+
+// kvVersion defaults the engine layout to 2 and refuses any value but 1 or 2, so a
+// typo cannot send a read down the wrong API path.
+func kvVersion(kv int) (int, error) {
+	switch kv {
+	case 0:
+		return 2, nil
+	case 1, 2:
+		return kv, nil
+	}
+	return 0, errors.New("must be 1 or 2")
+}
+
+// vaultTimeout parses one timeout, defaulting to the shared vault bound.
+func vaultTimeout(raw string) (time.Duration, error) {
+	if raw == "" {
+		return ref.DefaultTimeout, nil
+	}
+	bound, err := time.ParseDuration(raw)
+	if err != nil || bound <= 0 {
+		return 0, errors.New("must be a positive duration")
+	}
+	return bound, nil
 }
 
 // CheckURL reports whether raw is an http(s) URL with a host.

@@ -256,3 +256,12 @@ func TestConfigSetFollowsTheExplicitPath(t *testing.T) {
 		t.Errorf("stderr = %q, want it to name %s", stderr, config.EnvPath)
 	}
 }
+
+func TestCredentialInventoryRejectsMalformedReference(t *testing.T) {
+	path := userConfig(t)
+	writeConfigFile(t, path, "[targets.work]\nurl = 'https://wiki.example.com'\ntoken = '{{nope:private-value}}'\n")
+	creds, err := targetCredentials(libconfig.Location{Path: path, Trusted: true})
+	if err == nil || !strings.Contains(err.Error(), "targets.work.token") || strings.Contains(err.Error(), "private-value") || len(creds) != 0 {
+		t.Fatalf("credentials = %+v, err = %v", creds, err)
+	}
+}

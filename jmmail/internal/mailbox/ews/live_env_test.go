@@ -13,6 +13,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 func liveAccount(t *testing.T) (*config.Account, string) {
@@ -38,7 +39,7 @@ func liveAccount(t *testing.T) (*config.Account, string) {
 
 func TestLiveEWSSyncAndRead(t *testing.T) {
 	account, password := liveAccount(t)
-	backend, err := Open(account, password)
+	backend, err := Open(account, password, liblog.Logger{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -59,7 +60,7 @@ func TestLiveEWSSyncAndRead(t *testing.T) {
 
 func TestLiveEWSCalendarAndContacts(t *testing.T) {
 	account, password := liveAccount(t)
-	backend, err := Open(account, password)
+	backend, err := Open(account, password, liblog.Logger{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

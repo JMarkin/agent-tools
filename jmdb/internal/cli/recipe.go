@@ -259,6 +259,7 @@ func runRecipe(cmd *cobra.Command, name string, opts format.Options) error {
 		return err
 	}
 	noteOrigin(cmd, r)
+	loggerOf(cmd).Infof("recipe %s (engines: %s)", r.Name, strings.Join(r.Engines, ","))
 	info, ok, err := active(cmd)
 	if err != nil {
 		return err

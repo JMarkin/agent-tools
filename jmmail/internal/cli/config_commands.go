@@ -15,6 +15,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -165,6 +166,10 @@ func accountCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 	for _, name := range names {
 		account := cfg.Accounts[name]
 		key := "accounts." + name + ".password"
+		if err := ref.Validate(key, account.Password); err != nil {
+			return nil, err
+		}
+		reference, _ := ref.Reference(account.Password)
 		creds = append(creds, secret.Credential{
 			Name:        key,
 			EnvName:     account.EnvPasswordName(),
@@ -172,6 +177,7 @@ func accountCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 			Account:     account.Email,
 			ConfigKey:   key,
 			ConfigValue: account.Password,
+			Ref:         reference,
 			Trusted:     loc.Trusted,
 			Required:    true,
 		})

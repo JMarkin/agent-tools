@@ -189,16 +189,80 @@ one answer.
 | code | meaning |
 |------|---------|
 | 0 | ok, including an offline answer from the cache |
-| 3 | missing or invalid config, account or password |
+| 3 | missing or invalid config, account or password; malformed/untrusted reference, source miss, Vault 404 or missing/empty field |
 | 4 | not found (message, attachment, folder, ambiguous id prefix) |
 | 5 | credentials rejected |
 | 6 | cache busy: another sync holds the write lock |
-| 13 | server unreachable (live commands, `--sync force`) |
+| 13 | server unreachable (live commands, `--sync force`); Vault network/timeout, 401/403, redirect, sealed server or 5xx |
 | 14 | command not supported by the account's protocol |
 
 stdout carries data only; every error is `jmmail: <message>` on stderr with
 secrets scrubbed. A held cache lock waits `cache_busy_timeout` (default 10 s)
 and then exits 6 with `jmmail: cache busy: pid <pid>`.
+
+### References in the config
+
+`accounts.<name>.password` may hold a reference instead of a password.
+
+Use `{{env:NAME}}`, `{{keyring:SERVICE/ACCOUNT}}`, `{{vault:MOUNT/PATH#FIELD}}`,
+or `{{vault.dev:MOUNT/PATH#FIELD}}`. Keyring splits at the first `/`;
+the account may contain `/`. A reference must fill the whole value.
+Expansion runs once, never recursively or inside a longer string. Vault requires `#FIELD`.
+A leading `{{{` escapes one opening brace: `{{{env:NAME}}` becomes literal `{{env:NAME}}`.
+
+Only trusted config may resolve references: an explicit `--config` or tool config-path
+environment variable, or the user's XDG/home config. An automatically discovered project
+config gets no env, keyring or Vault secrets and cannot declare usable `[vault.*]` backends.
+
+```toml
+[vault]
+address = "https://vault.example.com"
+namespace = "team"
+kv = 2
+timeout = "5s"
+
+[vault.backends.dev]
+address = "https://vault-dev.example.com"
+kv = 1
+timeout = "5s"
+```
+
+`vault:` selects `[vault]`; `vault.dev:` selects `[vault.backends.dev]`.
+Each backend has its own `address`, `namespace`, `kv`, `timeout` and `ca_file`.
+An address configures the backend; namespace defaults to empty, KV to 2, timeout to `5s`.
+Only KV 1 and 2 work. Vault reads never follow redirects.
+`ca_file = "/path/to/vault-ca.pem"` adds public PEM certificates to system roots for that
+backend, including named backends; it does not inherit from `[vault]`. Hostname checks stay on.
+On Unix require a current-owner regular non-symlink file with no group/other permissions
+(e.g. 0600/0400), at most 1 MiB. The literal path is cwd-relative, not config-relative;
+prefer an absolute path. Invalid/unreadable/unsafe files fail with Config 3, never fallback.
+Windows trusts explicit `ca_file` without owner/ACL checks; the operator must prevent replacement.
+Replacing this trust bundle can enable Vault token interception. Regular-file/PEM/TLS checks remain.
+Reports and commands without credential resolution never read the CA file.
+
+The shared Vault token chain is keyring (`rbw`, then macOS keychain, service `vault`,
+account `token`), then `VAULT_TOKEN`, then `vault.token`. Named backend token fields do
+not select a separate token. Supply the token through a secure environment or keyring;
+these examples store none. No Vault-token flag exists, and reference resolution never
+persists the token. `VAULT_ADDR` and `VAULT_NAMESPACE` are ignored.
+
+`config show` never resolves references: credential fields print `<masked>` even for
+references; non-secret fields retain the raw reference with origin `file`.
+`auth status` names the reference and checks local availability only. A Vault `selected`
+state means the backend is configured, not reachable or authenticated. It makes no Vault
+request and does not check the Vault token. Diagnostics scrub resolved secrets and tokens.
+
+| Reference failure | Exit code |
+| --- | --- |
+| Malformed syntax, unknown backend, untrusted source | 3 |
+| Empty/unset env, absent or locked keyring entry, unavailable Vault token | 3 |
+| Vault 404, missing, empty or non-scalar field | 3 |
+| Vault network/timeout, 401/403, redirect, sealed server or 5xx | 13 |
+
+A failed reference stops the operation without falling back to another source.
+
+`cache_busy_timeout`
+is a duration with a unit (`30s`, `1m`), never a bare number.
 
 ## Notes
 
@@ -210,3 +274,10 @@ and then exits 6 with `jmmail: cache busy: pid <pid>`.
 - `--config PATH` pins the config file (an explicit path counts as trusted).
 - Bodies are cached for `body_days` (default 30). Older messages fetch their body
   on `read` when the server is reachable.
+
+## Operation logs
+
+`-v` / `--verbose` enables info, `-vv` debug and `-vvv` trace. Default: warn/error.
+Events use stderr as `jmmail: <level>: <message>`; stdout and exit codes stay unchanged.
+Logs carry metadata, never credentials, response/message bodies or SQL text.
+`JMMMAIL_DEBUG` enables safe EWS trace metadata, not raw HTTP dumps.

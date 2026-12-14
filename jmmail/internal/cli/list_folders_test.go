@@ -8,6 +8,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // stubBackend serves canned answers for methods the harness cannot call live.
@@ -33,7 +34,9 @@ func (s *stubBackend) FetchMIME(ctx context.Context, folder, serverID string) ([
 func useBackend(t *testing.T, backend mailbox.Backend) {
 	t.Helper()
 	previous := connectHook
-	connectHook = func(*config.Account, bool) (mailbox.Backend, error) { return backend, nil }
+	connectHook = func(*config.Account, config.VaultConfig, bool, liblog.Logger) (mailbox.Backend, error) {
+		return backend, nil
+	}
 	t.Cleanup(func() { connectHook = previous })
 }
 

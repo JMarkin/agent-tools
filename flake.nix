@@ -64,6 +64,11 @@
             tools = {
               jmdb = mk {
                 pname = "jmdb";
+                ldflags = [
+                  "-s"
+                  "-w"
+                  "-X git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/cli.Version=${version}"
+                ];
                 description = "Database CLI for AI agents: schema snapshot, queries, writes";
                 homepage = "https://git.jmarkin.ru/jmarkin/jmdb";
                 # The shipped recipe catalog is MIT, from dataegret/pg-utils.
@@ -74,6 +79,11 @@
 
               jmmail = mk {
                 pname = "jmmail";
+                ldflags = [
+                  "-s"
+                  "-w"
+                  "-X git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/cli.Version=${version}"
+                ];
                 description = "Read-only mail CLI for AI agents: EWS + IMAP, offline cache";
                 homepage = "https://git.jmarkin.ru/jmarkin/jmmail";
               };

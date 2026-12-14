@@ -9,6 +9,8 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // Catalog SQL; $n placeholders, not psycopg2's %s.
@@ -62,6 +64,7 @@ const (
 type PostgresDriver struct {
 	db       *sql.DB
 	readOnly bool
+	log      liblog.Logger
 }
 
 func (d *PostgresDriver) Name() string { return "postgres" }
@@ -117,6 +120,8 @@ func (d *PostgresDriver) conn() (*sql.DB, error) {
 func (d *PostgresDriver) limitPool(maxConns int) { capPool(d.db, maxConns) }
 
 func (d *PostgresDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
+
+func (d *PostgresDriver) setLogger(l liblog.Logger) { d.log = l }
 
 // stmtHandle returns the handle one statement runs on plus its release: a read-only
 // transaction under the policy, the pool otherwise. The transaction is always rolled
@@ -261,7 +266,9 @@ func (d *PostgresDriver) Query(query string) (columns []string, rows [][]any, er
 		return nil, nil, err
 	}
 	defer release()
+	start := time.Now()
 	columns, rows, err = queryRows(handle, query)
+	logStmt(d.log, "query", query, len(rows), start, err)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -283,14 +290,18 @@ func (d *PostgresDriver) Exec(query string) (int64, error) {
 		return 0, err
 	}
 	defer release()
+	start := time.Now()
 	result, err := handle.Exec(query)
 	if err != nil {
+		logStmt(d.log, "exec", query, 0, start, err)
 		return 0, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
+		logStmt(d.log, "exec", query, 0, start, err)
 		return 0, err
 	}
+	logStmt(d.log, "exec", query, int(affected), start, nil)
 	return max(affected, 0), nil
 }
 

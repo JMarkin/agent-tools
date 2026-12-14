@@ -10,6 +10,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -45,6 +46,10 @@ func targetCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 	for _, name := range names {
 		table, _ := targets[name].(map[string]any)
 		token, _ := table["token"].(string)
+		if err := ref.Validate("targets."+name+".token", token); err != nil {
+			return nil, err
+		}
+		reference, _ := ref.Reference(token)
 		creds = append(creds, secret.Credential{
 			Name:        "targets." + name + ".token",
 			EnvName:     config.TokenEnv(name),
@@ -52,6 +57,7 @@ func targetCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 			Account:     name,
 			ConfigKey:   "targets." + name + ".token",
 			ConfigValue: token,
+			Ref:         reference,
 			Trusted:     loc.Trusted,
 			Required:    name == fallback,
 		})

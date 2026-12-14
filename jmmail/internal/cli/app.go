@@ -17,6 +17,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/format"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
@@ -38,7 +39,9 @@ const (
 type app struct {
 	stdout   io.Writer
 	stderr   io.Writer
+	log      liblog.Logger
 	account  *config.Account
+	vault    config.VaultConfig
 	store    *cache.Cache // nil until a sync has created the file
 	backend  mailbox.Backend
 	format   string
@@ -67,19 +70,30 @@ func openApp(cmd *cobra.Command, needBackend bool) (*app, error) {
 	a := &app{
 		stdout:   cmd.OutOrStdout(),
 		stderr:   cmd.ErrOrStderr(),
+		log:      loggerOf(cmd),
 		account:  acc,
+		vault:    cfg.Vault,
 		format:   normaliseFormat(formatName),
 		syncMode: syncMode,
 		trusted:  location.Trusted,
 	}
+	a.log.Debugf("config: %s", location.Path)
+	target := endpoint(acc)
+	if acc.Protocol == "ews" {
+		target = liblog.URLTarget(target)
+	}
+	a.log.Infof("account %s (%s %s)", acc.Name, acc.Protocol, target)
 	if warning := cfg.PlaintextPasswordWarning(location.Path); warning != "" {
 		a.note("%s", warning)
 	}
 	// A missing cache is not an error here: read commands report it, sync builds it.
 	if store, err := cache.Open(a.cachePath(), acc.BusyTimeout()); err == nil {
 		a.store = store
+		a.log.Debugf("cache: %s", a.cachePath())
 	} else if !errors.Is(err, cache.ErrNotSynced) {
 		return nil, err
+	} else {
+		a.log.Debugf("cache: %s (not synced)", a.cachePath())
 	}
 	if !needBackend {
 		return a, nil
@@ -133,7 +147,9 @@ func (a *app) reopenRead() error {
 	return nil
 }
 
-func (a *app) connect() (mailbox.Backend, error) { return connectHook(a.account, a.trusted) }
+func (a *app) connect() (mailbox.Backend, error) {
+	return connectHook(a.account, a.vault, a.trusted, a.log)
+}
 
 // locate resolves the config file, honoring --config before the environment.
 func locate(cmd *cobra.Command) (libconfig.Location, error) {

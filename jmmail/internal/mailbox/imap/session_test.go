@@ -16,6 +16,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // recorder is a TCP proxy that records everything the client sends, so the
@@ -191,7 +192,7 @@ func parsePort(raw string) int {
 
 func (s *memServer) connect(t *testing.T) *Backend {
 	t.Helper()
-	backend, err := Open(s.account(t), "pa55word")
+	backend, err := Open(s.account(t), "pa55word", liblog.Logger{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -366,14 +367,14 @@ func TestOpenSeparatesAuthFromUnreachable(t *testing.T) {
 	server := newMemServer(t)
 	account := server.account(t)
 
-	if _, err := Open(account, "wrong"); errs.Code(err) != errs.CodeAuth {
+	if _, err := Open(account, "wrong", liblog.Logger{}); errs.Code(err) != errs.CodeAuth {
 		t.Fatalf("wrong password code = %d (%v)", errs.Code(err), err)
 	}
-	if _, err := Open(&config.Account{Name: "x"}, "pa55word"); errs.Code(err) != errs.CodeConfig {
+	if _, err := Open(&config.Account{Name: "x"}, "pa55word", liblog.Logger{}); errs.Code(err) != errs.CodeConfig {
 		t.Fatalf("missing imap section code = %d", errs.Code(err))
 	}
 	account.IMAP.TLS = "carrier-pigeon"
-	if _, err := Open(account, "pa55word"); errs.Code(err) != errs.CodeConfig {
+	if _, err := Open(account, "pa55word", liblog.Logger{}); errs.Code(err) != errs.CodeConfig {
 		t.Fatalf("unknown tls mode code = %d", errs.Code(err))
 	}
 }

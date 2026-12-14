@@ -8,6 +8,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -43,11 +44,15 @@ func aliasCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 	for _, alias := range aliases {
 		table, _ := connections[alias].(map[string]any)
 		rawURL, _ := table["url"].(string)
+		if err := ref.Validate("connections."+alias+".url", rawURL); err != nil {
+			return nil, err
+		}
 		// Only a URL that names a password answers for the credential.
 		password := ""
 		if store.WithoutPassword(rawURL) != rawURL {
 			password = rawURL
 		}
+		reference, _ := ref.Reference(rawURL)
 		creds = append(creds, secret.Credential{
 			Name:        "connections." + alias + ".url",
 			EnvName:     store.PasswordEnv(alias),
@@ -55,8 +60,9 @@ func aliasCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 			Account:     alias,
 			ConfigKey:   "connections." + alias + ".url",
 			ConfigValue: password,
+			Ref:         reference,
 			Trusted:     loc.Trusted,
-			Required:    alias == active && password == "",
+			Required:    alias == active && password == "" && reference == "",
 		})
 	}
 	return creds, nil

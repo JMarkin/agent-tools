@@ -9,6 +9,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // basicAuthServer accepts exactly one login, so the candidate order is provable.
@@ -39,7 +40,7 @@ func TestOpenTriesLoginCandidatesInOrder(t *testing.T) {
 	server := basicAuthServer(t, "user")
 	t.Cleanup(server.Close)
 
-	backend, err := Open(ewsAccount(server.URL), "pa55word")
+	backend, err := Open(ewsAccount(server.URL), "pa55word", liblog.Logger{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -53,7 +54,7 @@ func TestOpenReportsRejectedCredentials(t *testing.T) {
 	server := basicAuthServer(t, "nobody")
 	t.Cleanup(server.Close)
 
-	_, err := Open(ewsAccount(server.URL), "pa55word")
+	_, err := Open(ewsAccount(server.URL), "pa55word", liblog.Logger{})
 	if errs.Code(err) != errs.CodeAuth {
 		t.Fatalf("code = %d (%v)", errs.Code(err), err)
 	}
@@ -64,7 +65,7 @@ func TestOpenReportsRejectedCredentials(t *testing.T) {
 
 func TestOpenRequiresConfiguredURL(t *testing.T) {
 	account := ewsAccount("")
-	if _, err := Open(account, "pa55word"); errs.Code(err) != errs.CodeConfig {
+	if _, err := Open(account, "pa55word", liblog.Logger{}); errs.Code(err) != errs.CodeConfig {
 		t.Fatalf("code = %d (%v)", errs.Code(err), err)
 	}
 }
@@ -74,7 +75,7 @@ func TestOpenReportsAnUnreachableServer(t *testing.T) {
 	url := server.URL
 	server.Close()
 
-	_, err := Open(ewsAccount(url), "pa55word")
+	_, err := Open(ewsAccount(url), "pa55word", liblog.Logger{})
 	if errs.Code(err) != errs.CodeUnreachable {
 		t.Fatalf("code = %d (%v)", errs.Code(err), err)
 	}

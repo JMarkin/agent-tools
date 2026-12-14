@@ -1,9 +1,68 @@
 package cli
 
 import (
+	"maps"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func vaultReportFixture() Config {
+	return Config{Vault: VaultConfig{Token: "report-default-canary", Backends: map[string]VaultBackend{
+		"private": {Token: "report-named-canary"}, "empty": {},
+	}}}
+}
+
+func assertVaultReportMasked(t *testing.T, report string) {
+	t.Helper()
+	for _, value := range []string{"report-default-canary", "report-named-canary"} {
+		if strings.Contains(report, value) {
+			t.Fatal("Vault authentication token reached the report")
+		}
+	}
+	if !strings.Contains(report, "REDACTED") {
+		t.Fatal("Vault token mask missing")
+	}
+}
+
+func TestRenderVaultTokenSnapshot(t *testing.T) {
+	cfg := vaultReportFixture()
+	before := cfg.Vault
+	before.Backends = maps.Clone(cfg.Vault.Backends)
+	for range 2 {
+		report, err := cfg.Render()
+		if err != nil {
+			t.Fatal("render failed")
+		}
+		assertVaultReportMasked(t, report)
+		if !reflect.DeepEqual(cfg.Vault, before) {
+			t.Fatal("render mutated the original Vault configuration")
+		}
+	}
+	empty := Config{Vault: VaultConfig{Backends: map[string]VaultBackend{"empty": {}}}}
+	report, err := empty.Render()
+	if err != nil || strings.Contains(report, "REDACTED") {
+		t.Fatal("empty Vault tokens must remain empty")
+	}
+}
+
+func TestPrintConfigVaultTokensRedacted(t *testing.T) {
+	a := app{cfg: vaultReportFixture()}
+	report, err := a.printableConfig()
+	if err != nil {
+		t.Fatal("printable configuration failed")
+	}
+	assertVaultReportMasked(t, report)
+}
+
+func TestDoctorConfigVaultTokensRedacted(t *testing.T) {
+	a := app{cfg: vaultReportFixture()}
+	report, err := a.redactedConfig()
+	if err != nil {
+		t.Fatal("doctor configuration failed")
+	}
+	assertVaultReportMasked(t, report)
+}
 
 // scrubURL drops the userinfo and the query of a URL before it reaches a
 // message; SC-001 relies on this staying exactly as it is.

@@ -14,7 +14,13 @@ const (
 	SourceSecurity Source = "security"
 	SourceEnv      Source = "env"
 	SourceFile     Source = "file"
+	// SourceVault is what a `{{vault:...}}` reference reads. It is reported, never
+	// resolved here: this package imports no reference grammar.
+	SourceVault Source = "vault"
 )
+
+// RefResolver names a reference's source and checks its local availability without Vault I/O.
+type RefResolver func(refText string) (source string, err error)
 
 // States a source can report; `auth status` prints them verbatim.
 const (
@@ -29,8 +35,13 @@ const (
 type Credential struct {
 	Name, EnvName, Service, Account, ConfigKey string
 	ConfigValue                                string // answers "is there a value", never returned
-	Trusted                                    bool
-	Required                                   bool // drives the exit code only
+	// Ref is the reference the config file writes instead of a value. When it is
+	// set without preselection, it chooses that source without fallback.
+	Ref string
+	// Preselected reports tool-owned selection without reading another source.
+	Preselected *SourceStatus
+	Trusted     bool
+	Required    bool // drives the exit code only
 }
 
 // SourceStatus is one source's answer for one credential.
@@ -49,7 +60,19 @@ type StatusResult struct {
 
 // Status reports every source in resolution order and the one that answers. It
 // never reads through Chain and never unlocks a backend.
-func Status(c Credential, rbw, keychain Lookup) StatusResult {
+func Status(c Credential, rbw, keychain Lookup, resolve RefResolver) StatusResult {
+	if c.Preselected != nil {
+		source := *c.Preselected
+		c.ConfigValue, c.Ref, c.Preselected = "", "", nil
+		result := StatusResult{Credential: c, Sources: []SourceStatus{source}}
+		if source.State == StateSelected {
+			result.Selected = source.Source
+		}
+		return result
+	}
+	if c.Ref != "" {
+		return referenceStatus(c, resolve)
+	}
 	configValue := c.ConfigValue
 	candidates := []struct {
 		source Source
@@ -81,6 +104,36 @@ func Status(c Credential, rbw, keychain Lookup) StatusResult {
 	result.Credential = c
 	return result
 }
+
+// referenceStatus reports one reference. The credential named a source, so
+// there is no precedence walk and nothing to fall back to.
+func referenceStatus(c Credential, resolve RefResolver) StatusResult {
+	source, err := "", errNoResolver
+	if resolve != nil {
+		source, err = resolve(c.Ref)
+	}
+	state := StateSelected
+	switch {
+	case !c.Trusted:
+		state = StateNotApplicable
+	case errors.Is(err, ErrLocked):
+		state = StateLocked
+	case err != nil:
+		state = StateUnavailable
+	}
+	result := StatusResult{
+		Credential: Credential{Name: c.Name, Ref: c.Ref, Trusted: c.Trusted, Required: c.Required},
+		Sources:    []SourceStatus{{Source: Source(source), Name: c.Ref, State: state}},
+	}
+	if state == StateSelected {
+		result.Selected = Source(source)
+	}
+	return result
+}
+
+// errNoResolver stands for a credential whose reference nothing can answer, so a
+// report says "unavailable" instead of resolving nothing at all.
+var errNoResolver = errors.New("no reference resolver")
 
 // sourceState turns one lookup answer into the reported state.
 func sourceState(value string, err error) string {

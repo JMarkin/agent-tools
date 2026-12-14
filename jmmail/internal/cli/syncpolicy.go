@@ -25,13 +25,16 @@ func (a *app) requireBackend() (mailbox.Backend, error) {
 
 // ensureFresh runs the auto-sync decision: fresh cache, skipped, or a sync.
 func (a *app) ensureFresh(ctx context.Context) error {
+	a.log.Debugf("sync policy: %s", a.syncMode)
 	switch a.syncMode {
 	case syncNever:
 		a.syncNote = "skipped: sync never"
+		a.log.Debugf("sync: skipped, --sync never")
 		return nil
 	case syncAuto:
 		if !a.stale(ctx) {
 			a.syncNote = "done"
+			a.log.Debugf("sync: cache is fresh")
 			return nil
 		}
 	}
@@ -62,19 +65,15 @@ func (a *app) stale(ctx context.Context) bool {
 	}
 	last, err := a.store.LastSync(ctx)
 	if err != nil || last.IsZero() {
+		a.log.Debugf("sync: no usable marker (%v)", err)
 		return true
 	}
-	return time.Since(last) > a.account.SyncIntervalDuration()
+	age := time.Since(last)
+	a.log.Debugf("sync: cache age %s, interval %s", age.Round(time.Second), a.account.SyncIntervalDuration())
+	return age > a.account.SyncIntervalDuration()
 }
 
-// runSync performs one sync run with the account's own limits. The write session
-// is opened here, so the lock covers the whole run.
-func (a *app) runSync(ctx context.Context, overrides sync.Options) ([]sync.Result, error) {
-	backend, err := a.requireBackend()
-	if err != nil {
-		return nil, err
-	}
-	opts := overrides
+func (a *app) syncOptions(opts sync.Options) (sync.Options, error) {
 	if len(opts.Folders) == 0 {
 		opts.Folders = a.account.Folders
 	}
@@ -84,9 +83,23 @@ func (a *app) runSync(ctx context.Context, overrides sync.Options) ([]sync.Resul
 	if opts.MaxCachedMIME == 0 {
 		limit, err := a.account.MaxCachedMIMEBytes()
 		if err != nil {
-			return nil, errs.Config("account %q: max_cached_mime: %v", a.account.Name, err)
+			return sync.Options{}, errs.Config("account %q: max_cached_mime: %v", a.account.Name, err)
 		}
 		opts.MaxCachedMIME = limit
+	}
+	return opts, nil
+}
+
+// runSync performs one sync run with the account's own limits. The write session
+// is opened here, so the lock covers the whole run.
+func (a *app) runSync(ctx context.Context, overrides sync.Options) ([]sync.Result, error) {
+	backend, err := a.requireBackend()
+	if err != nil {
+		return nil, err
+	}
+	opts, err := a.syncOptions(overrides)
+	if err != nil {
+		return nil, err
 	}
 	writer, err := cache.OpenWriter(ctx, a.cachePath(), a.account.BusyTimeout())
 	if err != nil {
@@ -96,9 +109,15 @@ func (a *app) runSync(ctx context.Context, overrides sync.Options) ([]sync.Resul
 	if writer.Rebuilt {
 		a.note("cache rebuilt (schema change)")
 	}
+	a.log.Infof("sync: %d folder(s), body_days=%d, max_cached_mime=%d",
+		len(opts.Folders), opts.BodyDays, opts.MaxCachedMIME)
+	a.log.Debugf("sync: folders=%v full=%t since=%s", opts.Folders, opts.Full, opts.Since.Format(time.RFC3339))
 	results, err := sync.Run(ctx, writer, backend, opts)
 	if err != nil {
 		return nil, err
+	}
+	for _, result := range results {
+		a.log.Debugf("sync %s: +%d ~%d =%d", result.Folder, result.Added, result.Updated, result.Total)
 	}
 	// The answer is already stored; a failed reopen must not report the sync as failed.
 	if err := a.reopenRead(); err != nil {

@@ -14,6 +14,8 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/session"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // Credential sources reported in the envelope.
@@ -53,29 +55,33 @@ type codeHostDecl struct {
 	label string
 	// compat marks the [github] section and JGET_GITHUB_HOST: a GHES declaration.
 	compat bool
+	// trusted follows the file supplying the token, not the winning host declaration.
+	trusted bool
+	// envTrusted follows the origin declaration, independently of the token's source.
+	envTrusted bool
 }
 
 // credentials assembles headers and cookies by precedence: explicit header,
 // then the named session, then a settings instance entry, then the browser.
-func (a *app) credentials(ctx context.Context, rawURL string, o *fetchOptions) (http.Header, []*http.Cookie, string, error) {
+func (a *app) credentials(ctx context.Context, rawURL string, o *fetchOptions) (headers http.Header, cookies []*http.Cookie, source string, err error) {
+	a.log.Infof("credential resolution started")
+	defer func() { a.logCredentialOutcome(source, err) }()
 	header := parseHeaders(o.headers)
 	explicit := parseCookies(o.cookies)
 	if len(explicit) > 0 || header.Get("Cookie") != "" || header.Get("Authorization") != "" {
 		return header, explicit, credExplicit, nil
 	}
-	if a.cfg.Session != "" {
-		stored, err := session.New(a.cfg.StateDir).Load(a.cfg.Session)
+	if cookies, done, err := a.sessionCookies(rawURL); done {
 		if err != nil {
 			return nil, nil, credNone, err
 		}
-		target, err := url.Parse(rawURL)
-		if err != nil {
-			// The parse error echoes the URL, which may carry a pasted token.
-			return nil, nil, credNone, errs.New(errs.Usage, "bad URL %q", scrubURL(rawURL))
-		}
-		return header, toHttpCookies(stored, target), credSession, nil
+		return header, cookies, credSession, nil
 	}
-	if auth, ok := a.settingsAuth(rawURL); ok {
+	auth, ok, err := a.settingsAuth(rawURL)
+	if err != nil {
+		return nil, nil, credNone, err
+	}
+	if ok {
 		header.Set("Authorization", auth.header)
 		return header, nil, credSettings, nil
 	}
@@ -89,31 +95,91 @@ func (a *app) credentials(ctx context.Context, rawURL string, o *fetchOptions) (
 	return header, loaded, credBrowser + browser, nil
 }
 
+func (a *app) logCredentialOutcome(source string, err error) {
+	switch {
+	case err != nil:
+		a.log.Infof("credential resolution failed")
+	case source == credNone:
+		a.log.Infof("credential resolution missed")
+	default:
+		a.log.Infof("credential resolution succeeded")
+	}
+	switch source {
+	case credExplicit, credSession, credSettings:
+		a.log.Debugf("credential source=%s", source)
+	default:
+		if strings.HasPrefix(source, credBrowser) {
+			a.log.Debugf("credential source=browser")
+		}
+	}
+}
+
 // settingsAuth resolves the credential of the URL origin from a settings entry:
-// project file first, then the user configuration.
-func (a *app) settingsAuth(rawURL string) (instanceAuth, bool) {
+// project file first, then the user configuration. A project file that the trust
+// gate refused contributes no entries, so its references never resolve.
+func (a *app) settingsAuth(rawURL string) (instanceAuth, bool, error) {
 	target, err := url.Parse(rawURL)
 	if err != nil {
-		return instanceAuth{}, false
+		return instanceAuth{}, false, nil
 	}
-	return instanceAuthFor(target, a.project.Instances, a.cfg.Confluence.Instances)
+	a.log.Debugf("instance credential policy: project trusted=%t", a.project.Trusted)
+	return instanceAuthFor(target, a.project.Instances, a.project.Trusted,
+		a.cfg.Confluence.Instances, a.refOptions)
 }
 
-// codeHosts resolves every declared entry's token and returns the entries a run
-// may use, the [github] compatibility entry first. An empty list means nothing was
-// declared: the fetcher then keeps its anonymous github.com default. One
-// resolution per run keeps a repeated origin to one warning.
+// sessionCookies loads the named session's jar for this origin. done reports
+// that a session is configured, so its failure is the run's failure.
+func (a *app) sessionCookies(rawURL string) ([]*http.Cookie, bool, error) {
+	if a.cfg.Session == "" {
+		return nil, false, nil
+	}
+	stored, err := session.New(a.cfg.StateDir).Load(a.cfg.Session)
+	if err != nil {
+		return nil, true, err
+	}
+	target, err := url.Parse(rawURL)
+	if err != nil {
+		// The parse error echoes the URL, which may carry a pasted token.
+		return nil, true, errs.New(errs.Usage, "bad URL %q", scrubURL(rawURL))
+	}
+	return toHttpCookies(stored, target), true, nil
+}
+
+// refOptions builds the reference resolver for one file's trust level: a trusted
+// file may read the keyring and a vault, a discovered one may not.
+func (a *app) refOptions(trusted bool) ref.Options {
+	return ref.Options{
+		Trusted: trusted,
+		Keyring: secret.Chain,
+		Vaults:  a.cfg.Vault.backends(trusted),
+		Token:   func() (string, error) { return a.cfg.Vault.token(secret.Chain) },
+	}
+}
+
+type codeHostToken struct {
+	trusted  bool
+	resolved bool
+	err      error
+}
+
+// codeHosts caches declarations without expanding references, keeping guards offline.
 func (a *app) codeHosts() ([]fetch.Entry, error) {
+	a.hostsMu.Lock()
+	defer a.hostsMu.Unlock()
 	a.hostsOnce.Do(func() { a.hosts, a.hostsErr = a.resolveCodeHosts() })
-	return a.hosts, a.hostsErr
+	return append([]fetch.Entry(nil), a.hosts...), a.hostsErr
 }
 
-// resolveCodeHosts keeps the first entry of every origin and resolves its token.
+// resolveCodeHosts keeps the first origin and selects its token without source I/O.
 func (a *app) resolveCodeHosts() ([]fetch.Entry, error) {
 	decls, err := a.codeHostDecls()
 	if err != nil {
 		return nil, err
 	}
+	return a.resolveCodeHostDecls(decls)
+}
+
+func (a *app) resolveCodeHostDecls(decls []codeHostDecl) ([]fetch.Entry, error) {
 	kept := make([]codeHostDecl, 0, len(decls))
 	first := make(map[string]codeHostDecl, len(decls))
 	for _, decl := range decls {
@@ -128,12 +194,36 @@ func (a *app) resolveCodeHosts() ([]fetch.Entry, error) {
 	}
 	ambiguous := a.ambiguousKinds(kept)
 	out := make([]fetch.Entry, 0, len(kept))
+	a.hostTokens = make(map[string]codeHostToken, len(kept))
 	for _, decl := range kept {
 		// The dropped duplicates still answer for a token: a project entry that
 		// names a host and a user entry that carries its secret is one deployment.
-		out = append(out, resolveCodeHost(decl, decls, ambiguous))
+		entry, trusted := resolveCodeHost(decl, decls, ambiguous)
+		a.hostTokens[originOf(entry.Base)] = codeHostToken{trusted: trusted}
+		out = append(out, entry)
 	}
 	return out, nil
+}
+
+// expandCodeHost resolves a reference in a declared token. A token that came from
+// the environment is already a value, so only a declaration in a file is read.
+func (a *app) expandCodeHost(entry fetch.Entry, options ref.Options) (fetch.Entry, error) {
+	if entry.Token == "" || strings.HasPrefix(entry.Source, envSource) {
+		return entry, nil
+	}
+	a.log.Infof("code host credential resolution started")
+	a.log.Debugf("credential policy: trusted=%t", options.Trusted)
+	if source, err := ref.SourceOf(entry.Token); err == nil {
+		a.log.Debugf("credential reference source=%s", source)
+	}
+	token, err := ref.Expand("code_hosts.token", entry.Token, options)
+	if err != nil {
+		a.log.Infof("code host credential resolution failed")
+		return fetch.Entry{}, err
+	}
+	a.log.Infof("code host credential resolution succeeded")
+	entry.Token = token
+	return entry, nil
 }
 
 // ambiguousKinds names the kinds with more than one declared deployment. The
@@ -168,19 +258,22 @@ func (a *app) ambiguousKinds(kept []codeHostDecl) map[fetch.Kind]bool {
 func (a *app) codeHostDecls() ([]codeHostDecl, error) {
 	decls := make([]codeHostDecl, 0, 1+len(a.project.CodeHosts)+len(a.cfg.CodeHosts))
 	if a.compatDeclared() {
-		compat, err := a.githubEntry()
+		compat, envTrusted, err := a.githubEntry()
 		if err != nil {
 			return nil, err
 		}
-		decls = append(decls, codeHostDecl{entry: compat, origin: credCompat, label: "the [github] section", compat: true})
+		trusted := strings.TrimSpace(a.project.GitHub.Token) == "" || a.project.Trusted
+		decls = append(decls, codeHostDecl{entry: compat, origin: credCompat,
+			label: "the [github] section", compat: true, trusted: trusted, envTrusted: envTrusted})
 	}
 	for _, group := range []struct {
 		entries []CodeHostEntry
 		origin  string
 		file    string
+		trusted bool
 	}{
-		{a.project.CodeHosts, credProject, "the project file"},
-		{a.cfg.CodeHosts, credUser, "the user config"},
+		{a.project.CodeHosts, credProject, "the project file", a.project.Trusted},
+		{a.cfg.CodeHosts, credUser, "the user config", true},
 	} {
 		for i, declared := range group.entries {
 			entry, err := declared.entry()
@@ -188,7 +281,7 @@ func (a *app) codeHostDecls() ([]codeHostDecl, error) {
 			if err != nil {
 				return nil, errs.Wrap(errs.Usage, err, "%s", label)
 			}
-			decls = append(decls, codeHostDecl{entry: entry, origin: group.origin, label: label})
+			decls = append(decls, codeHostDecl{entry: entry, origin: group.origin, label: label, trusted: group.trusted, envTrusted: group.trusted})
 		}
 	}
 	return decls, nil
@@ -212,10 +305,10 @@ func (a *app) compatDeclared() bool {
 
 // githubEntry reads the previous release's section as one github entry, whose
 // origin JGET_GITHUB_HOST or the section itself declares.
-func (a *app) githubEntry() (fetch.Entry, error) {
-	host, err := a.githubHost()
+func (a *app) githubEntry() (fetch.Entry, bool, error) {
+	host, trusted, err := a.githubHost()
 	if err != nil {
-		return fetch.Entry{}, err
+		return fetch.Entry{}, false, err
 	}
 	entry := fetch.Entry{Kind: fetch.KindGitHub, Base: "https://" + host}
 	for _, section := range []GitHubConfig{a.project.GitHub, a.cfg.GitHub} {
@@ -224,76 +317,78 @@ func (a *app) githubEntry() (fetch.Entry, error) {
 			break
 		}
 	}
-	return entry, nil
+	return entry, trusted, nil
 }
 
 // githubHost resolves the deployment the github entry stands for. The host of
 // the section that carries the token wins, so a token never answers for a
 // deployment another section declared.
-func (a *app) githubHost() (string, error) {
+func (a *app) githubHost() (host string, trusted bool, err error) {
 	if host := strings.TrimSpace(os.Getenv("JGET_GITHUB_HOST")); host != "" {
 		if err := (GitHubConfig{Host: host}).validate(); err != nil {
-			return "", errs.Wrap(errs.Config, err, "bad JGET_GITHUB_HOST")
+			return "", false, errs.Wrap(errs.Config, err, "bad JGET_GITHUB_HOST")
 		}
-		return strings.ToLower(host), nil
+		return strings.ToLower(host), true, nil
 	}
-	for _, section := range []GitHubConfig{a.project.GitHub, a.cfg.GitHub} {
-		if strings.TrimSpace(section.Token) == "" {
-			continue
-		}
-		if strings.TrimSpace(section.Host) == "" {
-			return "github.com", nil
-		}
-		if err := section.validate(); err != nil {
-			return "", err
-		}
-		return section.host(), nil
+	section, trusted := a.githubHostSection()
+	if err := section.validate(); err != nil {
+		return "", false, err
 	}
-	// A section that declares only a host still names the deployment, which is
-	// how a GHES installer settings file reads before a token is added.
-	for _, section := range []GitHubConfig{a.project.GitHub, a.cfg.GitHub} {
-		if strings.TrimSpace(section.Host) == "" {
-			continue
+	return section.host(), trusted, nil
+}
+
+func (a *app) githubHostSection() (GitHubConfig, bool) {
+	sections := []GitHubConfig{a.project.GitHub, a.cfg.GitHub}
+	for i, section := range sections {
+		if strings.TrimSpace(section.Token) != "" {
+			return section, i != 0 || a.project.Trusted
 		}
-		if err := section.validate(); err != nil {
-			return "", err
-		}
-		return section.host(), nil
 	}
-	return "github.com", nil
+	// A host-only section still declares a deployment before its token is added.
+	for i, section := range sections {
+		if strings.TrimSpace(section.Host) != "" {
+			return section, i != 0 || a.project.Trusted
+		}
+	}
+	return GitHubConfig{}, true
 }
 
 // resolveCodeHost fills one declaration's token and source label, in the
 // documented order: named variable, kind variable, the vendor's own variable,
 // then a token the project or the user file declares for the same kind and origin.
-func resolveCodeHost(decl codeHostDecl, decls []codeHostDecl, ambiguous map[fetch.Kind]bool) fetch.Entry {
+func resolveCodeHost(decl codeHostDecl, decls []codeHostDecl, ambiguous map[fetch.Kind]bool) (fetch.Entry, bool) {
 	entry := decl.entry
-	if token, source := declaredEnv(decl, ambiguous); token != "" {
-		entry.Token, entry.Source = token, source
-		return entry
-	}
-	for _, label := range []string{credCompat, credProject, credUser} {
-		if token, ok := declaredToken(entry, label, decls); ok {
-			entry.Token, entry.Source = token, label
-			return entry
+	for _, peer := range decls {
+		if !peer.envTrusted || peer.entry.Kind != entry.Kind || originOf(peer.entry.Base) != originOf(entry.Base) {
+			continue
+		}
+		if token, source := declaredEnv(peer, ambiguous); token != "" {
+			entry.Token, entry.Source = token, source
+			return entry, true
 		}
 	}
-	return entry
+	for _, label := range []string{credCompat, credProject, credUser} {
+		if source, ok := declaredToken(entry, label, decls); ok {
+			entry.Token, entry.Source = source.entry.Token, label
+			return entry, source.trusted
+		}
+	}
+	return entry, decl.trusted
 }
 
 // declaredToken returns the token a file declares for one kind and origin: a
 // token belonging to another host never answers here.
-func declaredToken(entry fetch.Entry, label string, decls []codeHostDecl) (string, bool) {
+func declaredToken(entry fetch.Entry, label string, decls []codeHostDecl) (codeHostDecl, bool) {
 	origin := originOf(entry.Base)
 	for _, peer := range decls {
 		if peer.origin != label || peer.entry.Token == "" {
 			continue
 		}
 		if peer.entry.Kind == entry.Kind && originOf(peer.entry.Base) == origin {
-			return peer.entry.Token, true
+			return peer, true
 		}
 	}
-	return "", false
+	return codeHostDecl{}, false
 }
 
 // declaredEnv returns the token an environment variable names for a declaration,
@@ -346,17 +441,37 @@ func baseHost(base string) string {
 // declared host claims it: a page keeps the page path and an anonymous read must
 // not claim a credential it never sent.
 func (a *app) codeHostEntryFor(rawURL string) (*fetch.Entry, error) {
-	entries, err := a.codeHosts()
-	if err != nil {
+	if _, err := a.codeHosts(); err != nil {
 		return nil, err
 	}
+	a.hostsMu.Lock()
+	defer a.hostsMu.Unlock()
 	target, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, nil
 	}
-	entry, _, ok := fetch.Parse(target, entries)
+	entry, _, ok := fetch.Parse(target, a.hosts)
 	if !ok {
 		return nil, nil
+	}
+	key := originOf(entry.Base)
+	state := a.hostTokens[key]
+	if state.err != nil {
+		return nil, state.err
+	}
+	if !state.resolved {
+		entry, err = a.expandCodeHost(entry, a.refOptions(state.trusted))
+		state.resolved, state.err = true, err
+		a.hostTokens[key] = state
+		if err != nil {
+			return nil, err
+		}
+		for i := range a.hosts {
+			if originOf(a.hosts[i].Base) == key {
+				a.hosts[i] = entry
+				break
+			}
+		}
 	}
 	return &entry, nil
 }

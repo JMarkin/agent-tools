@@ -14,6 +14,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
@@ -31,6 +32,7 @@ type Options struct {
 	Timeout   time.Duration
 	DryRun    bool
 	UserAgent string
+	Log       liblog.Logger
 }
 
 // Client talks to one instance: base is <url>/rest/api, site is <url> for _links joins.
@@ -40,6 +42,7 @@ type Client struct {
 	token string
 	http  *http.Client
 	opts  Options
+	log   liblog.Logger
 }
 
 // New validates the target and derives the two base URLs; a bad target is a config error.
@@ -65,12 +68,14 @@ func New(t *config.Target, o Options) (*Client, error) {
 	if o.UserAgent == "" {
 		o.UserAgent = "jconf"
 	}
+	o.Log.Infof("confluence %s (timeout %s, dry-run %t)", liblog.URLTarget(site.String()), o.Timeout, o.DryRun)
 	return &Client{
 		base:  &base,
 		site:  site,
 		token: t.Secret(),
 		http:  &http.Client{CheckRedirect: crossHostRedirect},
 		opts:  o,
+		log:   o.Log,
 	}, nil
 }
 
@@ -90,6 +95,8 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	if err != nil {
 		return nil, err
 	}
+	c.log.Debugf("%s %s (request %d bytes)", method, path, len(payload))
+	c.log.Tracef("request %s %s: bytes=%d", method, path, len(payload))
 	return c.send(req, method, path)
 }
 
@@ -103,6 +110,7 @@ func (c *Client) DoDry(ctx context.Context, method, path string, query url.Value
 	if err != nil {
 		return nil, err
 	}
+	c.log.Infof("dry-run: %s %s (nothing sent)", method, path)
 	return &DryRun{Method: method, Path: req.URL.RequestURI(), Body: payload}, nil
 }
 
@@ -147,8 +155,10 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(req.Context(), c.opts.Timeout)
 	defer cancel()
+	start := time.Now()
 	resp, err := c.http.Do(req.WithContext(ctx))
 	if err != nil {
+		c.log.Debugf("%s %s failed in %s: %T", method, path, took(start), err)
 		return nil, errs.Wrap(errs.Upstream, err, "%s %s", method, path)
 	}
 	defer resp.Body.Close()
@@ -156,6 +166,8 @@ func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
 	if err != nil {
 		return nil, errs.Wrap(errs.Upstream, err, "read %s %s response", method, path)
 	}
+	c.log.Debugf("%s %s -> %d (%d bytes) in %s", method, path, resp.StatusCode, len(raw), took(start))
+	c.log.Tracef("response %s %s: status=%d bytes=%d", method, path, resp.StatusCode, len(raw))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, statusError(method, resp, raw)
 	}
@@ -166,6 +178,11 @@ func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
 		return nil, errs.New(errs.Upstream, "%s %s: %s body is not JSON: %s", method, path, resp.Status, excerpt(raw))
 	}
 	return raw, nil
+}
+
+// took renders a duration at a stable millisecond resolution for log lines.
+func took(start time.Time) time.Duration {
+	return time.Since(start).Round(time.Millisecond)
 }
 
 // crossHostRedirect stops off-origin redirects so a bearer token never leaves its origin (D3).

@@ -1,12 +1,15 @@
 package configcmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
 
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -42,11 +45,25 @@ func credentialStatus(cmd *cobra.Command, a Adapter) error {
 	if err != nil {
 		return err
 	}
+	doc, err := config.ReadDocument(loc.Path)
+	if err != nil {
+		return err
+	}
+	vault, _ := doc["vault"].(map[string]any)
+	address, _ := vault["address"].(string)
+	options := ref.Options{Vaults: map[string]ref.Backend{ref.DefaultBackend: {Address: address}}}
+	backends, _ := vault["backends"].(map[string]any)
+	for name, raw := range backends {
+		backend, _ := raw.(map[string]any)
+		address, _ := backend["address"].(string)
+		options.Vaults[name] = ref.Backend{Address: address}
+	}
+	options.Keyring = statusKeyring
 	out := cmd.OutOrStdout()
 	var blocked *secret.Credential
 	locked := false
 	for _, c := range creds {
-		missing, isLocked := renderCredential(out, c)
+		missing, isLocked := renderCredential(out, c, options)
 		locked = locked || isLocked
 		if missing && blocked == nil {
 			blocked = &c
@@ -59,10 +76,29 @@ func credentialStatus(cmd *cobra.Command, a Adapter) error {
 	return nil
 }
 
+// statusKeyring preserves a lock only when neither backend answers.
+func statusKeyring(service, account string) (string, error) {
+	var locked error
+	for _, lookup := range []secret.Lookup{keyringLookups.rbw, keyringLookups.keychain} {
+		if lookup == nil {
+			continue
+		}
+		value, err := lookup(service, account)
+		if err == nil && value != "" {
+			return value, nil
+		}
+		if errors.Is(err, secret.ErrLocked) {
+			locked = err
+		}
+	}
+	return "", locked
+}
+
 // renderCredential prints one block and reports whether a required credential has
 // no answer and whether a lock is what stands in the way.
-func renderCredential(out io.Writer, c secret.Credential) (missing, locked bool) {
-	result := secret.Status(c, keyringLookups.rbw, keyringLookups.keychain)
+func renderCredential(out io.Writer, c secret.Credential, options ref.Options) (missing, locked bool) {
+	options.Trusted = c.Trusted
+	result := secret.Status(c, keyringLookups.rbw, keyringLookups.keychain, options.Check)
 	fmt.Fprintf(out, "credential: %s (%s)\n", c.Name, requirement(c.Required))
 	for _, source := range result.Sources {
 		fmt.Fprintf(out, "  %s: %s - %s\n", source.Source, sourceName(c, source), source.State)
@@ -110,5 +146,6 @@ func sourceName(c secret.Credential, status secret.SourceStatus) string {
 	case secret.SourceRBW, secret.SourceSecurity:
 		return c.Service + "/" + c.Account
 	}
+	// A reference or an env name already arrives spelled in Name.
 	return status.Name
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
 // Tool names the directories, the file and the path override jget searches.
@@ -75,6 +78,7 @@ type Config struct {
 	Confluence       ConfluenceConfig `toml:"confluence"`
 	CodeHosts        []CodeHostEntry  `toml:"code_hosts"`
 	GitHub           GitHubConfig     `toml:"github"`
+	Vault            VaultConfig      `toml:"vault,omitempty"`
 	PrintConfig      bool             `toml:"-"`
 	// maxStaleErr is a JGET_MAX_STALE that failed to parse; Validate reports it.
 	maxStaleErr error
@@ -86,6 +90,55 @@ type Config struct {
 // project file both decode; the loader keeps the two lists apart.
 type ConfluenceConfig struct {
 	Instances []InstanceEntry `toml:"instances"`
+}
+
+// VaultConfig is the [vault] table. It holds an address and never a token: the
+// token arrives through the credential chain.
+type VaultConfig struct {
+	Address   string                  `toml:"address,omitempty"`
+	Namespace string                  `toml:"namespace,omitempty"`
+	CAFile    string                  `toml:"ca_file,omitempty"`
+	KV        int                     `toml:"kv,omitempty"`
+	Timeout   Duration                `toml:"timeout,omitempty"`
+	Token     string                  `toml:"token,omitempty"`
+	Backends  map[string]VaultBackend `toml:"backends,omitempty"`
+}
+
+// VaultBackend is one named [vault.backends.<name>] table.
+type VaultBackend struct {
+	Address   string   `toml:"address,omitempty"`
+	Namespace string   `toml:"namespace,omitempty"`
+	CAFile    string   `toml:"ca_file,omitempty"`
+	KV        int      `toml:"kv,omitempty"`
+	Timeout   Duration `toml:"timeout,omitempty"`
+	Token     string   `toml:"token,omitempty"`
+}
+
+// backends turns the [vault] tables into the backends a reference may name. Only
+// a trusted file declares one, so an untrusted config resolves no reference.
+func (v VaultConfig) backends(trusted bool) map[string]ref.Backend {
+	if !trusted || (v.Address == "" && len(v.Backends) == 0) {
+		return nil
+	}
+	backends := map[string]ref.Backend{}
+	if v.Address != "" {
+		backends[ref.DefaultBackend] = ref.Backend{Name: "default", Address: v.Address,
+			Namespace: v.Namespace, CAFile: v.CAFile, Version: v.KV, Timeout: v.Timeout.Duration}
+	}
+	for name, declared := range v.Backends {
+		if declared.Address == "" {
+			continue
+		}
+		backends[name] = ref.Backend{Name: name, Address: declared.Address,
+			Namespace: declared.Namespace, CAFile: declared.CAFile, Version: declared.KV, Timeout: declared.Timeout.Duration}
+	}
+	return backends
+}
+
+// token resolves through the credential chain only. VAULT_ADDR and
+// VAULT_NAMESPACE stay unread, so a stray variable cannot redirect a credential.
+func (v VaultConfig) token(keychain secret.Lookup) (string, error) {
+	return secret.Resolve("VAULT_TOKEN", "vault", "token", v.Token, keychain)
 }
 
 // CodeHostEntry is one [[code_hosts]] table: a code host deployment jget may
@@ -312,11 +365,26 @@ func (c Config) Render() (string, error) {
 	c.Confluence.Instances = c.Confluence.redacted()
 	c.CodeHosts = redactCodeHosts(c.CodeHosts)
 	c.GitHub = c.GitHub.redacted()
+	c.Vault = c.Vault.redacted()
 	b, err := toml.Marshal(c)
 	if err != nil {
 		return "", err
 	}
 	return "# secrets are read from environment variables and never printed\n" + string(b), nil
+}
+
+func (v VaultConfig) redacted() VaultConfig {
+	if v.Token != "" {
+		v.Token = "REDACTED"
+	}
+	v.Backends = maps.Clone(v.Backends)
+	for name, backend := range v.Backends {
+		if backend.Token != "" {
+			backend.Token = "REDACTED"
+		}
+		v.Backends[name] = backend
+	}
+	return v
 }
 
 // redacted copies the section with its token replaced, so --print-config cannot

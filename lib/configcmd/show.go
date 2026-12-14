@@ -9,6 +9,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
+
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
 
 // masked replaces a whole value: no prefix, suffix or length of it survives.
@@ -66,10 +68,13 @@ func show(cmd *cobra.Command, a Adapter) error {
 	return nil
 }
 
-// render masks a credential and otherwise prints the value as TOML.
+// Credential classification takes precedence over reference metadata from adapters.
 func render(a Adapter, entry Entry) string {
 	if _, isSecret := credential(a, entry.Key, entry.Value); isSecret {
 		return masked
+	}
+	if reference, isRef := ref.Reference(entry.Ref); isRef {
+		return formatValue(reference)
 	}
 	return formatValue(entry.Value)
 }
@@ -120,6 +125,12 @@ func flatten(entry Entry, out []Entry) []Entry {
 			out = flatten(Entry{Key: key, Value: item, Origin: entry.Origin}, out)
 		}
 		return out
+	}
+	// Preserve reference text for non-secret fields without resolving it.
+	if text, ok := entry.Value.(string); ok {
+		if reference, isRef := ref.Reference(text); isRef {
+			entry.Ref = reference
+		}
 	}
 	return append(out, entry)
 }

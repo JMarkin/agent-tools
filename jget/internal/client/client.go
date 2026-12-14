@@ -12,6 +12,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fingerprint"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // DefaultMaxBody caps a response when the caller sets no limit.
@@ -32,12 +33,14 @@ type Options struct {
 	Profile     *fingerprint.Profile
 	Guard       *Guard
 	RootCAs     *x509.CertPool
+	Log         liblog.Logger
 }
 
 // Client performs guarded requests with retries.
 type Client struct {
 	opts      Options
 	transport Transport
+	log       liblog.Logger
 }
 
 // New builds the configured client.
@@ -67,7 +70,9 @@ func New(o Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{opts: o, transport: tr}, nil
+	o.Log.Infof("http client: impersonate=%t http3=%t proxy=%t timeout=%s max_body=%d retries=%d",
+		o.Impersonate, o.HTTP3, o.Proxy != "", o.Timeout, o.MaxBody, o.Retries)
+	return &Client{opts: o, transport: tr, log: o.Log}, nil
 }
 
 // Get fetches one URL.
@@ -92,17 +97,37 @@ func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
 		return nil, err
 	}
 	for attempt := 0; ; attempt++ {
+		start := time.Now()
 		resp, err := c.transport.Do(ctx, req)
 		if err != nil {
+			c.log.Debugf("%s %s failed in %s: %T", req.Method, requestTarget(req), took(start), err)
 			return nil, err
 		}
+		c.log.Debugf("%s %s -> %d (%d bytes) in %s (attempt %d)",
+			req.Method, requestTarget(req), resp.Status, len(resp.Body), took(start), attempt+1)
+		c.log.Tracef("response %s: status=%d bytes=%d", requestTarget(req), resp.Status, len(resp.Body))
 		if !retryableStatus(resp.Status) || attempt >= c.opts.Retries {
 			return resp, nil
 		}
-		if err := sleepUntil(ctx, retryDelay(resp.Header, attempt)); err != nil {
+		delay := retryDelay(resp.Header, attempt)
+		c.log.Debugf("retry %d for %s in %s", resp.Status, requestTarget(req), delay)
+		if err := sleepUntil(ctx, delay); err != nil {
 			return nil, err
 		}
 	}
+}
+
+// took renders a duration at a stable millisecond resolution for log lines.
+func took(start time.Time) time.Duration {
+	return time.Since(start).Round(time.Millisecond)
+}
+
+// requestTarget keeps private URL components out of transport events.
+func requestTarget(req *Request) string {
+	if req.URL == nil {
+		return ""
+	}
+	return liblog.URLTarget(req.URL.String())
 }
 
 // retryableStatus reports whether a status is worth another attempt.

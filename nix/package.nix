@@ -39,6 +39,10 @@ buildGoModule (
     '';
 
     postInstall = ''
+      $out/bin/${pname} --version > version.actual
+      printf '%s\n' ${lib.escapeShellArg "${pname} version ${version}"} > version.expected
+      diff -u version.expected version.actual
+
       # The agent skill ships with the binary so its instructions match this version.
       install -Dm644 ${../skills + "/${pname}/SKILL.md"} $out/share/${pname}/skills/${pname}/SKILL.md
       ${postInstallExtra}

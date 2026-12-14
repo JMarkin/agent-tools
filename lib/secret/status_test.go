@@ -33,7 +33,7 @@ func credential() Credential {
 func TestStatusReportsTheSourcesInOrder(t *testing.T) {
 	rbw := &counted{err: errors.New("missing")}
 	keychain := &counted{err: errors.New("missing")}
-	result := Status(credential(), rbw.lookup, keychain.lookup)
+	result := Status(credential(), rbw.lookup, keychain.lookup, nil)
 
 	wantSources := []Source{SourceRBW, SourceSecurity, SourceEnv, SourceFile}
 	if len(result.Sources) != len(wantSources) {
@@ -119,7 +119,7 @@ func TestStatusStates(t *testing.T) {
 			rbw := &counted{value: tt.rbwValue, err: tt.rbwErr}
 			keychain := &counted{value: tt.keychainVal, err: tt.keychainErr}
 
-			result := Status(c, rbw.lookup, keychain.lookup)
+			result := Status(c, rbw.lookup, keychain.lookup, nil)
 
 			for i, want := range tt.wantStates {
 				if got := result.Sources[i].State; got != want {
@@ -145,7 +145,7 @@ func TestStatusKeepsNoValue(t *testing.T) {
 	rbw := &counted{err: ErrLocked}
 	keychain := &counted{err: errors.New("missing")}
 
-	result := Status(c, rbw.lookup, keychain.lookup)
+	result := Status(c, rbw.lookup, keychain.lookup, nil)
 
 	if result.Credential.ConfigValue != "" {
 		t.Fatalf("result carries the config value %q", result.Credential.ConfigValue)
@@ -157,7 +157,7 @@ func TestStatusKeepsNoValue(t *testing.T) {
 
 func TestStatusNamesEverySource(t *testing.T) {
 	c := credential()
-	result := Status(c, (&counted{err: ErrLocked}).lookup, (&counted{err: ErrLocked}).lookup)
+	result := Status(c, (&counted{err: ErrLocked}).lookup, (&counted{err: ErrLocked}).lookup, nil)
 	want := []string{"jmmail", "jmmail", "JMMMAIL_WORK_PASSWORD", "accounts.work.password"}
 	for i, name := range want {
 		if result.Sources[i].Name != name {
@@ -174,5 +174,99 @@ func TestStatusNeverUsesChain(t *testing.T) {
 	}
 	t.Cleanup(func() { Chain = previous })
 
-	Status(credential(), (&counted{value: "from-rbw"}).lookup, (&counted{err: errors.New("missing")}).lookup)
+	Status(credential(), (&counted{value: "from-rbw"}).lookup, (&counted{err: errors.New("missing")}).lookup, nil)
+}
+
+// referenced is one credential whose config value is a reference.
+func referenced() Credential {
+	c := credential()
+	c.Ref = "{{vault:kv/jmmail#password}}"
+	c.ConfigValue = ""
+	return c
+}
+
+func TestStatusReportsAReferenceWithoutThePrecedenceWalk(t *testing.T) {
+	rbw := &counted{value: "from-rbw"}
+	keychain := &counted{value: "from-keychain"}
+	var seen string
+	resolve := func(refText string) (string, error) {
+		seen = refText
+		return string(SourceVault), nil
+	}
+
+	result := Status(referenced(), rbw.lookup, keychain.lookup, resolve)
+
+	if seen != "{{vault:kv/jmmail#password}}" {
+		t.Fatalf("resolver saw %q", seen)
+	}
+	if rbw.calls != 0 || keychain.calls != 0 {
+		t.Fatalf("the walk reached the keyring %d/%d times", rbw.calls, keychain.calls)
+	}
+	if len(result.Sources) != 1 || result.Sources[0].Source != SourceVault {
+		t.Fatalf("sources = %+v, want one vault source", result.Sources)
+	}
+	if result.Sources[0].Name != referenced().Ref {
+		t.Fatalf("name = %q, want the reference as written", result.Sources[0].Name)
+	}
+	if result.Sources[0].State != StateSelected || result.Selected != SourceVault {
+		t.Fatalf("state = %q, selected = %q", result.Sources[0].State, result.Selected)
+	}
+	if result.Credential.ConfigValue != "" {
+		t.Fatal("the resolved value reached the reported credential")
+	}
+}
+
+func TestStatusReportsAnUnavailableReference(t *testing.T) {
+	resolve := func(string) (string, error) {
+		return "", errors.New("not a reference")
+	}
+	result := Status(referenced(), nil, nil, resolve)
+	if result.Sources[0].State != StateUnavailable || result.Selected != "" {
+		t.Fatalf("state = %q, selected = %q", result.Sources[0].State, result.Selected)
+	}
+}
+
+func TestStatusReportsAnUntrustedReferenceAsNotApplicable(t *testing.T) {
+	c := referenced()
+	c.Trusted = false
+	resolve := func(string) (string, error) {
+		return string(SourceVault), nil
+	}
+	result := Status(c, nil, nil, resolve)
+	if result.Sources[0].State != StateNotApplicable {
+		t.Fatalf("state = %q, want not applicable", result.Sources[0].State)
+	}
+}
+
+func TestStatusReportsAReferenceWithNoResolver(t *testing.T) {
+	result := Status(referenced(), nil, nil, nil)
+	if result.Sources[0].State != StateUnavailable || result.Selected != "" {
+		t.Fatalf("state = %q, selected = %q", result.Sources[0].State, result.Selected)
+	}
+}
+
+func TestReferenceStatusPrioritizesTrustAndLocked(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trusted bool
+		err     error
+		want    string
+	}{
+		{"unavailable", true, errors.New("missing"), StateUnavailable},
+		{"locked", true, errors.Join(errors.New("wrapped"), ErrLocked), StateLocked},
+		{"untrusted locked", false, ErrLocked, StateNotApplicable},
+		{"untrusted unavailable", false, errors.New("missing"), StateNotApplicable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := referenced()
+			c.Trusted = tc.trusted
+			lookup := &counted{value: "must not fall back"}
+			result := Status(c, lookup.lookup, lookup.lookup, func(string) (string, error) {
+				return "keyring", tc.err
+			})
+			if result.Sources[0].State != tc.want || result.Sources[0].Source != "keyring" || result.Selected != "" || lookup.calls != 0 {
+				t.Fatalf("result = %+v, calls = %d", result, lookup.calls)
+			}
+		})
+	}
 }

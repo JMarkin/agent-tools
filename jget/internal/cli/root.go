@@ -19,6 +19,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // version is reported by --version and `jget version`; a var, ldflags cannot set a const.
@@ -43,17 +44,23 @@ type app struct {
 	configErr error
 	// hosts caches the resolved code hosts: resolving twice would repeat the
 	// duplicate-origin warning.
-	hostsOnce sync.Once
-	hosts     []fetch.Entry
-	hostsErr  error
+	hostsMu    sync.Mutex
+	hostsOnce  sync.Once
+	hosts      []fetch.Entry
+	hostsErr   error
+	hostTokens map[string]codeHostToken
 	// warmFactory overrides the warm machine in tests; nil means the real one.
 	warmFactory func() (browser.Warm, error)
+	// forcedBrowserFactory keeps forced-render tests independent of engine discovery.
+	forcedBrowserFactory func() (fetch.Browser, error)
 
-	out     io.Writer
-	errOut  io.Writer
-	diag    output.Diagnostics
-	in      io.Reader
-	printed bool
+	out       io.Writer
+	errOut    io.Writer
+	diag      output.Diagnostics
+	log       liblog.Logger
+	verbosity *int
+	in        io.Reader
+	printed   bool
 }
 
 // Main runs the command tree and returns the process exit code.
@@ -120,13 +127,13 @@ func (a *app) loadConfig(explicit string) {
 			a.diag.Notice("warn", "config file ignored: %v", err)
 		}
 	default:
-		// A project file can arrive with a cloned repository, so its tokens are
-		// used only after the ownership and permission check.
+		// File permissions permit literals, but never grant access to secret stores.
 		path, err := filepath.Abs(loc.Path)
 		if err != nil {
 			path = loc.Path
 		}
 		a.project = LoadSettings(&a.cfg, path)
+		a.project.Trusted = loc.Trusted
 		if a.project.Refusal != "" {
 			a.diag.Notice("warn", "%s", a.project.Refusal)
 		}
@@ -168,9 +175,24 @@ func (a *app) applyConfigFlag(cmd *cobra.Command) error {
 	return nil
 }
 
-// bindDiagnostics points the diagnostic stream at the current --color value.
+// bindDiagnostics points the diagnostic stream at the current --color value and
+// rebuilds the logger from the -v count plus the config-level verbose switch.
 func (a *app) bindDiagnostics() {
+	n := 0
+	if a.verbosity != nil {
+		n = *a.verbosity
+	}
+	if n > 0 {
+		a.cfg.Verbose = true
+	}
 	a.diag = output.NewDiagnostics(a.errOut, a.cfg.Color, a.cfg.Verbose)
+	a.log = liblog.FromCount(a.errOut, "jget", n).WithColor(liblog.ParseColor(a.cfg.Color))
+	if a.cfg.Verbose {
+		a.log = a.log.Raise(liblog.LevelInfo)
+	}
+	if a.cfgPath != "" {
+		a.log.Debugf("config: %s", a.cfgPath)
+	}
 }
 
 // newRoot assembles the command tree around a resolved app.
@@ -231,7 +253,7 @@ func (a *app) registerFlags(root *cobra.Command) {
 	f.DurationVar(&c.EngineIdle.Duration, "engine-idle", c.EngineIdle.Duration, "stop the warm engine machine after this much idle time, 0 never stops it")
 	f.BoolVar(&c.NoWarmEngine, "no-warm-engine", c.NoWarmEngine, "use a machine per render instead of the warm engine machine")
 	f.StringVar(&c.Color, "color", c.Color, "color: auto, always or never")
-	f.BoolVar(&c.Verbose, "verbose", c.Verbose, "print info diagnostics on stderr")
+	a.verbosity = liblog.BindFlag(f)
 	f.StringVar(&c.Cookies, "cookies", c.Cookies, "cookie source: auto, chrome, brave, firefox, safari, edge or none")
 	f.StringVar(&c.FirefoxProfile, "firefox-profile", c.FirefoxProfile, "Firefox profile dir or cookies.sqlite, overrides discovery")
 	f.StringVar(&c.Session, "session", c.Session, "named encrypted cookie jar")
@@ -281,8 +303,7 @@ func (a *app) preRun(cmd *cobra.Command, _ []string) error {
 	if err := a.cfg.Validate(); err != nil {
 		return err
 	}
-	// A declared host is read before anything else runs, so a broken entry is a
-	// usage error rather than a silent fetch.
+	// Validate declarations without resolving credentials for unrelated commands.
 	if _, err := a.codeHosts(); err != nil {
 		return err
 	}

@@ -4,14 +4,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	_ "modernc.org/sqlite"
+
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // SQLiteDriver talks to a SQLite file (or :memory:) through database/sql.
 type SQLiteDriver struct {
 	db       *sql.DB
 	readOnly bool
+	log      liblog.Logger
 }
 
 func (d *SQLiteDriver) Name() string { return "sqlite" }
@@ -78,6 +82,8 @@ func (d *SQLiteDriver) limitPool(int) {
 }
 
 func (d *SQLiteDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
+
+func (d *SQLiteDriver) setLogger(l liblog.Logger) { d.log = l }
 
 func (d *SQLiteDriver) Tables() ([]string, error) {
 	handle, err := d.conn()
@@ -271,7 +277,10 @@ func (d *SQLiteDriver) Query(query string) (columns []string, rows [][]any, err 
 	if err != nil {
 		return nil, nil, err
 	}
-	return queryRows(handle, query)
+	start := time.Now()
+	columns, rows, err = queryRows(handle, query)
+	logStmt(d.log, "query", query, len(rows), start, err)
+	return columns, rows, err
 }
 
 func (d *SQLiteDriver) Exec(query string) (int64, error) {
@@ -279,14 +288,18 @@ func (d *SQLiteDriver) Exec(query string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	start := time.Now()
 	result, err := handle.Exec(query)
 	if err != nil {
+		logStmt(d.log, "exec", query, 0, start, err)
 		return 0, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
+		logStmt(d.log, "exec", query, 0, start, err)
 		return 0, err
 	}
+	logStmt(d.log, "exec", query, int(affected), start, nil)
 	return max(affected, 0), nil
 }
 

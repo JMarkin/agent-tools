@@ -368,3 +368,110 @@ func TestValidateRegistersTheToken(t *testing.T) {
 		t.Fatalf("Scrub() = %q, want %q", got, want)
 	}
 }
+
+// TestResolveTokenExpandsAReference covers T011: a token written as a reference
+// resolves, and the file still holds no secret.
+func TestResolveTokenExpandsAReference(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "")
+	t.Setenv("JCONF_TEST_TOKEN", "from-env")
+	stubKeychain(t, "from-keychain")
+	target := &Target{Name: "unit", URL: "https://example.com", Token: "{{env:JCONF_TEST_TOKEN}}"}
+
+	if err := target.ResolveToken("", true); err != nil {
+		t.Fatalf("ResolveToken: %v", err)
+	}
+	if got := target.Secret(); got != "from-env" {
+		t.Fatalf("Secret = %q, want the referenced value", got)
+	}
+}
+
+// TestResolveTokenPrefersAReferenceOverTheKeychain covers FR-006: the config named
+// a source, so the existing order does not apply.
+func TestResolveTokenPrefersAReferenceOverTheKeychain(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "from-env")
+	stubKeychain(t, "from-keychain")
+	target := &Target{Name: "unit", URL: "https://example.com", Token: "{{keyring:jconf/unit}}"}
+
+	if err := target.ResolveToken("", true); err != nil {
+		t.Fatalf("ResolveToken: %v", err)
+	}
+	if got := target.Secret(); got != "from-keychain" {
+		t.Fatalf("Secret = %q, want the referenced source", got)
+	}
+}
+
+// TestResolveTokenReportsAnUnresolvableReference covers FR-005: no empty token and
+// no silent fallthrough to another source.
+func TestResolveTokenReportsAnUnresolvableReference(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "from-env")
+	stubKeychain(t, "from-keychain")
+	target := &Target{Name: "unit", URL: "https://example.com", Token: "{{env:JCONF_TEST_ABSENT}}"}
+
+	err := target.ResolveToken("", true)
+	if err == nil {
+		t.Fatal("ResolveToken succeeded on a reference with no value")
+	}
+	// Another source must not answer for a reference that failed.
+	if target.resolved != "" {
+		t.Fatalf("resolved = %q, a reference must not fall through", target.resolved)
+	}
+	// FR-005: the diagnostic names the source and the reference.
+	for _, fragment := range []string{"env", "JCONF_TEST_ABSENT"} {
+		if !strings.Contains(err.Error(), fragment) {
+			t.Fatalf("error %q does not name %q", err, fragment)
+		}
+	}
+}
+
+// TestResolveTokenRefusesAReferenceInAnUntrustedConfig covers FR-016.
+func TestResolveTokenRefusesAReferenceInAnUntrustedConfig(t *testing.T) {
+	t.Setenv(TokenEnv("unit"), "")
+	stubKeychain(t, "from-keychain")
+	target := &Target{Name: "unit", URL: "https://example.com", Token: "{{keyring:jconf/unit}}"}
+
+	if err := target.ResolveToken("", false); err == nil {
+		t.Fatal("an untrusted config resolved a keyring reference")
+	}
+}
+
+func TestVaultBackendsDefaultsAndLimits(t *testing.T) {
+	t.Run("kv defaults to 2 and the timeout to 5s", func(t *testing.T) {
+		backend, err := VaultSettings{Address: "https://vault.example.com"}.backend("default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if backend.Version != 2 || backend.Timeout == 0 {
+			t.Fatalf("backend = %+v, want kv 2 and a bound", backend)
+		}
+	})
+
+	t.Run("only kv 1 or 2 is a layout", func(t *testing.T) {
+		for _, kv := range []int{0, 3, -1} {
+			if _, err := (VaultSettings{Address: "https://vault.example.com", KV: kv}).backend("default"); kv != 0 && err == nil {
+				t.Fatalf("kv %d was accepted", kv)
+			}
+		}
+	})
+}
+
+// TestVaultBackendsNeedATrustedFile covers the contract: a project-local file may
+// reference a backend, never declare one.
+func TestVaultBackendsNeedATrustedFile(t *testing.T) {
+	declared := VaultConfig{VaultSettings: VaultSettings{Address: "https://vault.example.com"},
+		Backends: map[string]VaultSettings{"dev": {Address: "https://dev.example.com"}}}
+
+	backends, err := declared.backends(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backends) != 0 {
+		t.Fatalf("an untrusted file declared %d backend(s)", len(backends))
+	}
+	backends, err = declared.backends(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backends) != 2 {
+		t.Fatalf("backends = %v, want the default and the named one", backends)
+	}
+}

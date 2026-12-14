@@ -648,3 +648,52 @@ func TestCreateNewReportsUnwritableDirectory(t *testing.T) {
 		t.Errorf("stat %s = %v, want no file written", path, err)
 	}
 }
+
+// vaultBody is a trusted store whose URL is a reference, with the backend it reads.
+func vaultBody(url string) string {
+	return "active = \"prod\"\n\n[connections.prod]\nurl = \"" + url + "\"\ndriver = \"postgres\"\n" +
+		"\n[vault]\naddress = \"http://127.0.0.1:1\"\nkv = 2\n"
+}
+
+// TestActiveResolvesAReference covers T009: a trusted store points its URL at a
+// source and the command sees the resolved value.
+func TestActiveResolvesAReference(t *testing.T) {
+	home, _ := setup(t)
+	seed(t, filepath.Join(home, ".config", "jmdb", "config.toml"),
+		vaultBody("{{env:JMDB_TEST_REF_URL}}"))
+	t.Setenv("JMDB_TEST_REF_URL", "postgresql://user@db.example.com/shop")
+
+	info, ok, err := store.Active()
+	if err != nil || !ok {
+		t.Fatalf("Active() = ok:%v err:%v", ok, err)
+	}
+	if info.URL != "postgresql://user@db.example.com/shop" {
+		t.Errorf("URL = %q, want the referenced value", info.URL)
+	}
+}
+
+// TestActiveReportsAnUnresolvableReference covers FR-005: a reference that does
+// not resolve fails loudly instead of becoming an empty URL.
+func TestActiveReportsAnUnresolvableReference(t *testing.T) {
+	home, _ := setup(t)
+	seed(t, filepath.Join(home, ".config", "jmdb", "config.toml"),
+		vaultBody("{{env:JMDB_TEST_ABSENT}}"))
+	t.Setenv("JMDB_TEST_ABSENT", "")
+
+	if _, _, err := store.Active(); err == nil {
+		t.Fatal("Active() succeeded on a reference with no value")
+	}
+}
+
+// TestActiveRefusesAReferenceInAnUntrustedStore covers FR-016: a config that
+// arrived with a clone gets no keyring or vault secret.
+func TestActiveRefusesAReferenceInAnUntrustedStore(t *testing.T) {
+	home, cwd := setup(t)
+	body := vaultBody("{{keyring:jmdb/prod}}")
+	seed(t, filepath.Join(cwd, ".jmdb", "config.toml"), body)
+	_ = home
+
+	if _, _, err := store.Active(); err == nil {
+		t.Fatal("Active() resolved a keyring reference from an untrusted store")
+	}
+}

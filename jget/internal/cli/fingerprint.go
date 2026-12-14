@@ -71,16 +71,23 @@ func (a *app) browserCmd() *cobra.Command {
 	return cmd
 }
 
+func (a *app) forcedBrowser() (fetch.Browser, error) {
+	if a.forcedBrowserFactory != nil {
+		return a.forcedBrowserFactory()
+	}
+	return a.browser()
+}
+
 // doBrowser renders the page and extracts it without consulting the archive.
 func (a *app) doBrowser(ctx context.Context, rawURL string, o *fetchOptions) error {
-	renderer, err := a.browser()
+	_, cookies, _, err := a.credentials(ctx, rawURL, o)
+	if err != nil {
+		return err
+	}
+	renderer, err := a.forcedBrowser()
 	if err != nil {
 		return errs.Wrap(errs.Usage, err, "no browser available").
 			WithHint("pass --cdp-url, --browser-path, or build the engine artifact")
-	}
-	_, cookies, _, err := a.credentials(ctx, rawURL, o)
-	if err != nil {
-		cookies = nil // a broken credential source must not block a render
 	}
 	rendered, err := renderer.Render(ctx, rawURL, a.renderCookies(cookies))
 	if err != nil {

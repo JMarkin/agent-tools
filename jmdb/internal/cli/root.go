@@ -15,6 +15,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
@@ -68,6 +69,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 	}
 	root.PersistentFlags().String("config", "",
 		"connections file; default: ./.jmdb/config.toml, then the XDG config dir")
+	liblog.BindFlag(root.PersistentFlags())
 	root.AddCommand(
 		newConnectCmd(), newUseCmd(), newStatusCmd(), newTablesCmd(),
 		newSchemaCmd(), newDescribeCmd(), newIndexesCmd(), newFKsCmd(), newFindCmd(),
@@ -104,8 +106,14 @@ func sharedConfigError(err error) (error, bool) {
 	if !errors.As(err, &shared) {
 		return nil, false
 	}
-	if shared.Code == liberrs.Usage {
+	switch shared.Code {
+	case liberrs.Usage:
 		return dberr.Usage(shared.Error()), true
+	case liberrs.Upstream:
+		// A secret store that did not answer is a connection failure, which is the
+		// code 13 jmdb already documents. Collapsing it to no_conn would read as a
+		// missing config file.
+		return dberr.Conn(shared), true
 	}
 	return dberr.Config("%v", shared), true
 }
@@ -120,28 +128,42 @@ func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	}
 }
 
+// loggerOf builds this invocation's logger from the root's -v count and stderr.
+func loggerOf(cmd *cobra.Command) liblog.Logger {
+	n, _ := cmd.Root().PersistentFlags().GetCount("verbose")
+	return liblog.FromCount(cmd.Root().ErrOrStderr(), "jmdb", n)
+}
+
 // active resolves the active connection. A missing store never prompts: setup is
 // the explicit `config init`, so an ordinary command only reports where to start.
 func active(cmd *cobra.Command) (store.Info, bool, error) {
-	_ = cmd
+	log := loggerOf(cmd)
 	// JMDB_URL names the database directly, so it must not meet the store refusal at all.
 	if os.Getenv("JMDB_URL") != "" {
+		log.Debugf("connection from JMDB_URL")
+		log.Infof("credential source=environment")
 		return store.Active()
 	}
 	location, err := store.Locate()
 	if err != nil {
 		return store.Info{}, false, dberr.Config("%v", err)
 	}
+	log.Debugf("store: %s", location.Path)
 	if location.Missing {
 		return store.Info{}, false, dberr.Config("no config at %s\nhint: run jmdb config init to create it", location.Path)
 	}
-	return store.Active()
+	log.Infof("credential resolution started")
+	log.Debugf("credential policy: trusted=%t", location.Trusted)
+	info, ok, err := store.Active()
+	logCredentialOutcome(log, ok, err)
+	return info, ok, err
 }
 
 // openActiveDriver resolves the active connection, opens it with open and always closes it.
 // open sees the whole connection, so the read-only policy and the pool cap stay one decision.
-func openActiveDriver(cmd *cobra.Command, open func(store.Info) (driver.Driver, error),
+func openActiveDriver(cmd *cobra.Command, open func(liblog.Logger, store.Info) (driver.Driver, error),
 	fn func(driver.Driver) error) (err error) {
+	log := loggerOf(cmd)
 	info, ok, err := active(cmd)
 	if err != nil {
 		return err
@@ -149,7 +171,8 @@ func openActiveDriver(cmd *cobra.Command, open func(store.Info) (driver.Driver, 
 	if !ok {
 		return dberr.NoConn()
 	}
-	d, err := open(info)
+	log.Infof("connection %s (%s, read-only=%t)", info.Alias, driver.Detect(info.URL), info.ReadOnly)
+	d, err := open(log, info)
 	if err != nil {
 		return lockedHint(info, dberr.Conn(err))
 	}
@@ -181,15 +204,15 @@ func activeDriver(cmd *cobra.Command, fn func(driver.Driver) error) error {
 
 // activeDriverLimited is activeDriver with this invocation's pool capped at limit.
 func activeDriverLimited(cmd *cobra.Command, limit int, fn func(driver.Driver) error) error {
-	open := func(info store.Info) (driver.Driver, error) {
-		return driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly, MaxConns: limit})
+	open := func(l liblog.Logger, info store.Info) (driver.Driver, error) {
+		return driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly, MaxConns: limit, Log: l})
 	}
 	return openActiveDriver(cmd, open, fn)
 }
 
 // openActive opens info under its read-only policy with the pool left at the defaults.
-func openActive(info store.Info) (driver.Driver, error) {
-	return driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly})
+func openActive(l liblog.Logger, info store.Info) (driver.Driver, error) {
+	return driver.Open(info.URL, driver.Options{ReadOnly: info.ReadOnly, Log: l})
 }
 
 // readOnlyRefusal renders a write the engine refused on a protected connection as the
@@ -219,9 +242,10 @@ func emitLines(cmd *cobra.Command, lines []string) error {
 	return emit(cmd, strings.Join(lines, "\n"))
 }
 
-// report writes a line to stderr; a failing stderr has nowhere left to report.
+// report writes a line to stderr, scrubbed: a resolved secret must not reach a
+// log or a terminal through the one channel no budget limits.
 func report(w io.Writer, line string) {
-	_, _ = io.WriteString(w, line+"\n")
+	_, _ = io.WriteString(w, liberrs.Scrub(line)+"\n")
 }
 
 // budgetFromEnv reads JMDB_BUDGET: bytes of rendered output allowed, -1 (the default) means

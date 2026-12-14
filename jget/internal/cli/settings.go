@@ -11,6 +11,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
 
 // ProjectSettings is what a run took from the project settings file. Instance
@@ -29,10 +30,12 @@ type ProjectSettings struct {
 	CodeHosts []CodeHostEntry
 	// Refusal is why the file was ignored, empty when it was used.
 	Refusal string
+	// Trusted preserves config-origin trust independently of the file permission gate.
+	Trusted bool
 }
 
 // LoadSettings overlays the located project file, path, onto c and returns its
-// instance entries. An untrusted file changes nothing.
+// instance entries. A file failing ownership or permission checks changes nothing.
 func LoadSettings(c *Config, path string) ProjectSettings {
 	if reason := settingsTrust(path); reason != "" {
 		return ProjectSettings{Path: path, Refusal: reason}
@@ -72,9 +75,14 @@ func (a *app) LoadProjectCredentials() {
 	var probe struct {
 		GitHub    GitHubConfig    `toml:"github"`
 		CodeHosts []CodeHostEntry `toml:"code_hosts"`
+		Vault     map[string]any  `toml:"vault"`
 	}
 	if err := toml.Unmarshal(raw, &probe); err != nil {
 		a.diag.Notice("warn", "ignoring %s: %v", path, err)
+		return
+	}
+	if probe.Vault != nil {
+		a.diag.Notice("warn", "ignoring %s: project config cannot declare vault backends", path)
 		return
 	}
 	a.project.Path, a.project.GitHub, a.project.CodeHosts = path, probe.GitHub, probe.CodeHosts
@@ -103,6 +111,13 @@ func trustRefusal(path string, mode os.FileMode, owner, uid int) string {
 // applyProject overlays the project file onto c atomically and returns its
 // instance entries and its credential sections, leaving the user's in place.
 func (c *Config) applyProject(raw []byte) (ProjectSettings, error) {
+	var tables map[string]any
+	if err := toml.Unmarshal(raw, &tables); err != nil {
+		return ProjectSettings{}, err
+	}
+	if _, declared := tables["vault"]; declared {
+		return ProjectSettings{}, fmt.Errorf("project config cannot declare vault backends")
+	}
 	probe := *c
 	// Detach the user's slices and sections: the decoder writes into what it is given.
 	probe.Confluence.Instances = nil
@@ -128,26 +143,42 @@ type instanceAuth struct {
 
 // instanceAuthFor builds the credential for the origin of target: project
 // entries first, then user entries, and the first entry naming that origin wins.
-func instanceAuthFor(target *url.URL, project, user []InstanceEntry) (instanceAuth, bool) {
+// optsFor names the trust of each group, because a project file that arrived with
+// a clone may reference a source but never read one.
+func instanceAuthFor(target *url.URL, project []InstanceEntry, projectTrusted bool,
+	user []InstanceEntry, optsFor func(bool) ref.Options) (instanceAuth, bool, error) {
 	key := originKey(target)
-	for _, group := range [][]InstanceEntry{project, user} {
-		if auth, ok := entryAuth(key, group); ok {
-			return auth, true
+	for _, group := range []struct {
+		entries []InstanceEntry
+		trusted bool
+	}{{project, projectTrusted}, {user, true}} {
+		auth, ok, err := entryAuth(key, group.entries, optsFor(group.trusted))
+		if err != nil {
+			return instanceAuth{}, false, err
+		}
+		if ok {
+			return auth, true, nil
 		}
 	}
-	return instanceAuth{}, false
+	return instanceAuth{}, false, nil
 }
 
 // entryAuth returns the credential of the first entry for one origin key.
-func entryAuth(key string, entries []InstanceEntry) (instanceAuth, bool) {
+func entryAuth(key string, entries []InstanceEntry, o ref.Options) (instanceAuth, bool, error) {
 	for _, entry := range entries {
 		if entry.Token == "" || originOf(entry.URL) != key {
 			continue
 		}
+		token, err := ref.Expand("instances.token", entry.Token, o)
+		if err != nil {
+			return instanceAuth{}, false, err
+		}
 		name := instanceLabel(entry, key)
-		return instanceAuth{header: entry.authorization(), name: name}, true
+		resolved := entry
+		resolved.Token = token
+		return instanceAuth{header: resolved.authorization(), name: name}, true, nil
 	}
-	return instanceAuth{}, false
+	return instanceAuth{}, false, nil
 }
 
 // entryName returns the label of the first entry naming one origin, whether or

@@ -214,3 +214,131 @@ func TestShowReturnsTheAdapterErrorUnchanged(t *testing.T) {
 		t.Errorf("stdout = %q, want nothing before the failure", stdout)
 	}
 }
+
+// Credential keys stay masked even when their values name a source.
+func TestShowMasksAReferenceForCredentialKeys(t *testing.T) {
+	a := newAdapter(t, func(config.Location) ([]Entry, error) {
+		return []Entry{{
+			Key: "targets.work.token", Origin: "file",
+			Value: "", Ref: "{{vault:kv/work#token}}",
+		}}, nil
+	})
+	a.SecretKey = func(string) (string, bool) { return "TOOL_WORK_TOKEN", true }
+
+	stdout, _, err := runTool(t, a, "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "targets.work.token = <masked> # file\n"
+	if !strings.HasPrefix(stdout, "path = ") {
+		t.Fatalf("stdout =\n%s", stdout)
+	}
+	if !strings.Contains(stdout, want) {
+		t.Errorf("stdout =\n%s\nwant the line\n%s", stdout, want)
+	}
+	if strings.Contains(stdout, "{{vault:") {
+		t.Errorf("a credential reference survived masking:\n%s", stdout)
+	}
+}
+
+// TestShowKeepsMaskingAResolvedCredential guards the privacy contract: only the
+// reference prints, never what it read.
+func TestShowKeepsMaskingAResolvedCredential(t *testing.T) {
+	a := newAdapter(t, func(config.Location) ([]Entry, error) {
+		return []Entry{{Key: "db.password", Value: "hunter2", Origin: "file"}}, nil
+	})
+	stdout, _, err := runTool(t, a, "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "db.password = <masked> # file") {
+		t.Errorf("stdout =\n%s", stdout)
+	}
+	if strings.Contains(stdout, "hunter2") {
+		t.Errorf("the credential survived:\n%s", stdout)
+	}
+}
+
+// TestShowReportsAReferenceWithoutAnAdapterField covers T014: a reference is
+// recognized from the value itself, so no tool repeats the grammar.
+func TestShowReportsAReferenceWithoutAnAdapterField(t *testing.T) {
+	a := newAdapter(t, func(config.Location) ([]Entry, error) {
+		return []Entry{
+			{Key: "connections.prod.url", Value: "{{env:JMBD_PASSWORD}}", Origin: "file"},
+			{Key: "connections.dev.url", Value: "sqlite:///tmp/app.db", Origin: "file"},
+		}, nil
+	})
+	a.SecretKey = func(string) (string, bool) { return "", false }
+
+	stdout, _, err := runTool(t, a, "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`connections.dev.url = "sqlite:///tmp/app.db" # file`,
+		`connections.prod.url = "{{env:JMBD_PASSWORD}}" # file`,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout =\n%s\nmissing %s", stdout, want)
+		}
+	}
+}
+
+func TestShowMasksMalformedAndEscapedReferences(t *testing.T) {
+	values := []string{
+		"secret{{tail", "secret{{env:NAME}}", "{{env:NAME}}secret", "{{env:NAME",
+		"{{nope:secret}}", "{{secret}}", "{{env: }}", "{{keyring:service}}",
+		"{{keyring.dev:service/account}}", "{{vault.:kv/team#token}}", "{{vault:kv/team}}",
+		"{{env:A}}{{env:B}}", "{{env:{{env:B}}}}", "{{{env:NAME}}",
+	}
+	for _, value := range values {
+		t.Run(value, func(t *testing.T) {
+			a := newAdapter(t, func(config.Location) ([]Entry, error) {
+				return []Entry{
+					{Key: "db.password", Value: value, Origin: "file"},
+					{Key: "api_token", Value: value, Ref: value, Origin: "file"},
+					{Key: "endpoint", Value: "https://bob:synthetic@example.test", Ref: value, Origin: "file"},
+				}, nil
+			})
+			stdout, stderr, err := runTool(t, a, "config", "show")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "path = " + userPath(t, a) + "\n" +
+				"api_token = <masked> # file\n" +
+				"db.password = <masked> # file\n" +
+				"endpoint = <masked> # file\n"
+			if stdout != want || stderr != "" {
+				t.Fatalf("stdout = %q, stderr = %q; want %q, empty stderr", stdout, stderr, want)
+			}
+		})
+	}
+}
+
+func TestShowRetainsValidReferenceText(t *testing.T) {
+	for _, value := range []string{
+		"{{env:NAME}}", "{{ env: NAME }}", "{{keyring:service/account/nested}}",
+		"{{vault:kv/team#token}}", "{{vault.dev:kv/team#token}}",
+	} {
+		t.Run(value, func(t *testing.T) {
+			a := newAdapter(t, func(config.Location) ([]Entry, error) {
+				return []Entry{
+					{Key: "db.password", Value: value, Origin: "file"},
+					{Key: "public", Value: "synthetic-resolved-secret", Ref: value, Origin: "file"},
+					{Key: "location", Value: value, Origin: "file"},
+				}, nil
+			})
+			stdout, stderr, err := runTool(t, a, "config", "show")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "path = " + userPath(t, a) + "\n" +
+				"db.password = <masked> # file\n" +
+				"location = \"" + value + "\" # file\n" +
+				"public = \"" + value + "\" # file\n"
+			if stdout != want || stderr != "" {
+				t.Fatalf("stdout = %q, stderr = %q; want %q, empty stderr", stdout, stderr, want)
+			}
+		})
+	}
+}

@@ -1,8 +1,8 @@
 ---
 title: Credential-scoped cache
 type: component
-sources: [S002, S004, S006, S007]
-updated: 2026-11-17
+sources: [S002, S004, S006, S007, S008]
+updated: 2026-12-14
 ---
 
 # Credential-scoped cache
@@ -69,3 +69,4 @@ caller can see why it got what it got.
 - [File archive over SQLite](./file-archive-over-sqlite.md) — where entries live.
 - [Response options never shape the archive](./response-shaping-vs-storage.md) — the rule above size and rank.
 - [Agent output contract](./agent-output-contract.md) — the `cache` field.
+- [Shared source references](../../pages/source-references.md) — credential origin and report trust boundaries (S008).

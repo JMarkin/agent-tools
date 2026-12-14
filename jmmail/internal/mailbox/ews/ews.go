@@ -8,6 +8,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // defaultAuthOrder tries NTLM before Basic; the config may override it.
@@ -35,6 +36,7 @@ type Backend struct {
 	transport soapTransport
 	login     string
 	authType  string
+	log       liblog.Logger
 
 	mu      sync.Mutex
 	folders map[string]folderRef
@@ -42,13 +44,14 @@ type Backend struct {
 }
 
 // Open authenticates with the first working (login, auth) candidate.
-func Open(cfg *config.Account, password string) (mailbox.Backend, error) {
+func Open(cfg *config.Account, password string, log liblog.Logger) (mailbox.Backend, error) {
 	if cfg.EWS == nil || cfg.EWS.URL == "" {
 		return nil, errs.Config("account %q: ews.url is required (no default endpoint)", cfg.Name)
 	}
 	backend := &Backend{
 		account:  cfg,
 		password: password,
+		log:      log,
 		folders:  make(map[string]folderRef),
 		markers:  make(map[string]mailbox.Marker),
 	}
@@ -63,6 +66,7 @@ func (b *Backend) Auth() (login, authType string) { return b.login, b.authType }
 
 // authenticate walks the configured logins and auth types, in order.
 func (b *Backend) authenticate() error {
+	errs.Register(b.password)
 	order := b.account.EWS.Auth
 	if len(order) == 0 {
 		order = defaultAuthOrder
@@ -70,17 +74,19 @@ func (b *Backend) authenticate() error {
 	lastErr := errs.Auth("no usable login candidate for %s", b.account.Email)
 	for _, login := range b.account.LoginCandidates() {
 		for _, authType := range order {
-			candidate := newTransport(b.account.EWS.URL, login, b.password, authType, b.account.EWS.TLSSkipVerify)
+			b.log.Debugf("ews auth: probing %s", authType)
+			candidate := newTransport(b.account.EWS.URL, login, b.password, authType, b.account.EWS.TLSSkipVerify, b.log)
 			// Open carries no deadline of its own; the per-call timeout still bounds the probe.
 			if err := candidate.probe(context.Background()); err != nil {
+				b.log.Debugf("ews auth: %s rejected: %T", authType, err)
 				lastErr = err
 				continue
 			}
 			b.transport, b.login, b.authType = candidate, login, authType
+			b.log.Infof("ews auth: %s accepted", authType)
 			return nil
 		}
 	}
-	errs.Register(b.password)
 	return lastErr
 }
 

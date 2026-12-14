@@ -34,6 +34,8 @@ func (b *Backend) Sync(ctx context.Context, folder string, marker mailbox.Marker
 	}
 	step := planSync(selected, marker, b.client.Caps().Has(imapv2.CapCondStore))
 	b.remember(folder, selected, step.full)
+	b.log.Debugf("imap sync %s: full=%t changed_since=%d since=%s",
+		folder, step.full, step.changedSince, step.since.Format(time.RFC3339))
 
 	numSet := step.uids
 	if numSet == nil {
@@ -49,6 +51,7 @@ func (b *Backend) Sync(ctx context.Context, folder string, marker mailbox.Marker
 	if err != nil {
 		return nil, err
 	}
+	b.log.Debugf("imap sync %s: %d message(s)", folder, len(messages))
 	return summaries(folder, messages), nil
 }
 

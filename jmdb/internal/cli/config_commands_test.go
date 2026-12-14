@@ -364,3 +364,13 @@ driver = "postgres"
 		t.Errorf("stderr = %q, want the manual unlock hint", stderr)
 	}
 }
+
+func TestAuthStatusRejectsMalformedCredentialWithoutFallback(t *testing.T) {
+	path := storeFile(t)
+	keyringStubs(t, true)
+	writeStore(t, path, "active = 'prod'\n[connections.prod]\nurl = '{{nope:private-value}}'\ndriver = 'postgres'\n")
+	stdout, stderr, code := run(t, "auth", "status")
+	if code != 3 || !strings.Contains(stderr, "connections.prod.url") || strings.Contains(stdout+stderr, "private-value") || strings.Contains(stdout, "selected") {
+		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+}

@@ -5,8 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -333,5 +337,83 @@ func assertStrings(t *testing.T, got, want []string) {
 		if got[i] != want[i] {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+	}
+}
+
+// vaultBody is a config with a [vault] table and one named backend.
+const vaultBody = `
+default_account = "work"
+
+[accounts.work]
+protocol = "imap"
+email = "user@example.com"
+
+[accounts.work.imap]
+host = "imap.example.com"
+
+[vault]
+address = "https://vault.example.com"
+namespace = "team"
+kv = 1
+timeout = "9s"
+
+[vault.backends.dev]
+address = "https://dev.example.com"
+`
+
+func TestVaultDecodesBackends(t *testing.T) {
+	cfg, err := Load(writeConfig(t, vaultBody))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	backends := cfg.Vault.Into(true)
+	if len(backends) != 2 {
+		t.Fatalf("backends = %d, want the default one and dev", len(backends))
+	}
+	def := backends[ref.DefaultBackend]
+	if def.Address != "https://vault.example.com" || def.Namespace != "team" || def.Version != 1 {
+		t.Errorf("default backend = %+v", def)
+	}
+	if def.Timeout != 9*time.Second {
+		t.Errorf("timeout = %v, want 9s", def.Timeout)
+	}
+	// A backend that names no engine version or timeout keeps the documented defaults.
+	dev := backends["dev"]
+	if dev.Version != 2 || dev.Timeout != ref.DefaultTimeout {
+		t.Errorf("dev backend = %+v, want KV v2 and the default timeout", dev)
+	}
+}
+
+func TestVaultRefusesAnUnknownEngineVersion(t *testing.T) {
+	body := strings.Replace(vaultBody, "kv = 1", "kv = 3", 1)
+	_, err := Load(writeConfig(t, body))
+	if err == nil {
+		t.Fatal("Load accepted kv = 3")
+	}
+	if errs.Code(err) != errs.CodeConfig {
+		t.Errorf("code = %d, want %d", errs.Code(err), errs.CodeConfig)
+	}
+}
+
+// FR-012: a project-local file may reference a backend but never declare one.
+func TestUntrustedConfigDeclaresNoVaultBackend(t *testing.T) {
+	cfg, err := Load(writeConfig(t, vaultBody))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if backends := cfg.Vault.Into(false); len(backends) != 0 {
+		t.Fatalf("an untrusted config declared %d vault backends", len(backends))
+	}
+}
+
+// An empty [vault] table must stay out of a rendered config, so a file a user
+// already has is never rewritten with a table they never wrote.
+func TestEmptyVaultStaysOutOfTheRenderedConfig(t *testing.T) {
+	body, err := toml.Marshal(Config{})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(body), "vault") {
+		t.Errorf("rendered config = %q, want no [vault] table", body)
 	}
 }

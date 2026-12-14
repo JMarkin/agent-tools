@@ -14,6 +14,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // TLS modes accepted by imap.tls.
@@ -26,6 +27,7 @@ const (
 // Backend is the read-only IMAP implementation of mailbox.Backend.
 type Backend struct {
 	client *imapclient.Client
+	log    liblog.Logger
 
 	// muConn serializes commands: one session, one folder under EXAMINE at a time.
 	muConn sync.Mutex
@@ -38,7 +40,7 @@ type Backend struct {
 
 // Open authenticates against the account's IMAP endpoint and returns a
 // read-only backend.
-func Open(cfg *config.Account, password string) (mailbox.Backend, error) {
+func Open(cfg *config.Account, password string, log liblog.Logger) (mailbox.Backend, error) {
 	if cfg == nil || cfg.IMAP == nil {
 		return nil, errs.Config("account has no imap section")
 	}
@@ -55,16 +57,18 @@ func Open(cfg *config.Account, password string) (mailbox.Backend, error) {
 	// Register first so scrubbing masks the secret in every later report.
 	errs.Register(password)
 
-	client, err := dial(settings)
+	client, err := dial(settings, log)
 	if err != nil {
 		return nil, err
 	}
+	log.Debugf("imap login %s@%s", settings.Username, settings.Host)
 	if err := client.Login(settings.Username, password).Wait(); err != nil {
 		_ = client.Close()
 		return nil, loginErr(settings, err)
 	}
 	return &Backend{
 		client:   client,
+		log:      log,
 		fullSync: make(map[string]bool),
 		markers:  make(map[string]mailbox.Marker),
 	}, nil
@@ -78,8 +82,9 @@ func (b *Backend) Close() error {
 }
 
 // dial opens the socket with the account's TLS mode; no default endpoint.
-func dial(settings *config.IMAP) (*imapclient.Client, error) {
+func dial(settings *config.IMAP, log liblog.Logger) (*imapclient.Client, error) {
 	addr := net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port))
+	log.Debugf("imap dial %s (%s, skip_tls_verify=%t)", addr, settings.TLS, settings.TLSSkipVerify)
 	options := &imapclient.Options{TLSConfig: &tls.Config{
 		ServerName: settings.Host,
 		MinVersion: tls.VersionTLS12,

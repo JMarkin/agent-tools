@@ -242,9 +242,9 @@ or nothing and re-serialises the file, so comments and order are lost; `config e
 them. jget has no required field, so it has no `config init` and no setup prompt.
 
 `auth status` lists `rbw`, `security`, `env` and `file` per credential with `selected`,
-`unavailable`, `locked`, `not applicable (untrusted config)` or `not tried`. A token reaches a
-run from the environment and the file only: the keyring rows name where one could live, and a
-locked vault is reported, never unlocked.
+`unavailable`, `locked`, `not applicable (untrusted config)` or `not tried`. Without an
+selected reference, code-host token lookup uses only environment and file; status does
+not probe automatic keyring sources. An explicit `{{keyring:SERVICE/ACCOUNT}}` reads keyring. A locked store is never unlocked.
 
 ## Exit codes
 
@@ -253,6 +253,7 @@ locked vault is reported, never unlocked.
 | 0 | success |
 | 1 | generic failure, or a failed task in a batch |
 | 2 | usage error |
+| 3 | config: unreadable config, malformed or untrusted reference, missing source/backend/token, Vault 404 or missing/empty field |
 | 4 | a repository, ref or path is absent on any code host, or invisible to this credential (a 404 on a private repository is not a permission error) |
 | 5 | a credential was rejected, on any code host |
 | 6 | the quota is exhausted; the message names the reset time the host reported |
@@ -260,6 +261,82 @@ locked vault is reported, never unlocked.
 | 9 | blocked: SSRF guard, challenge, or guard refusal |
 | 10 | unreadable: below the quality threshold, unsupported type |
 | 11 | cache miss under `--offline` |
+| 13 | upstream: Vault network/timeout, 401/403, redirect, sealed server or 5xx |
+
+### References in the config
+
+`code_hosts[].token` and `instances[].token` may hold references.
+Code-host environment overrides keep existing precedence over file tokens, including
+references and legacy `github.token`. For each eligible trusted same-kind/origin peer,
+try named, kind, then vendor variables; preserve peer order, ambiguity and vendor-host
+restrictions. `auth status` reports the exact winning variable without its value.
+A losing token is not parsed, even if malformed. With no env winner, check only the
+winning file token; a selected reference has no fallback. Unrelated URL lookups stay lazy.
+Explicit selected references can read keyring; ordinary code-host token lookup does not.
+
+Use `{{env:NAME}}`, `{{keyring:SERVICE/ACCOUNT}}`, `{{vault:MOUNT/PATH#FIELD}}`,
+or `{{vault.dev:MOUNT/PATH#FIELD}}`. Keyring splits at the first `/`;
+the account may contain `/`. A reference must fill the whole value.
+Expansion runs once, never recursively or inside a longer string. Vault requires `#FIELD`.
+A leading `{{{` escapes one opening brace: `{{{env:NAME}}` becomes literal `{{env:NAME}}`.
+
+Only trusted config may resolve references: an explicit `--config` or tool config-path
+environment variable, or the user's XDG/home config. An automatically discovered project
+config gets no env, keyring or Vault secrets and cannot declare usable `[vault.*]` backends.
+
+jget also retains its owner/mode permission checks.
+
+```toml
+[vault]
+address = "https://vault.example.com"
+namespace = "team"
+kv = 2
+timeout = "5s"
+
+[vault.backends.dev]
+address = "https://vault-dev.example.com"
+kv = 1
+timeout = "5s"
+```
+
+`vault:` selects `[vault]`; `vault.dev:` selects `[vault.backends.dev]`.
+Each backend has its own `address`, `namespace`, `kv`, `timeout` and `ca_file`.
+An address configures the backend; namespace defaults to empty, KV to 2, timeout to `5s`.
+Only KV 1 and 2 work. Vault reads never follow redirects.
+`ca_file = "/path/to/vault-ca.pem"` adds public PEM certificates to system roots for that
+backend, including named backends; it does not inherit from `[vault]`. Hostname checks stay on.
+On Unix require a current-owner regular non-symlink file with no group/other permissions
+(e.g. 0600/0400), at most 1 MiB. The literal path is cwd-relative, not config-relative;
+prefer an absolute path. Invalid/unreadable/unsafe files fail with Config 3, never fallback.
+Windows trusts explicit `ca_file` without owner/ACL checks; the operator must prevent replacement.
+Replacing this trust bundle can enable Vault token interception. Regular-file/PEM/TLS checks remain.
+Reports and commands without credential resolution never read the CA file.
+
+The shared Vault token chain is keyring (`rbw`, then macOS keychain, service `vault`,
+account `token`), then `VAULT_TOKEN`, then `vault.token`. Named backend token fields do
+not select a separate token. Supply the token through a secure environment or keyring;
+these examples store none. No Vault-token flag exists, and reference resolution never
+persists the token. `VAULT_ADDR` and `VAULT_NAMESPACE` are ignored.
+
+`config show` never resolves references: credential fields print `<masked>` even for
+references; non-secret fields retain the raw reference with origin `file`.
+`auth status` names the selected reference, or the winning env/file source under the
+code-host rule, and checks local availability only. A Vault `selected`
+state means the backend is configured, not reachable or authenticated. It makes no Vault
+request and does not check the Vault token. Diagnostics scrub resolved secrets and tokens.
+
+| Selected reference failure | Exit code |
+| --- | --- |
+| Malformed syntax, unknown backend, untrusted source | 3 |
+| Empty/unset env, absent or locked keyring entry, unavailable Vault token | 3 |
+| Vault 404, missing, empty or non-scalar field | 3 |
+| Vault network/timeout, 401/403, redirect, sealed server or 5xx | 13 |
+
+A failed selected reference stops the operation without falling back to another source.
+Forced `browser` returns credential errors before browser startup/rendering, not anonymous
+or session content. `--print-config` and doctor configuration mask default/named Vault
+tokens using an immutable snapshot. Vault failures disclose only safe backend URL origin
+plus backend/requested mount/path/reason; no address userinfo/base path/query/fragment.
 
 The code is 11 either way, but the two refusals read differently: `no usable stored version
 of <url>` when nothing is stored (or the entry is unusable for this identity), and `stored
@@ -275,3 +352,9 @@ the hint then names `--max-stale` / `JGET_MAX_STALE`.
 - Prefer `--max-tokens` over your own truncation: the tool marks truncation and
   counts the cost.
 - Prefer `--focus` over grepping the markdown yourself.
+
+## Operation logs
+
+`-v` / `--verbose` enables info, `-vv` debug and `-vvv` trace. Default: warn/error.
+Events use stderr as `jget: <level>: <message>`; stdout and exit codes stay unchanged.
+Logs carry metadata, never credentials, response/message bodies or SQL text.

@@ -9,8 +9,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 const (
@@ -47,6 +50,7 @@ type ClickHouseDriver struct {
 	db       *sql.DB
 	database string
 	readOnly bool
+	log      liblog.Logger
 }
 
 func (d *ClickHouseDriver) Name() string { return "clickhouse" }
@@ -151,6 +155,8 @@ func (d *ClickHouseDriver) limitPool(maxConns int) { capPool(d.db, maxConns) }
 
 func (d *ClickHouseDriver) setReadOnly(readOnly bool) { d.readOnly = readOnly }
 
+func (d *ClickHouseDriver) setLogger(l liblog.Logger) { d.log = l }
+
 func (d *ClickHouseDriver) Tables() ([]string, error) {
 	handle, err := d.conn()
 	if err != nil {
@@ -247,7 +253,9 @@ func (d *ClickHouseDriver) Query(query string) (columns []string, rows [][]any, 
 	if err != nil {
 		return nil, nil, err
 	}
+	start := time.Now()
 	columns, types, rows, err := queryRowsWithTypes(handle, query)
+	logStmt(d.log, "query", query, len(rows), start, err)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -306,14 +314,18 @@ func (d *ClickHouseDriver) Exec(query string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	start := time.Now()
 	result, err := handle.Exec(query)
 	if err != nil {
+		logStmt(d.log, "exec", query, 0, start, err)
 		return 0, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
+		logStmt(d.log, "exec", query, 0, start, err)
 		return 0, err
 	}
+	logStmt(d.log, "exec", query, int(affected), start, nil)
 	return max(affected, 0), nil
 }
 

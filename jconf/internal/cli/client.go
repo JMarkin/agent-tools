@@ -6,6 +6,8 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/confluence"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
 
 // loadTarget resolves the config and picks the target. A missing file is a
@@ -30,6 +32,7 @@ func locateFor(cmd *cobra.Command) (config.Location, error) {
 // pickTarget loads the config, picks the target and resolves its token from the
 // sources its location allows.
 func pickTarget(cmd *cobra.Command, loc config.Location) (*config.Target, error) {
+	loggerOf(cmd).Debugf("config: %s", loc.Path)
 	cfg, err := config.Load(loc.Path)
 	if err != nil {
 		return nil, err
@@ -39,9 +42,20 @@ func pickTarget(cmd *cobra.Command, loc config.Location) (*config.Target, error)
 	if err != nil {
 		return nil, err
 	}
+	log := loggerOf(cmd)
+	log.Infof("credential resolution started")
+	log.Debugf("credential policy: trusted=%t explicit=%t", loc.Trusted, opts.token != "")
+	if opts.token == "" {
+		if source, err := ref.SourceOf(target.Token); err == nil {
+			log.Debugf("credential reference source=%s", source)
+		}
+	}
 	if err := target.ResolveToken(opts.token, loc.Trusted); err != nil {
+		log.Infof("credential resolution failed")
 		return nil, err
 	}
+	log.Infof("credential resolution succeeded")
+	loggerOf(cmd).Infof("target %s (%s)", target.Name, liblog.URLTarget(target.URL))
 	return target, nil
 }
 
@@ -61,5 +75,6 @@ func newClientDry(cmd *cobra.Command, dry bool) (*confluence.Client, error) {
 		Timeout:   opts.timeout, // 0 unless the user set --timeout, so the target wins
 		DryRun:    dry,
 		UserAgent: "jconf/" + version,
+		Log:       loggerOf(cmd),
 	})
 }

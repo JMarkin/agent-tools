@@ -54,20 +54,25 @@ func Keychain(service, account string) (string, error) {
 }
 
 // Resolve returns the first non-empty source: the keyring, the environment, then
-// the value from the config file. A caller that must not attach env or keyring
-// secrets to a discovered config passes an empty envName and service.
-func Resolve(envName, service, account, fromConfig string, keyring Lookup) string {
+// the value from the config file. The error is the keyring's own failure --
+// ErrLocked when a vault is locked -- so the caller can name the manual unlock
+// when nothing answered. A caller that must not attach env or keyring secrets to
+// a discovered config passes an empty envName and service.
+func Resolve(envName, service, account, fromConfig string, keyring Lookup) (string, error) {
+	var keyringErr error
 	if keyring != nil && service != "" && account != "" {
-		if value, err := keyring(service, account); err == nil && value != "" {
-			return value
+		value, err := keyring(service, account)
+		keyringErr = err
+		if value != "" {
+			return value, nil
 		}
 	}
 	if envName != "" {
 		if value := os.Getenv(envName); value != "" {
-			return value
+			return value, nil
 		}
 	}
-	return fromConfig
+	return fromConfig, keyringErr
 }
 
 // WithPassword puts password into a URL that carries none, so a secret can stay

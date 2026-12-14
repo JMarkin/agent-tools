@@ -9,6 +9,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/dberr"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 func newConnectCmd() *cobra.Command {
@@ -26,7 +27,7 @@ func newConnectCmd() *cobra.Command {
 			}
 			// A plain re-connect keeps the stored protection; --readonly=false clears it.
 			if !cmd.Flags().Changed("readonly") {
-				conn, ok, err := store.Lookup(alias)
+				conn, ok, err := lookupCredential(loggerOf(cmd), alias)
 				if err != nil {
 					return err
 				}
@@ -34,7 +35,7 @@ func newConnectCmd() *cobra.Command {
 			}
 			// The probe opens under the policy it is about to save, so an unusable
 			// read-only URL (a SQLite file that does not exist) fails here, not later.
-			d, err := driver.Open(url, driver.Options{ReadOnly: readOnly})
+			d, err := driver.Open(url, driver.Options{ReadOnly: readOnly, Log: loggerOf(cmd)})
 			if err != nil {
 				return dberr.Conn(err)
 			}
@@ -45,6 +46,7 @@ func newConnectCmd() *cobra.Command {
 			if err := store.SaveReadOnly(alias, url, name, readOnly); err != nil {
 				return err
 			}
+			loggerOf(cmd).Debugf("saved connection %s (%s)", alias, liblog.URLTarget(url))
 			return emit(cmd, "connected:"+alias)
 		},
 	}

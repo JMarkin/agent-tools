@@ -25,6 +25,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/guard"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
@@ -87,6 +88,7 @@ type Fetcher struct {
 	// FamilyMap overrides the built-in GitHub host map; nil uses it. A fixture
 	// server plays a code host through it until it declares an entry instead.
 	FamilyMap func(host string) GitHubFamily
+	Log       liblog.Logger
 }
 
 // Fetch performs one request, answers from the archive when it may, and stores
@@ -100,6 +102,7 @@ func (f *Fetcher) Fetch(ctx context.Context, o Options) (Result, error) {
 		return Result{}, err
 	}
 	if plan != nil {
+		f.Log.Infof("cache plan %s for %s", plan.action, liblog.URLTarget(o.URL))
 		switch plan.action {
 		case archive.ServeFresh:
 			return f.serveStored(plan, plan.stored, cacheState(o, output.CacheFresh), o)
@@ -177,6 +180,7 @@ func (f *Fetcher) codehost(ctx context.Context, target *url.URL, o Options, star
 	if !ok {
 		return Result{}, "", nil, false, nil
 	}
+	f.Log.Debugf("code host %s claims %s", entry.Kind, liblog.URLTarget(o.URL))
 	get := f.codeHostGet(h, entry)
 	rev, err := h.Resolve(ctx, entry, link, get)
 	if err != nil {
@@ -283,6 +287,7 @@ func scanBody(doc content.Document, body []byte, o Options) (guard.Result, error
 
 // store decides whether the fresh result is written and what is served.
 func (f *Fetcher) store(plan *cachePlan, res Result, mode string, resp *client.Response, o Options) (Result, error) {
+	f.Log.Debugf("store %s mode=%s no_raw=%t", liblog.URLTarget(o.URL), mode, o.NoRaw)
 	state := cacheState(o, output.CacheMiss)
 	if plan == nil {
 		res.Envelope.Cache = state
@@ -493,6 +498,7 @@ func (f *Fetcher) extractHTML(ctx context.Context, resp *client.Response, o Opti
 	}
 	verdict := quality.Classify(quality.Input{Status: resp.Status, Document: doc, HTML: resp.Body})
 	doc.Classification = verdict.Class
+	f.Log.Debugf("extract %s: class=%s", liblog.URLTarget(o.URL), verdict.Class)
 	if !content.Rejected(verdict.Class) {
 		return doc, output.ModeStatic, nil
 	}
@@ -507,6 +513,7 @@ func (f *Fetcher) extractHTML(ctx context.Context, resp *client.Response, o Opti
 		return content.Document{}, "", errs.New(errs.Unreadable, "the page is %s and rendering is unavailable", verdict.Class).
 			WithHint("drop --no-browser, or pass --browser-path or --cdp-url")
 	}
+	f.Log.Infof("browser escalation for %s (class=%s)", liblog.URLTarget(o.URL), verdict.Class)
 	return f.browserEscalation(ctx, resp, o, doc)
 }
 
@@ -519,6 +526,7 @@ func (f *Fetcher) browserEscalation(ctx context.Context, resp *client.Response, 
 	}
 	rendered, err := f.Browser.Render(ctx, o.URL, cookies)
 	if err != nil {
+		f.Log.Debugf("browser render for %s failed: %T", liblog.URLTarget(o.URL), err)
 		doc.Warnings = append(doc.Warnings, "browser render failed: "+err.Error())
 		return doc, output.ModeStatic, nil
 	}
@@ -537,6 +545,7 @@ func (f *Fetcher) browserEscalation(ctx context.Context, resp *client.Response, 
 		doc.Warnings = append(doc.Warnings, "browser render did not improve classification")
 		return doc, output.ModeStatic, nil
 	}
+	f.Log.Infof("browser render for %s improved class to %s", liblog.URLTarget(o.URL), browserVerdict.Class)
 	browserDoc.Warnings = append(browserDoc.Warnings, doc.Warnings...)
 	return browserDoc, output.ModeBrowser, nil
 }

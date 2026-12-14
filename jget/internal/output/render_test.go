@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 )
 
 func sample() Envelope {
@@ -224,5 +226,20 @@ func TestGuardReportEmpty(t *testing.T) {
 	}
 	if (GuardReport{Ingest: []Finding{{}}}).Empty() {
 		t.Fatal("report with a finding should not be empty")
+	}
+}
+
+// TestNoticeScrubsARegisteredSecret covers FR-014: a resolved credential never
+// reaches the diagnostic stream, which no budget limits.
+func TestNoticeScrubsARegisteredSecret(t *testing.T) {
+	t.Parallel()
+	liberrs.ResetSecrets()
+	t.Cleanup(liberrs.ResetSecrets)
+	liberrs.Register("ghp_supersecretvalue")
+
+	var buf bytes.Buffer
+	NewDiagnostics(&buf, "never", false).Notice("warn", "login failed with ghp_supersecretvalue")
+	if strings.Contains(buf.String(), "ghp_supersecretvalue") {
+		t.Fatalf("notice = %q, the secret survived", buf.String())
 	}
 }

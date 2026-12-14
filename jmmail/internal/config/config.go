@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
 
 // EnvPath overrides the config file location.
@@ -44,7 +46,46 @@ const (
 type Config struct {
 	DefaultAccount string              `toml:"default_account"`
 	Accounts       map[string]*Account `toml:"accounts"`
+	Vault          VaultConfig         `toml:"vault,omitempty"`
 }
+
+// VaultConfig is the [vault] table: where a {{vault:...}} reference reads. The
+// token is a credential like any other, so the chain answers it and no flag does.
+type VaultConfig struct {
+	Address   string                  `toml:"address,omitempty"`
+	Namespace string                  `toml:"namespace,omitempty"`
+	CAFile    string                  `toml:"ca_file,omitempty"`
+	KV        int                     `toml:"kv,omitempty"`
+	Timeout   Duration                `toml:"timeout,omitempty"`
+	Token     string                  `toml:"token,omitempty"`
+	Backends  map[string]VaultBackend `toml:"backends,omitempty"`
+}
+
+// VaultBackend is one named [vault.backends.<name>] table. It carries no token:
+// the tool resolves one vault token through the credential chain.
+type VaultBackend struct {
+	Address   string   `toml:"address,omitempty"`
+	Namespace string   `toml:"namespace,omitempty"`
+	CAFile    string   `toml:"ca_file,omitempty"`
+	KV        int      `toml:"kv,omitempty"`
+	Timeout   Duration `toml:"timeout,omitempty"`
+}
+
+// Duration is a time.Duration that reads from a TOML string such as "30s".
+type Duration struct{ time.Duration }
+
+// UnmarshalText parses a duration string.
+func (d *Duration) UnmarshalText(b []byte) error {
+	value, err := time.ParseDuration(string(b))
+	if err != nil {
+		return errs.Config("bad duration %q", string(b))
+	}
+	d.Duration = value
+	return nil
+}
+
+// MarshalText renders the duration in its Go syntax.
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 // Account is one mailbox; Protocol selects which backend section is used.
 type Account struct {
@@ -111,6 +152,9 @@ func Load(path string) (*Config, error) {
 	}
 	if len(cfg.Accounts) == 0 {
 		return nil, errs.Config("%s has no [accounts.*] sections", path)
+	}
+	if err := cfg.Vault.validate(); err != nil {
+		return nil, err
 	}
 	for name, account := range cfg.Accounts {
 		account.Name = name
@@ -244,4 +288,63 @@ func (a *Account) LoginCandidates() []string {
 		candidates = append(candidates, a.EWS.Domain+`\`+local)
 	}
 	return candidates
+}
+
+// Into turns the [vault] tables into the backends a reference may name. Only a
+// trusted file declares one, so an untrusted config resolves no reference.
+func (v VaultConfig) Into(trusted bool) map[string]ref.Backend {
+	if !trusted {
+		return nil
+	}
+	backends := map[string]ref.Backend{}
+	if v.Address != "" {
+		backends[ref.DefaultBackend] = ref.Backend{Name: ref.DefaultBackend, Address: v.Address,
+			Namespace: v.Namespace, CAFile: v.CAFile, Version: versionOf(v.KV), Timeout: v.Timeout.or(ref.DefaultTimeout)}
+	}
+	for name, declared := range v.Backends {
+		if declared.Address == "" {
+			continue
+		}
+		backends[name] = ref.Backend{Name: name, Address: declared.Address,
+			Namespace: declared.Namespace, CAFile: declared.CAFile, Version: versionOf(declared.KV),
+			Timeout: declared.Timeout.or(ref.DefaultTimeout)}
+	}
+	return backends
+}
+
+// validate refuses an engine version the reader cannot honor.
+func (v VaultConfig) validate() error {
+	if err := validateKV("vault", v.KV); err != nil {
+		return err
+	}
+	for name, backend := range v.Backends {
+		if err := validateKV("vault.backends."+name, backend.KV); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateKV(key string, kv int) error {
+	switch kv {
+	case 0, 1, 2:
+		return nil
+	}
+	return errs.Config("%s.kv must be 1 or 2, got %d", key, kv)
+}
+
+// versionOf defaults an absent kv: lib/ref reads the v1 path for any version
+// other than 2, so an empty kv has to become 2 here.
+func versionOf(kv int) int {
+	if kv == 0 {
+		return 2
+	}
+	return kv
+}
+
+func (d Duration) or(fallback time.Duration) time.Duration {
+	if d.Duration <= 0 {
+		return fallback
+	}
+	return d.Duration
 }

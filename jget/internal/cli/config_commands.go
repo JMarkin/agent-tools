@@ -14,6 +14,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/session"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -63,11 +64,33 @@ func (a *app) configAdapter(root *cobra.Command) configcmd.Adapter {
 // live: shortcut, revisit when a run reads a keyring.
 const keyringService = "jget"
 
-// credentialInventory lists every credential a run may read. jget answers
-// anonymously until one of them answers, so not one is required. The location is
-// irrelevant: jget reads the environment whatever file it found.
-func (a *app) credentialInventory(libconfig.Location) ([]secret.Credential, error) {
-	creds := a.tokenCredentials()
+// credentialInventory reports the selected document, preserving its source trust.
+func (a *app) credentialInventory(loc libconfig.Location) ([]secret.Credential, error) {
+	doc, err := libconfig.ReadDocument(loc.Path)
+	if err != nil {
+		return nil, err
+	}
+	body, err := toml.Marshal(doc)
+	if err != nil {
+		return nil, errs.Wrap(errs.Config, err, "read credential inventory")
+	}
+	var cfg Config
+	if err := toml.Unmarshal(body, &cfg); err != nil {
+		return nil, errs.Wrap(errs.Config, err, "read credential inventory")
+	}
+	creds, err := a.codeHostCredentials(cfg, loc)
+	if err != nil {
+		return nil, err
+	}
+	for i, instance := range cfg.Confluence.Instances {
+		key := "confluence.instances[" + strconv.Itoa(i) + "].token"
+		credential := tokenCredential(key, "", baseHost(instance.URL), key, instance.Token)
+		credential.Trusted = loc.Trusted
+		creds = append(creds, credential)
+	}
+	if err := validateCredentialReferences(creds); err != nil {
+		return nil, err
+	}
 	sessions, err := session.New(a.cfg.StateDir).List()
 	if err != nil {
 		return nil, err
@@ -76,6 +99,19 @@ func (a *app) credentialInventory(libconfig.Location) ([]secret.Credential, erro
 		creds = append(creds, sessionCredentials(name)...)
 	}
 	return creds, nil
+}
+
+func validateCredentialReferences(creds []secret.Credential) error {
+	for i := range creds {
+		if creds[i].Preselected != nil {
+			continue
+		}
+		if err := ref.Validate(creds[i].ConfigKey, creds[i].ConfigValue); err != nil {
+			return errs.New(errs.Config, "%s: invalid credential reference", creds[i].ConfigKey)
+		}
+		creds[i].Ref, _ = ref.Reference(creds[i].ConfigValue)
+	}
+	return nil
 }
 
 // tokenCredentials lists the token of every declaration: the [github] section
@@ -105,7 +141,6 @@ func tokenCredential(name, envName, account, key, value string) secret.Credentia
 		Account:     account,
 		ConfigKey:   key,
 		ConfigValue: value,
-		Trusted:     true,
 	}
 }
 

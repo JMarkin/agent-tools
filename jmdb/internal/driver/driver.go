@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
+
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // ColumnInfo describes one table column; FK is "users.id"-shaped and empty when absent.
@@ -95,10 +98,11 @@ func Detect(url string) string {
 }
 
 // Options carries the per-invocation settings Open applies before the connection
-// opens: the read-only policy and the pool cap.
+// opens: the read-only policy, the pool cap and the logger that records queries.
 type Options struct {
 	ReadOnly bool
 	MaxConns int
+	Log      liblog.Logger
 }
 
 // explicitScheme reports a scheme:// prefix; a one-letter scheme is a Windows drive letter.
@@ -127,6 +131,11 @@ type policySetter interface {
 	setReadOnly(readOnly bool)
 }
 
+// loggerSetter is the per-driver hook Open uses to pass the invocation's logger.
+type loggerSetter interface {
+	setLogger(liblog.Logger)
+}
+
 // Open connects a driver for url. opt.ReadOnly is set before Connect; opt.MaxConns >= 1
 // caps this instance's pool at that many open and idle connections, a lower value keeps
 // the database/sql defaults. SQLite always ends at one connection once capped.
@@ -143,7 +152,13 @@ func Open(url string, opt Options) (Driver, error) {
 	if policy, ok := d.(policySetter); ok {
 		policy.setReadOnly(opt.ReadOnly)
 	}
+	if setter, ok := d.(loggerSetter); ok {
+		setter.setLogger(opt.Log)
+	}
+	opt.Log.Infof("connect %s %s read-only=%t", name, liblog.URLTarget(url), opt.ReadOnly)
+	start := time.Now()
 	if err := d.Connect(url); err != nil {
+		opt.Log.Debugf("connect %s failed in %s: %T", name, took(start), err)
 		return nil, err
 	}
 	if opt.MaxConns >= 1 {
@@ -154,5 +169,6 @@ func Open(url string, opt Options) (Driver, error) {
 		}
 		limiter.limitPool(opt.MaxConns)
 	}
+	opt.Log.Debugf("connected %s in %s (max_conns=%d)", name, took(start), opt.MaxConns)
 	return d, nil
 }

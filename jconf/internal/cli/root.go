@@ -14,6 +14,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // version is stamped by the nix build; a plain go build reports dev.
@@ -55,6 +56,7 @@ type options struct {
 	target   string
 	token    string
 	timeout  time.Duration
+	verbose  int
 }
 
 func newRoot(stdout io.Writer) *cobra.Command {
@@ -90,6 +92,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	flags.String("target", "", "target name from the config; default: its default")
 	flags.String("token", "", "access token, at least 3 characters; wins over the keyring, the environment and the config")
 	flags.Duration("timeout", 0, "per-request HTTP timeout (default: the target's timeout)")
+	liblog.BindFlag(flags)
 	cobrahelp.CompleteFlag(root, "target", completeTargets)
 	root.AddCommand(newPageCmd(), newCommentCmd(), newAttachmentCmd(), newLabelCmd(), newSearchCmd())
 	configcmd.Add(root, newConfigAdapter(root))
@@ -108,11 +111,18 @@ func optionsOf(cmd *cobra.Command) options {
 	}
 	target, _ := flags.GetString("target")
 	token, _ := flags.GetString("token")
-	out := options{format: format, maxBytes: maxBytes, config: path, target: target, token: token}
+	verbose, _ := flags.GetCount("verbose")
+	out := options{format: format, maxBytes: maxBytes, config: path, target: target, token: token, verbose: verbose}
 	if flags.Changed("timeout") {
 		out.timeout, _ = flags.GetDuration("timeout")
 	}
 	return out
+}
+
+// loggerOf builds this invocation's logger from the root's -v count and stderr.
+func loggerOf(cmd *cobra.Command) liblog.Logger {
+	opts := optionsOf(cmd)
+	return liblog.FromCount(cmd.ErrOrStderr(), "jconf", opts.verbose)
 }
 
 // usageArgs turns cobra's argument-count errors into usage errors, code 2.

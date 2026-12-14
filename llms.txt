@@ -29,12 +29,13 @@ A release holds exactly 20 archives plus `checksums-sha256.txt`.
 Verify the version, the printed string equals the release tag:
 
 ```sh
-jmdb --version      # jmdb is the only tool that takes the flag
-jget version
-jmmail version
-jconf version
+jmdb --version       # every tool takes --version; -v means verbosity
+jget --version       # jget also accepts the `jget version` subcommand
+jmmail --version
+jconf --version
 ```
 
+`-v`, `-vv`, `-vvv` enable info, debug and trace logging to stderr, not version output.
 `dev` or `unstable` from an archive is a bug. Checksums:
 
 ```sh
@@ -78,8 +79,9 @@ only when a task matches, which is what keeps the context small.
 - Exit codes are stable and listed in `skills/<tool>/SKILL.md` and in `<tool> --help`.
 - Config resolution: `--config` flag, then the tool's env variable, then `./.<tool>/`,
   then `$XDG_CONFIG_HOME/<tool>/`, then `~/.config/<tool>/`.
-- Secrets come from the environment, never from argv; an explicit config path is trusted,
-  one discovered in the current directory is not.
+- Keep literal secrets out of argv. Environment, keyring and Vault references follow each
+  tool's README/installed skill; an explicit config path is trusted, a project-discovered
+  one is not. This index links the detailed contracts rather than duplicating them.
 
 | tool | env path | config file | secret |
 | --- | --- | --- | --- |
@@ -94,4 +96,4 @@ only when a task matches, which is what keeps the context small.
   `skills/jconf/SKILL.md` - flags, output formats and exit codes, the real contract.
 - `jmdb/README.md`, `jget/README.md`, `jmmail/README.md`, `jconf/README.md` - config and
   examples per tool.
-- `README.md` - flake outputs, Nix modules, repository layout.
+- `README.md` - what the repo is, the tool table, the dev shell and the layout.

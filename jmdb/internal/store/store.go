@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -127,6 +129,31 @@ type Info struct {
 type contents struct {
 	Connections map[string]Conn `toml:"connections"`
 	Active      *string         `toml:"active"`
+	// Vault names the secret store a reference may read. Decoding it here is free;
+	// only backends() validates it, so shell completion cannot fail on it.
+	Vault VaultConfig `toml:"vault,omitempty"`
+}
+
+// VaultConfig is the [vault] table. It holds an address and never a token: the
+// token arrives through the credential chain like any other.
+type VaultConfig struct {
+	Address   string                  `toml:"address,omitempty"`
+	Namespace string                  `toml:"namespace,omitempty"`
+	CAFile    string                  `toml:"ca_file,omitempty"`
+	KV        int                     `toml:"kv,omitempty"`
+	Timeout   string                  `toml:"timeout,omitempty"`
+	Token     string                  `toml:"token,omitempty"`
+	Backends  map[string]VaultBackend `toml:"backends,omitempty"`
+}
+
+// VaultBackend is one named [vault.backends.<name>] table.
+type VaultBackend struct {
+	Address   string `toml:"address,omitempty"`
+	Namespace string `toml:"namespace,omitempty"`
+	CAFile    string `toml:"ca_file,omitempty"`
+	KV        int    `toml:"kv,omitempty"`
+	Timeout   string `toml:"timeout,omitempty"`
+	Token     string `toml:"token,omitempty"`
 }
 
 // Save stores a connection and makes it active.
@@ -176,7 +203,10 @@ func Active() (Info, bool, error) {
 	if !ok {
 		return Info{}, false, nil
 	}
-	info.URL, info.KeyringLocked = withPassword(info.Alias, info.URL, location.Trusted)
+	info.URL, info.KeyringLocked, err = withPassword(info.Alias, info.URL, data, location.Trusted)
+	if err != nil {
+		return Info{}, false, err
+	}
 	info.ConfigPath = location.Path
 	return info, true, nil
 }
@@ -196,7 +226,10 @@ func Lookup(alias string) (Conn, bool, error) {
 	if !ok {
 		return Conn{}, false, nil
 	}
-	conn.URL, _ = withPassword(alias, conn.URL, location.Trusted)
+	conn.URL, _, err = withPassword(alias, conn.URL, data, location.Trusted)
+	if err != nil {
+		return Conn{}, false, err
+	}
 	return conn, true, nil
 }
 
@@ -222,27 +255,31 @@ func (c *contents) pick(alias *string) (Info, bool) {
 	return Info{Alias: *alias, URL: conn.URL, Driver: conn.Driver, ReadOnly: conn.ReadOnly}, true
 }
 
-// withPassword attaches the password resolved from the keyring or the
-// environment. A URL that carries its own password is the explicit source and
-// wins. The second result reports a locked vault, which the caller names instead
-// of unlocking it.
-func withPassword(alias, rawURL string, trusted bool) (string, bool) {
+// withPassword expands a source reference in the URL, then attaches the password
+// resolved from the keyring or the environment. A URL that carries its own
+// password is the explicit source and wins. The second result reports a locked
+// vault, which the caller names instead of unlocking it.
+func withPassword(alias, rawURL string, data *contents, trusted bool) (resolved string, locked bool, err error) {
+	key := "connections." + alias + ".url"
+	expanded, err := ref.Expand(key, rawURL, ref.Options{
+		Trusted: trusted, Keyring: keychain, Vaults: data.Vault.into(), Token: data.Vault.token,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	rawURL = expanded
 	if !trusted {
-		return rawURL, false
+		return rawURL, false, nil
 	}
 	user, ok := passwordUser(rawURL)
 	if !ok {
-		return rawURL, false
+		return rawURL, false, nil
 	}
-	value, err := keychain(KeychainService, alias)
-	password := value
+	password, resolveErr := secret.Resolve(PasswordEnv(alias), KeychainService, alias, "", keychain)
 	if password == "" {
-		password = os.Getenv(PasswordEnv(alias))
+		return rawURL, errors.Is(resolveErr, secret.ErrLocked), nil
 	}
-	if password == "" {
-		return rawURL, errors.Is(err, secret.ErrLocked)
-	}
-	return secret.WithPassword(withoutUser(rawURL), user, password), false
+	return secret.WithPassword(withoutUser(rawURL), user, password), false, nil
 }
 
 // URLCredential reports the password a saved URL carries itself, and whether the
@@ -355,4 +392,47 @@ func ensureIgnoreEntry(dir, glob string) (bool, error) {
 	}
 	// #nosec G703 -- the ignore file sits beside the store, whose directory we already own.
 	return false, os.WriteFile(path, append(raw, glob+"\n"...), 0o600)
+}
+
+// token resolves the vault token through the credential chain: the environment,
+// the keyring, then the file. A flag would persist it in shell history, so there
+// is none. VAULT_ADDR and VAULT_NAMESPACE stay unread: the address comes from
+// config only, so a stray variable cannot redirect a credential.
+func (v VaultConfig) token() (string, error) {
+	return secret.Resolve("VAULT_TOKEN", "vault", "token", v.Token, keychain)
+}
+
+// into turns the [vault] tables into the backends a reference may name. The
+// trust gate lives in ref.Expand, so an untrusted store resolves nothing here too.
+func (v VaultConfig) into() map[string]ref.Backend {
+	defaults := ref.Backend{Name: "default", Address: v.Address, Namespace: v.Namespace, CAFile: v.CAFile,
+		Version: v.KV, Timeout: durationOf(v.Timeout)}
+	if defaults.Address == "" {
+		defaults = ref.Backend{}
+	}
+	backends := map[string]ref.Backend{}
+	if defaults.Address != "" {
+		backends[ref.DefaultBackend] = defaults
+	}
+	for name, declared := range v.Backends {
+		backend := ref.Backend{Name: name, Address: declared.Address, Namespace: declared.Namespace, CAFile: declared.CAFile,
+			Version: declared.KV, Timeout: durationOf(declared.Timeout)}
+		if backend.Address == "" {
+			continue
+		}
+		backends[name] = backend
+	}
+	return backends
+}
+
+// durationOf parses one timeout, falling back to the package default.
+func durationOf(raw string) time.Duration {
+	if raw == "" {
+		return 0
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		return 0
+	}
+	return parsed
 }

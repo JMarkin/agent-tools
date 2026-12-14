@@ -14,6 +14,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // Version is set at build time with -ldflags.
@@ -60,6 +61,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	root.PersistentFlags().StringVar(&syncMode, "sync", syncAuto, "sync policy: auto|never|force")
 	root.PersistentFlags().StringVar(&configPath, "config", "",
 		"config file (default ./.jmmail/config.toml, XDG, ~/.config/jmmail)")
+	liblog.BindFlag(root.PersistentFlags())
 	cobrahelp.CompleteFlag(root, "account", completeAccounts)
 	cobrahelp.CompleteFlag(root, "sync", cobra.FixedCompletions(
 		[]string{syncAuto, syncNever, syncForce}, cobrahelp.NoFileComp))
@@ -79,6 +81,12 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		newSnapCmd(),
 	)
 	return root
+}
+
+// loggerOf builds this invocation's logger from the root's -v count and stderr.
+func loggerOf(cmd *cobra.Command) liblog.Logger {
+	n, _ := cmd.Root().PersistentFlags().GetCount("verbose")
+	return liblog.FromCount(cmd.ErrOrStderr(), "jmmail", n)
 }
 
 // report writes one line to stderr; a failing stderr has nowhere left to report.

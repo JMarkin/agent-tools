@@ -67,8 +67,13 @@ func TestReadFailureIsOneInfoLineWithVerbose(t *testing.T) {
 	if code != int(errs.OK) {
 		t.Fatalf("exit = %d, stderr = %s", code, errOut)
 	}
-	if want := "jget: info: Safari read failed (operation not permitted)\n"; errOut != want {
-		t.Fatalf("stderr = %q, want %q", errOut, want)
+	if want := "jget: info: Safari read failed (operation not permitted)\n"; strings.Count(errOut, want) != 1 {
+		t.Fatalf("stderr = %q, want exactly one %q", errOut, want)
+	}
+	for _, want := range []string{"jget: info: fetch ", "jget: info: credential resolution started\n", "jget: info: credential resolution succeeded\n"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr = %q, missing operation log %q", errOut, want)
+		}
 	}
 	if !strings.Contains(out, "# Garden tools") {
 		t.Fatalf("payload missing:\n%s", out)
@@ -79,12 +84,17 @@ func TestVerboseEnvMatchesTheFlag(t *testing.T) {
 	srv, _ := fixture(t, pageHTML, "text/html; charset=utf-8")
 	stubCookies(t, cookieSource(safariDenied))
 	t.Setenv("JGET_VERBOSE", "1")
-	code, _, errOut := runCLI(t, "fetch", srv.URL)
+	code, out, errOut := runCLI(t, "fetch", "--no-cache", srv.URL)
 	if code != int(errs.OK) {
 		t.Fatalf("exit = %d, stderr = %s", code, errOut)
 	}
-	if want := "jget: info: Safari read failed (operation not permitted)\n"; errOut != want {
-		t.Fatalf("stderr = %q, want %q", errOut, want)
+	t.Setenv("JGET_VERBOSE", "")
+	flagCode, flagOut, flagErr := runCLI(t, "fetch", "--no-cache", srv.URL, "--verbose")
+	if flagCode != code || flagOut != out || flagErr != errOut {
+		t.Fatalf("env and flag differ: exit %d/%d, stdout %q/%q, stderr %q/%q", code, flagCode, out, flagOut, errOut, flagErr)
+	}
+	if want := "jget: info: Safari read failed (operation not permitted)\n"; strings.Count(errOut, want) != 1 {
+		t.Fatalf("stderr = %q, want exactly one %q", errOut, want)
 	}
 }
 

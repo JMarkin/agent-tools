@@ -13,7 +13,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/dberr"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/driver"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/format"
-	"git.jmarkin.ru/jmarkin/agent-tools/jmdb/internal/store"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 func newProfileCmd() *cobra.Command {
@@ -343,12 +343,12 @@ func newDiffCmd() *cobra.Command {
 			if toAlias == "" {
 				return dberr.Usage(`required flag(s) "to" not set`)
 			}
-			from, err := openSaved(fromAlias)
+			from, err := openSaved(loggerOf(cmd), fromAlias)
 			if err != nil {
 				return err
 			}
 			defer func() { err = closeInto(err, from) }()
-			to, err := openSaved(toAlias)
+			to, err := openSaved(loggerOf(cmd), toAlias)
 			if err != nil {
 				return err
 			}
@@ -364,15 +364,15 @@ func newDiffCmd() *cobra.Command {
 // openSaved opens one saved connection, reporting an unknown alias.
 // It takes an explicit alias, so it never bootstraps or falls back to the active one.
 // shortcut: errors here bypass readOnlyRefusal, fine while diff/erd only read metadata.
-func openSaved(alias string) (driver.Driver, error) {
-	conn, ok, err := store.Lookup(alias)
+func openSaved(l liblog.Logger, alias string) (driver.Driver, error) {
+	conn, ok, err := lookupCredential(l, alias)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, dberr.NotFound(fmt.Sprintf("connection '%s' not found", alias))
 	}
-	d, err := driver.Open(conn.URL, driver.Options{ReadOnly: conn.ReadOnly})
+	d, err := driver.Open(conn.URL, driver.Options{ReadOnly: conn.ReadOnly, Log: l})
 	if err != nil {
 		return nil, dberr.Conn(err)
 	}

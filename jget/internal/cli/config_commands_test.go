@@ -352,8 +352,11 @@ func TestCredentialsListEverySourceAsOptional(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedSession(t, home, "work", "example.com")
-
-	creds, err := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil).credentialInventory(libconfig.Location{})
+	loc, err := locate("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil).credentialInventory(loc)
 	if err != nil {
 		t.Fatalf("credentials: %v", err)
 	}
@@ -396,7 +399,11 @@ func TestCredentialsOfAnEmptyHomeAreEmpty(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GITLAB_TOKEN", "")
 
-	creds, err := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil).credentialInventory(libconfig.Location{})
+	loc, err := locate("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil).credentialInventory(loc)
 	if err != nil {
 		t.Fatalf("credentials: %v", err)
 	}
@@ -461,7 +468,6 @@ func TestAuthStatusNamesASelectedSourceWithoutItsValue(t *testing.T) {
 	for _, want := range []string{
 		"credential: github.token (optional)\n",
 		"  file: github.token - selected\n",
-		"  rbw: jget/github - unavailable\n",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
@@ -477,9 +483,8 @@ func TestAuthStatusNamesASelectedSourceWithoutItsValue(t *testing.T) {
 	}
 }
 
-// TestAuthStatusReportsALockedKeyring covers FR-020: a locked backend prints
-// locked, the file still answers, and nothing prompts or unlocks.
-func TestAuthStatusReportsALockedKeyring(t *testing.T) {
+// Literal code-host selection must not probe or report an automatic keyring.
+func TestAuthStatusLiteralDoesNotProbeLockedKeyring(t *testing.T) {
 	configHome(t)
 	keyringStubs(t, true)
 	t.Setenv("GITHUB_TOKEN", "")
@@ -491,13 +496,14 @@ func TestAuthStatusReportsALockedKeyring(t *testing.T) {
 		t.Fatalf("code = %d, want %d (%q)", code, errs.OK, stderr)
 	}
 	for _, want := range []string{
-		"  rbw: jget/github - locked\n",
-		"  security: jget/github - unavailable\n",
 		"  file: github.token - selected\n",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout = %q, want it to contain %q", stdout, want)
 		}
+	}
+	if strings.Contains(stdout, "  rbw:") || strings.Contains(stdout, "  security:") {
+		t.Error("literal code-host selection reported an automatic keyring")
 	}
 	if stderr != "" {
 		t.Errorf("stderr = %q, want no diagnostic when a source answers", stderr)
@@ -524,7 +530,6 @@ func TestAuthStatusExitsZeroForOptionalCredentials(t *testing.T) {
 	}
 	for _, want := range []string{
 		"credential: code_hosts[0].token (optional)\n",
-		"  env: JGET_GITLAB_TOKEN - unavailable\n",
 		"  file: code_hosts[0].token - unavailable\n",
 	} {
 		if !strings.Contains(stdout, want) {
@@ -533,5 +538,66 @@ func TestAuthStatusExitsZeroForOptionalCredentials(t *testing.T) {
 	}
 	if stderr != "" {
 		t.Errorf("stderr = %q, want an optional miss to stay silent", stderr)
+	}
+}
+
+func TestCredentialInventoryUsesSelectedDocumentTrust(t *testing.T) {
+	configHome(t)
+	clearGitHubEnv(t)
+	global := settingsPath(t)
+	if err := os.MkdirAll(filepath.Dir(global), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(global, []byte("[github]\ntoken = \"{{env:GLOBAL_FIXTURE_TOKEN}}\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := settingsFixture(t, ".", "[[code_hosts]]\nkind = \"gitlab\"\nurl = \"https://local.example.com\"\ntoken = \"{{keyring:fixture/local}}\"\n", 0o600)
+	a := newApp(&bytes.Buffer{}, &bytes.Buffer{}, nil)
+	for _, tc := range []struct {
+		path, reference string
+		trusted         bool
+	}{
+		{global, "{{env:GLOBAL_FIXTURE_TOKEN}}", true},
+		{local, "{{keyring:fixture/local}}", false},
+	} {
+		creds, err := a.credentialInventory(libconfig.Location{Path: tc.path, Trusted: tc.trusted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(creds) != 1 || creds[0].Ref != tc.reference || creds[0].Trusted != tc.trusted {
+			t.Fatalf("selected inventory mismatch for %s", tc.path)
+		}
+	}
+	keyringStubs(t, false)
+	code, out, diagnostic := jget(t, "auth", "status")
+	if code != 0 || !strings.Contains(out, "not applicable (untrusted config)") || strings.Contains(out, "GLOBAL_FIXTURE_TOKEN") {
+		t.Fatalf("code = %d, stdout = %s, stderr = %s", code, out, diagnostic)
+	}
+}
+
+func TestAuthRejectsMalformedReferenceWithoutKeyringFallback(t *testing.T) {
+	configHome(t)
+	clearGitHubEnv(t)
+	marker := filepath.Join(t.TempDir(), "lookups")
+	bin := t.TempDir()
+	t.Setenv("JGET_TEST_LOOKUP_MARKER", marker)
+	for _, name := range []string{"rbw", "security"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho called >> \"$JGET_TEST_LOOKUP_MARKER\"\nprintf synthetic-keyring-answer\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, section := range []string{"github", "code_hosts"} {
+		path := filepath.Join(t.TempDir(), "settings.toml")
+		if err := os.WriteFile(path, []byte(trustConfig(section, "", "{{nope:synthetic-malformed-secret}}")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, diagnostic := jget(t, "auth", "status", "--config", path)
+		if code != int(errs.Config) || !strings.Contains(diagnostic, ".token: invalid") || strings.Contains(out+diagnostic, "synthetic-malformed-secret") {
+			t.Fatalf("%s: code = %d, stdout = %s, stderr = %s", section, code, out, diagnostic)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("keyring fallback occurred: %v", err)
 	}
 }

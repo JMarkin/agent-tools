@@ -469,3 +469,16 @@ func TestAuthStatusIsRegistered(t *testing.T) {
 		t.Fatal("config show is missing")
 	}
 }
+
+func TestCredentialInventoryRejectsMalformedReference(t *testing.T) {
+	configHome(t)
+	path := mailConfig(t)
+	body := strings.ReplaceAll(mailFixture, mailPassword, "{{nope:private-value}}")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	creds, err := accountCredentials(libconfig.Location{Path: path, Trusted: true})
+	if err == nil || !strings.Contains(err.Error(), ".password") || strings.Contains(err.Error(), "private-value") || len(creds) != 0 {
+		t.Fatalf("credentials = %+v, err = %v", creds, err)
+	}
+}

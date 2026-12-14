@@ -32,6 +32,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 // browserFactory builds the browser renderer. Tests replace it; US7 wires the
@@ -90,6 +91,7 @@ func (a *app) doFetch(ctx context.Context, rawURL string, o *fetchOptions) error
 	if _, ok := localPath(rawURL); ok {
 		return a.doLocal(ctx, rawURL, o)
 	}
+	a.log.Infof("fetch %s", liblog.URLTarget(rawURL))
 	f, err := a.newFetcher()
 	if err != nil {
 		return err
@@ -108,6 +110,7 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 	if err != nil {
 		return fetch.Result{}, "", err
 	}
+	a.log.Debugf("credentials: source=%q cookies=%d headers=%d", source, len(cookies), len(header))
 	entry, err := a.codeHostEntryFor(rawURL)
 	if err != nil {
 		return fetch.Result{}, "", err
@@ -340,6 +343,7 @@ func (a *app) newFetcher() (*fetch.Fetcher, error) {
 	}
 	f := &fetch.Fetcher{
 		Client:  c,
+		Log:     a.log,
 		Archive: archive.New(a.cfg.ArchiveDir),
 		Sites: site.New(
 			site.X{}, site.Reddit{}, site.HackerNews{}, site.GitHub{}, site.Wikipedia{},
@@ -535,6 +539,7 @@ func (a *app) httpClient() (*client.Client, error) {
 		HTTP3:       a.cfg.HTTP3 && !a.cfg.NoImpersonate,
 		Profile:     &profile,
 		Guard:       guard,
+		Log:         a.log,
 	})
 	if err != nil {
 		return nil, errs.Wrap(errs.Failure, err, "build the http client")

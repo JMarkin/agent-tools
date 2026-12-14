@@ -5,13 +5,16 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # The shipped binary is cgo-free; tests must build the same way.
 export CGO_ENABLED = 0
 
-.PHONY: build test lint check cross tidy hash rename
+.PHONY: build test integration lint check cross tidy hash rename
 
 build:
 	$(GO) build -o $(BIN) ./cmd/jconf
 
 test:
 	$(GO) test ./... -count=1
+
+integration:
+	$(GO) test -tags=integration ./internal/cli -run '^TestVaultLive$$' -v -count=1
 
 lint:
 	@unformatted=$$(gofmt -l .); if [ -n "$$unformatted" ]; then echo "gofmt -w needed:"; echo "$$unformatted"; exit 1; fi

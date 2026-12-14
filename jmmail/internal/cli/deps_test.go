@@ -9,6 +9,7 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/secret"
 )
 
@@ -35,7 +36,7 @@ func TestUntrustedConfigGetsNoEnvOrKeychainSecret(t *testing.T) {
 	useKeychain(t)
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
 
-	if got, _ := accountPassword(imapAccount(), false); got != "" {
+	if got, _, _ := accountPassword(imapAccount(), config.VaultConfig{}, false); got != "" {
 		t.Fatalf("password = %q, want none from an untrusted config", got)
 	}
 }
@@ -46,7 +47,7 @@ func TestUntrustedConfigKeepsItsOwnPassword(t *testing.T) {
 	acc := imapAccount()
 	acc.Password = "file-secret"
 
-	if got, _ := accountPassword(acc, false); got != "file-secret" {
+	if got, _, _ := accountPassword(acc, config.VaultConfig{}, false); got != "file-secret" {
 		t.Fatalf("password = %q, want the file value", got)
 	}
 }
@@ -55,7 +56,7 @@ func TestTrustedConfigFallsBackToTheKeychain(t *testing.T) {
 	useKeychain(t)
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
 
-	if got, _ := accountPassword(imapAccount(), true); got != "keychain-secret" {
+	if got, _, _ := accountPassword(imapAccount(), config.VaultConfig{}, true); got != "keychain-secret" {
 		t.Fatalf("password = %q, want the keychain value", got)
 	}
 }
@@ -65,7 +66,7 @@ func TestTrustedConfigPrefersTheKeychain(t *testing.T) {
 	useKeychain(t)
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
 
-	if got, _ := accountPassword(imapAccount(), true); got != "keychain-secret" {
+	if got, _, _ := accountPassword(imapAccount(), config.VaultConfig{}, true); got != "keychain-secret" {
 		t.Fatalf("password = %q, want the keychain value", got)
 	}
 }
@@ -77,7 +78,7 @@ func TestTrustedConfigUsesTheEnvironmentWhenTheKeyringIsEmpty(t *testing.T) {
 	t.Cleanup(func() { keychainLookup = previous })
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "env-secret")
 
-	if got, _ := accountPassword(imapAccount(), true); got != "env-secret" {
+	if got, _, _ := accountPassword(imapAccount(), config.VaultConfig{}, true); got != "env-secret" {
 		t.Fatalf("password = %q, want the env value", got)
 	}
 }
@@ -89,7 +90,7 @@ func TestLockedKeyringNamesTheManualUnlock(t *testing.T) {
 	t.Cleanup(func() { keychainLookup = previous })
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
 
-	_, err := connectAccount(imapAccount(), true)
+	_, err := connectAccount(imapAccount(), config.VaultConfig{}, true, liblog.Logger{})
 	if errs.Code(err) != errs.CodeConfig {
 		t.Fatalf("code = %d, want %d (%v)", errs.Code(err), errs.CodeConfig, err)
 	}
@@ -103,7 +104,7 @@ func TestUnavailableKeyringKeepsThePlainDiagnostic(t *testing.T) {
 	t.Cleanup(func() { keychainLookup = previous })
 	t.Setenv("JMMMAIL_WORK_PASSWORD", "")
 
-	_, err := connectAccount(imapAccount(), true)
+	_, err := connectAccount(imapAccount(), config.VaultConfig{}, true, liblog.Logger{})
 	if errs.Code(err) != errs.CodeConfig {
 		t.Fatalf("code = %d, want %d (%v)", errs.Code(err), errs.CodeConfig, err)
 	}
@@ -140,4 +141,69 @@ func TestUntrustedConfigWithoutPasswordHintsTheFlag(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "xdg")); !os.IsNotExist(err) {
 		t.Errorf("a failed run must create nothing, xdg dir = %v", err)
 	}
+}
+
+// TestReferenceResolvesFromTheEnvironment covers FR-002: the config names the
+// source, so the command sees the value that source holds.
+func TestReferenceResolvesFromTheEnvironment(t *testing.T) {
+	previous := keychainLookup
+	keychainLookup = func(_, _ string) (string, error) { return "", errors.New("not found") }
+	t.Cleanup(func() { keychainLookup = previous })
+	t.Setenv("JMMMAIL_TEST_REF_PASSWORD", "from-env")
+	acc := imapAccount()
+	acc.Password = "{{env:JMMMAIL_TEST_REF_PASSWORD}}"
+
+	got, _, err := accountPassword(acc, config.VaultConfig{}, true)
+	if err != nil || got != "from-env" {
+		t.Fatalf("accountPassword = (%q, %v), want the referenced value", got, err)
+	}
+}
+
+// An explicit reference is what the config asks for, so it outranks the keychain
+// that would otherwise answer first.
+func TestReferenceWinsOverTheKeychain(t *testing.T) {
+	useKeychain(t)
+	t.Setenv("JMMMAIL_TEST_REF_PASSWORD", "from-env")
+	acc := imapAccount()
+	acc.Password = "{{env:JMMMAIL_TEST_REF_PASSWORD}}"
+
+	got, _, err := accountPassword(acc, config.VaultConfig{}, true)
+	if err != nil || got != "from-env" {
+		t.Fatalf("accountPassword = (%q, %v), want the reference, not the keychain", got, err)
+	}
+}
+
+// A reference that does not answer is a failure, never an empty password: the
+// command must not open a backend with no credential.
+func TestAnUnresolvableReferenceFailsLoudly(t *testing.T) {
+	useKeychain(t)
+	t.Setenv("JMMMAIL_TEST_ABSENT", "")
+	acc := imapAccount()
+	acc.Password = "{{env:JMMMAIL_TEST_ABSENT}}"
+
+	_, err := connectAccount(acc, config.VaultConfig{}, true, liblog.Logger{})
+	if err == nil {
+		t.Fatal("connectAccount opened a backend on a reference with no value")
+	}
+	if errs.Code(err) != errs.CodeConfig {
+		t.Errorf("code = %d, want %d (%v)", errs.Code(err), errs.CodeConfig, err)
+	}
+	requireContains(t, err.Error(), "JMMMAIL_TEST_ABSENT")
+}
+
+// FR-016: a config that arrived with a clone gets no keyring secret, and a
+// reference naming one is refused before any lookup.
+func TestUntrustedConfigRefusesAKeyringReference(t *testing.T) {
+	useKeychain(t)
+	acc := imapAccount()
+	acc.Password = "{{keyring:jmmail/work}}"
+
+	_, err := connectAccount(acc, config.VaultConfig{}, false, liblog.Logger{})
+	if err == nil {
+		t.Fatal("an untrusted config resolved a keyring reference")
+	}
+	if errs.Code(err) != errs.CodeConfig {
+		t.Errorf("code = %d, want %d (%v)", errs.Code(err), errs.CodeConfig, err)
+	}
+	requireContains(t, err.Error(), "working directory")
 }

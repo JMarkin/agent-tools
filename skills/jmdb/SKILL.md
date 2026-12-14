@@ -149,6 +149,69 @@ with `selected`, `unavailable`, `locked`, `not applicable (untrusted config)` or
 It exits 0 when no required credential is unanswered, and non-zero (the tool's config code)
 when one is. A locked `rbw` vault is reported, never unlocked.
 
+### References in the config
+
+`connections.<name>.url` may hold a reference to a complete connection URL.
+`JMDB_URL` remains a literal URL; it does not expand references.
+
+Use `{{env:NAME}}`, `{{keyring:SERVICE/ACCOUNT}}`, `{{vault:MOUNT/PATH#FIELD}}`,
+or `{{vault.dev:MOUNT/PATH#FIELD}}`. Keyring splits at the first `/`;
+the account may contain `/`. A reference must fill the whole value.
+Expansion runs once, never recursively or inside a longer string. Vault requires `#FIELD`.
+A leading `{{{` escapes one opening brace: `{{{env:NAME}}` becomes literal `{{env:NAME}}`.
+
+Only trusted config may resolve references: an explicit `--config` or tool config-path
+environment variable, or the user's XDG/home config. An automatically discovered project
+config gets no env, keyring or Vault secrets and cannot declare usable `[vault.*]` backends.
+
+```toml
+[vault]
+address = "https://vault.example.com"
+namespace = "team"
+kv = 2
+timeout = "5s"
+
+[vault.backends.dev]
+address = "https://vault-dev.example.com"
+kv = 1
+timeout = "5s"
+```
+
+`vault:` selects `[vault]`; `vault.dev:` selects `[vault.backends.dev]`.
+Each backend has its own `address`, `namespace`, `kv`, `timeout` and `ca_file`.
+An address configures the backend; namespace defaults to empty, KV to 2, timeout to `5s`.
+Only KV 1 and 2 work. Vault reads never follow redirects.
+`ca_file = "/path/to/vault-ca.pem"` adds public PEM certificates to system roots for that
+backend, including named backends; it does not inherit from `[vault]`. Hostname checks stay on.
+On Unix require a current-owner regular non-symlink file with no group/other permissions
+(e.g. 0600/0400), at most 1 MiB. The literal path is cwd-relative, not config-relative;
+prefer an absolute path. Invalid/unreadable/unsafe files fail with Config 3, never fallback.
+Windows trusts explicit `ca_file` without owner/ACL checks; the operator must prevent replacement.
+Replacing this trust bundle can enable Vault token interception. Regular-file/PEM/TLS checks remain.
+Reports and commands without credential resolution never read the CA file.
+
+The shared Vault token chain is keyring (`rbw`, then macOS keychain, service `vault`,
+account `token`), then `VAULT_TOKEN`, then `vault.token`. Named backend token fields do
+not select a separate token. Supply the token through a secure environment or keyring;
+these examples store none. No Vault-token flag exists, and reference resolution never
+persists the token. `VAULT_ADDR` and `VAULT_NAMESPACE` are ignored.
+
+`config show` never resolves references: credential fields print `<masked>` even for
+references; non-secret fields retain the raw reference with origin `file`.
+`auth status` names the reference and checks local availability only. A Vault `selected`
+state means the backend is configured, not reachable or authenticated. It makes no Vault
+request and does not check the Vault token. Diagnostics scrub resolved secrets and tokens.
+
+| Reference failure | Exit code |
+| --- | --- |
+| Malformed syntax, unknown backend, untrusted source | 3 |
+| Empty/unset env, absent or locked keyring entry, unavailable Vault token | 3 |
+| Vault 404, missing, empty or non-scalar field | 3 |
+| Vault network/timeout, 401/403, redirect, sealed server or 5xx | 13 |
+
+A failed reference stops the operation without falling back to another source.
+
+
 ## Quick Start
 
 ```bash
@@ -415,3 +478,9 @@ ClickHouse speaks the native protocol: use port `9000` (`9440` with `?secure=tru
 - Passing ClickHouse the HTTP port `8123` instead of the native `9000`.
 - Assuming `--readonly` or `readonly = true` protects a `JMDB_URL` connection — an env-selected
   connection has no config entry and is writable.
+
+## Operation logs
+
+`-v` / `--verbose` enables info, `-vv` debug and `-vvv` trace. Default: warn/error.
+Events use stderr as `jmdb: <level>: <message>`; stdout and exit codes stay unchanged.
+Logs carry metadata, never credentials, response/message bodies or SQL text.

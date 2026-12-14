@@ -1,3 +1,17 @@
+<!--
+Sync Impact Report
+==================
+Version change: 1.0.0 -> 1.1.0
+Modified principles: none
+Added sections: Core Principles -> VII. Logging (stderr, opt-in)
+Removed sections: none
+Templates requiring updates:
+  - .specify/templates/plan-template.md: no change needed (Constitution Check is generic)
+  - .specify/templates/spec-template.md: no change needed
+  - .specify/templates/tasks-template.md: no change needed (already names logging tasks)
+Follow-up TODOs: none
+-->
+
 # agent-tools Constitution
 
 Every tool in this monorepo is called by a program, never by a human at a terminal.
@@ -64,7 +78,30 @@ monorepo shares.
   `funlen` 100. All three fail the gate.
 - Every commit includes test coverage for the change it makes.
 
+### VII. Logging (stderr, opt-in)
+
+- One shared logger, `lib/log`; no tool grows its own. A tool that needs new detail
+  extends `lib/log`, never adds a second sink or format.
+- Every line goes to stderr as `<tool>: <level>: <msg>`. No timestamps, no color
+  unless the tool has an explicit `--color` contract. stdout carries the payload
+  only and never changes because a verbosity flag was passed.
+- Levels: `error`, `warn`, `info`, `debug`, `trace`. The default threshold is
+  `warn`: warnings and errors print without flags. `-v` (`--verbose`) adds info,
+  `-vv` debug, `-vvv` trace; the flag is a persistent count on the tool root.
+- Every line passes `errs.Scrub`. Credentials, cookies, auth headers, message
+  bodies, page content and table rows are never logged. Trace payloads go through
+  `log.Data` (scrubbed, capped); `Authorization` and `Cookie` headers stay out of
+  every level.
+- The logger is a value passed through options and constructors, never a package
+  global: tests run parallel invocations and a shared global leaks state.
+- A new call site picks the level by meaning: info = target, cache, engine,
+  account; debug = decisions, retries, timings, counts; trace = transport detail.
+- Logging never replaces the agent contract: the single failure line and the exit
+  code stay as documented.
+
 ## Amendment Process
 
 Amendments are approved by `Yury Markin` and recorded in the commit that changes
 this file. A migration is spelled out in the same commit when the rule needs one.
+
+**Version**: 1.1.0 | **Ratified**: 2026-12-01 | **Last Amended**: 2026-12-14
