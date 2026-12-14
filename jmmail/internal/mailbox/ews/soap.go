@@ -36,10 +36,10 @@ func findFolderEnvelope(base string, offset, limit int) string {
 }
 
 // findItemEnvelope asks for headers, optionally restricted by a receive date.
-func findItemEnvelope(target folderRef, restriction string, offset, limit int) string {
+func findItemEnvelope(target folderRef, restriction string, offset, limit int, withConversationID bool) string {
 	return fmt.Sprintf(`<m:FindItem Traversal="Shallow">`+
 		`%s%s%s%s%s</m:FindItem>`,
-		itemShape, pageView(offset, limit),
+		itemShape(withConversationID), pageView(offset, limit),
 		sortByReceived, restriction, folderIDs(target))
 }
 
@@ -107,11 +107,16 @@ func getMIMEnvelope(serverID string) string {
 // carries it (with Subject/From/Size/HasAttachments). It never returns
 // ToRecipients at all, so Recipients stays empty. DateTimeReceived is missing
 // from Default and must be added explicitly, and so is the threaded identity:
-// message:ConversationId is the only grouping key Exchange offers.
-const itemShape = `<m:ItemShape><t:BaseShape>Default</t:BaseShape><t:AdditionalProperties>` +
-	`<t:FieldURI FieldURI="item:DateTimeReceived"/>` +
-	`<t:FieldURI FieldURI="message:ConversationId"/>` +
-	`</t:AdditionalProperties></m:ItemShape>`
+// message:ConversationId is the only grouping key Exchange offers. Farms that
+// reject it get the one-shot retry in findItemPage.
+func itemShape(withConversationID bool) string {
+	shape := `<m:ItemShape><t:BaseShape>Default</t:BaseShape><t:AdditionalProperties>` +
+		`<t:FieldURI FieldURI="item:DateTimeReceived"/>`
+	if withConversationID {
+		shape += `<t:FieldURI FieldURI="message:ConversationId"/>`
+	}
+	return shape + `</t:AdditionalProperties></m:ItemShape>`
+}
 
 const sortByReceived = `<m:SortOrder><t:FieldOrder Order="Descending">` +
 	`<t:FieldURI FieldURI="item:DateTimeReceived"/></t:FieldOrder></m:SortOrder>`

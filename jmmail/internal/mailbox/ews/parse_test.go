@@ -109,11 +109,15 @@ func TestSyncCapturesConversationIdentity(t *testing.T) {
 
 // TestItemShapeRequestsTheConversationID pins the Default shape the sync asks for.
 func TestItemShapeRequestsTheConversationID(t *testing.T) {
-	query := findItemEnvelope(folderRef{ID: "folder-inbox"}, "", 0, pageSize)
+	query := findItemEnvelope(folderRef{ID: "folder-inbox"}, "", 0, pageSize, true)
 	if !strings.Contains(query, `FieldURI="message:ConversationId"`) {
 		t.Fatalf("the item shape lost the conversation id: %s", query)
 	}
 	if !strings.Contains(query, "<t:BaseShape>Default</t:BaseShape>") {
 		t.Fatalf("the item shape must stay on Default: %s", query)
+	}
+	plain := findItemEnvelope(folderRef{ID: "folder-inbox"}, "", 0, pageSize, false)
+	if strings.Contains(plain, "ConversationId") {
+		t.Fatalf("the fallback shape still asks for the conversation id: %s", plain)
 	}
 }

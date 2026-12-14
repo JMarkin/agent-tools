@@ -41,6 +41,9 @@ type Backend struct {
 	mu      sync.Mutex
 	folders map[string]folderRef
 	markers map[string]mailbox.Marker
+	// noConvID is sticky: a farm that rejected message:ConversationId once keeps
+	// getting FindItem without it for the rest of the session.
+	noConvID bool
 }
 
 // Open authenticates with the first working (login, auth) candidate.
@@ -63,6 +66,20 @@ func Open(cfg *config.Account, password string, log liblog.Logger) (mailbox.Back
 
 // Auth reports the winning candidate so the caller can memoise it.
 func (b *Backend) Auth() (login, authType string) { return b.login, b.authType }
+
+// conversationID reports whether the item shape still asks for message:ConversationId.
+func (b *Backend) conversationID() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.noConvID
+}
+
+// disableConversationID makes every later FindItem go out without the field.
+func (b *Backend) disableConversationID() {
+	b.mu.Lock()
+	b.noConvID = true
+	b.mu.Unlock()
+}
 
 // authenticate walks the configured logins and auth types, in order.
 func (b *Backend) authenticate() error {

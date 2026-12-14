@@ -132,7 +132,8 @@ func classify(err error) error {
 			strings.Contains(strings.ToLower(fault), "access") {
 			return errs.Auth("ews rejected the credentials: %s", fault)
 		}
-		return errs.NotFound("ews fault: %s", fault)
+		// the cause stays unwrapped, so a caller can retry around farm quirks
+		return errs.Wrap(errs.CodeNotFound, soapErr, "ews fault")
 	}
 	var unknownAuth unknownAuthError
 	if errors.As(err, &unknownAuth) {

@@ -2,7 +2,10 @@ package ews
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	ewsclient "github.com/mhewedy/ews"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
@@ -25,9 +28,8 @@ func (b *Backend) Sync(ctx context.Context, folder string, marker mailbox.Marker
 	var summaries []mailbox.Summary
 	newest := marker.LastSync
 	for offset := 0; ; {
-		var answer itemEnvelope
-		query := findItemEnvelope(target, restriction, offset, pageSize)
-		if err := b.transport.callXML(ctx, query, &answer); err != nil {
+		answer, err := b.findItemPage(ctx, target, restriction, offset)
+		if err != nil {
 			return nil, err
 		}
 		page, err := parseItems(answer)
@@ -47,6 +49,25 @@ func (b *Backend) Sync(ctx context.Context, folder string, marker mailbox.Marker
 	b.markers[folder] = mailbox.Marker{LastSync: newest}
 	b.mu.Unlock()
 	return summaries, nil
+}
+
+// findItemPage runs one FindItem page. A farm that rejects message:ConversationId
+// gets one retry without it; the sticky flag then covers the rest of the session.
+func (b *Backend) findItemPage(ctx context.Context, target folderRef, restriction string, offset int) (itemEnvelope, error) {
+	var answer itemEnvelope
+	err := b.transport.callXML(ctx, findItemEnvelope(target, restriction, offset, pageSize, b.conversationID()), &answer)
+	if err == nil || !b.conversationID() {
+		return answer, err
+	}
+	var soapErr *ewsclient.SoapError
+	if !errors.As(err, &soapErr) {
+		return itemEnvelope{}, err
+	}
+	b.disableConversationID()
+	b.log.Warnf("ews farm rejected message:ConversationId; retrying without it (in_reply_to conversation fallback)")
+	answer = itemEnvelope{}
+	err = b.transport.callXML(ctx, findItemEnvelope(target, restriction, offset, pageSize, false), &answer)
+	return answer, err
 }
 
 // FetchMIME returns one message as raw RFC822 bytes.

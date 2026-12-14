@@ -20,22 +20,30 @@ type fakeTransport struct {
 	bodies    []string
 	responses []string
 	err       error
-	index     int
-	probeErr  error
-	ctx       context.Context
+	// callErrs, when set, answers the first calls with errors, then responses resume.
+	callErrs []error
+	errIdx   int
+	respIdx  int
+	probeErr error
+	ctx      context.Context
 }
 
 func (f *fakeTransport) call(ctx context.Context, body string) ([]byte, error) {
 	f.ctx = ctx
 	f.bodies = append(f.bodies, body)
+	if f.callErrs != nil && f.errIdx < len(f.callErrs) {
+		err := f.callErrs[f.errIdx]
+		f.errIdx++
+		return nil, err
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
-	if f.index >= len(f.responses) {
+	if f.respIdx >= len(f.responses) {
 		return nil, errors.New("fake: no response left")
 	}
-	response := f.responses[f.index]
-	f.index++
+	response := f.responses[f.respIdx]
+	f.respIdx++
 	return []byte(response), nil
 }
 
@@ -111,7 +119,7 @@ func TestReceivedAfterSkipsZeroMarker(t *testing.T) {
 
 func TestFindItemEnvelopeCarriesShapeAndPaging(t *testing.T) {
 	target := folderRef{ID: "abc", Name: "Inbox"}
-	got := findItemEnvelope(target, receivedAfter(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)), 100, 50)
+	got := findItemEnvelope(target, receivedAfter(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)), 100, 50, true)
 	for _, want := range []string{
 		`t:BaseShape>Default`, `item:DateTimeReceived`,
 		`MaxEntriesReturned="50"`, `Offset="100"`,

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	ewsclient "github.com/mhewedy/ews"
+
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
 )
@@ -90,6 +92,35 @@ func TestSyncPagesUntilShortPage(t *testing.T) {
 	}
 	if len(summaries) != 2 {
 		t.Fatalf("summaries = %d", len(summaries))
+	}
+}
+
+// TestSyncFallsBackWhenFarmRejectsConversationID pins the x5 workaround: the
+// first page fails on message:ConversationId, the retry goes out without it and
+// the rest of the sync keeps the slim shape.
+func TestSyncFallsBackWhenFarmRejectsConversationID(t *testing.T) {
+	soapFault := &ewsclient.SoapError{Fault: &ewsclient.Fault{Faultstring: "The request is invalid."}}
+	fake := &fakeTransport{callErrs: []error{soapFault}, responses: []string{findItemFixture}}
+	backend := newBackend(fake)
+
+	summaries, err := backend.Sync(context.Background(), "Inbox", mailboxMarker(time.Time{}))
+	if err != nil {
+		t.Fatalf("sync after fallback: %v", err)
+	}
+	if len(summaries) != 1 {
+		t.Fatalf("summaries = %d", len(summaries))
+	}
+	if len(fake.bodies) != 2 {
+		t.Fatalf("expected the failed page and the retry, got %d requests", len(fake.bodies))
+	}
+	if !strings.Contains(fake.bodies[0], `FieldURI="message:ConversationId"`) {
+		t.Fatalf("the first page must still ask for the conversation id: %s", fake.bodies[0])
+	}
+	if strings.Contains(fake.bodies[1], "ConversationId") {
+		t.Fatalf("the retry must drop the conversation id: %s", fake.bodies[1])
+	}
+	if backend.conversationID() {
+		t.Fatal("the fallback must stick for the session")
 	}
 }
 

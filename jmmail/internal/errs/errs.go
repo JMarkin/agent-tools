@@ -37,6 +37,11 @@ func Unreachable(format string, args ...any) error { return newf(CodeUnreachable
 // NotFound reports a message, attachment or folder jmmail cannot resolve.
 func NotFound(format string, args ...any) error { return newf(CodeNotFound, format, args...) }
 
+// Wrap gives a cause an exit code; errors.As still reaches the wrapped error.
+func Wrap(code int, err error, format string, args ...any) error {
+	return liberrs.Wrap(liberrs.Code(code), err, format, args...)
+}
+
 // Unsupported reports a command the active backend cannot serve.
 func Unsupported(format string, args ...any) error {
 	return newf(CodeUnsupported, format, args...)
