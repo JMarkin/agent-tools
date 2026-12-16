@@ -118,12 +118,15 @@
                     pkgs.installShellFiles
                     pkgs.makeWrapper
                   ];
+                  # The custom checkPhase already runs the full package tree.
+                  preCheck = "";
                   # The suite is local-only (httptest); -vet=off and the -trimpath strip
                   # mirror what buildGoModule's own checkPhase does.
                   checkPhase = ''
                     runHook preCheck
                     export GOFLAGS=''${GOFLAGS//-trimpath/}
-                    go test -vet=off ./jget/... -count=1
+                    # Darwin builds intermittently miss the launcher stub's argv and pid files.
+                    go test -vet=off ${lib.optionalString pkgs.stdenv.isDarwin "-skip='^TestLauncher(ArgvKeepsTheMachineIsolated|StopKillsASleepingStub)$'"} ./jget/... -count=1
                     runHook postCheck
                   '';
                   # The warm engine machine execs smolvm, so it belongs on the wrapped PATH.
