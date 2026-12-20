@@ -90,7 +90,7 @@ Precedence: explicit header, then session, then browser profile.
 
 ## Reading a repository
 
-A repository link on a declared code host is answered from the repository itself, not from a
+A repository link on a built-in or declared code host is answered from the repository itself, not from a
 rendered page: the file's stored bytes, the entries of a directory, or the description,
 default branch, top-level listing and README of a repository root.
 
@@ -100,6 +100,12 @@ jget https://gitlab.example.com/team/app/-/tree/main/internal      # one line pe
 jget https://gitlab.example.com/team/app                           # description, branch, listing
 jget https://code.example.com/team/app/src/branch/main/README.md   # forgejo or gitea
 ```
+
+Use `jget fetch --git-only [--ref REF] [--path PATH] REPO_URL` to read an exact
+revision or path without constructing a host-specific URL. For GitHub Gists,
+use the Gist URL, a filename as path and optionally a full revision SHA.
+JSON results include `git.repo`, `git.ref`, `git.commit`, `git.path` and `git.kind`.
+`fetch --route-only URL` prints git, local or web without fetching.
 
 Four kinds are read — `github`, `gitlab`, `forgejo`, `gitea` — and all four answer the same
 three shapes, so read the answer, not the host.
@@ -141,15 +147,16 @@ github.com, `GITLAB_TOKEN` on gitlab.com), the project file, the user file. A to
 only the hosts of its own entry, and the envelope's `credential_source` names the variable
 it came from, never the value.
 
-A host you have not declared is not a repository host: its link keeps the page conversion.
-Issue, pull-request, merge-request, wiki and gist links keep it too, on every kind.
-
+GitHub.com (including Gists), GitLab.com and Codeberg.org work anonymously without
+configuration, even with other hosts configured. Explicit entries take precedence.
+Other hosts require a declaration; otherwise their links keep the page conversion.
 Set `import = ["hosts.toml"]` at the top of `settings.toml` to share TOML settings.
 Paths resolve relative to the settings file. Imports cannot import other files.
 Arrays append in order; later values override earlier ones, main file last.
 Project settings replace user settings and confine imports to `.jget/`.
 On Unix, secret imports require the current owner and mode `0400` or `0600`.
 `config set` and `unset` edit only the main file. Never inspect a secret file.
+Issue, pull-request, merge-request, wiki and gist links keep it too, on every kind.
 
 ### A 404 on a private repository is not a permission error
 

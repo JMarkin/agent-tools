@@ -53,6 +53,9 @@ var contentRoutes = map[string]Shape{"tree": ShapeTree, "blob": ShapeFile, "raw"
 // ParseGitHubRepo reports whether the URL is repository content of the family,
 // and the parsed link. A shape it does not recognize is not a link.
 func ParseGitHubRepo(u *url.URL, family Family) (link Link, ok bool) {
+	if u != nil && isGistHost(u.Host) {
+		return parseGist(u, family)
+	}
 	if !isRepositoryOrigin(u, family) {
 		return Link{}, false
 	}
@@ -159,6 +162,9 @@ func githubReadOf(family Family, l Link, get Get) githubRead {
 // resolve turns the link's ref into a full commit id. Every later request
 // addresses the commit, never the user's ref name.
 func (r githubRead) resolve(ctx context.Context) (Revision, error) {
+	if r.link.GistID != "" {
+		return r.resolveGist(ctx)
+	}
 	if len(r.link.RefPath) == 0 {
 		return r.defaultRevision(ctx)
 	}
@@ -167,6 +173,9 @@ func (r githubRead) resolve(ctx context.Context) (Revision, error) {
 		if isCommitID(seg) {
 			return Revision{Commit: seg, Ref: seg, Segments: i + 1}, nil
 		}
+	}
+	if r.link.RequestedRef != "" {
+		return r.exactRevision(ctx, Revision{Ref: r.link.RequestedRef, Segments: 1})
 	}
 	// HEAD is the web UI's alias for the default branch, not a ref the interface
 	// knows, so it resolves the same way a bare repository link does.
@@ -191,14 +200,19 @@ func (r githubRead) defaultRevision(ctx context.Context) (Revision, error) {
 	if branch == "" {
 		return Revision{}, errs.New(errs.Unreadable, "%s names no default branch", r.where())
 	}
-	commit, err := readJSON[githubCommit](ctx, r.get, KindGitHub, r.api("/commits/"+escapeSegment(branch)), githubAccept)
+	return r.exactRevision(ctx, Revision{Ref: branch, Default: true})
+}
+
+func (r githubRead) exactRevision(ctx context.Context, rev Revision) (Revision, error) {
+	commit, err := readJSON[githubCommit](ctx, r.get, KindGitHub, r.api("/commits/"+escapeSegment(rev.Ref)), githubAccept)
 	if err != nil {
 		return Revision{}, err
 	}
 	if commit.SHA == "" {
-		return Revision{}, errs.New(errs.Unreadable, "%s default branch %q has no commit", r.where(), branch)
+		return Revision{}, errs.New(errs.Unreadable, "%s ref %q has no commit", r.where(), rev.Ref)
 	}
-	return Revision{Commit: commit.SHA, Ref: branch, Default: true}, nil
+	rev.Commit = commit.SHA
+	return rev, nil
 }
 
 // resolveNamedRef resolves a branch, a tag or a short commit id. A branch needs
@@ -302,11 +316,14 @@ func (r githubRead) read(ctx context.Context, rev Revision, maxBytes int64) (con
 	if limit <= 0 {
 		limit = maxGitHubParts
 	}
+	if r.link.GistID != "" {
+		return r.readGist(ctx, rev, limit)
+	}
 	switch r.link.Shape {
 	case ShapeRoot:
 		return r.root(ctx, rev, limit)
 	case ShapeTree:
-		if rev.Segments == len(r.link.RefPath) {
+		if r.link.contentPath(rev) == "" {
 			return r.root(ctx, rev, limit)
 		}
 		return r.tree(ctx, rev, limit)
@@ -317,7 +334,7 @@ func (r githubRead) read(ctx context.Context, rev Revision, maxBytes int64) (con
 
 // file reads one file's bytes from the raw-content host.
 func (r githubRead) file(ctx context.Context, rev Revision, limit int64) (content.Document, *client.Response, error) {
-	path := r.contentPath(rev)
+	path := r.link.contentPath(rev)
 	resp, err := r.get(ctx, r.raw(rev.Commit, path), "*/*")
 	if err != nil {
 		return content.Document{}, nil, err
@@ -334,12 +351,12 @@ func (r githubRead) file(ctx context.Context, rev Revision, limit int64) (conten
 
 // tree reads a directory listing, or the file a directory link points at.
 func (r githubRead) tree(ctx context.Context, rev Revision, limit int64) (content.Document, *client.Response, error) {
-	path := r.contentPath(rev)
+	path := r.link.contentPath(rev)
 	entries, resp, err := r.contents(ctx, rev, path)
 	if err != nil {
 		return content.Document{}, resp, err
 	}
-	if kindOf(entries) == "file" {
+	if contentsFile(resp, entries) {
 		return r.file(ctx, rev, limit)
 	}
 	return listingDocument(r.link, rev, path, entries), resp, nil
@@ -400,15 +417,6 @@ func (r githubRead) readREADME(ctx context.Context, rev Revision, name string, l
 		return ""
 	}
 	return string(resp.Body)
-}
-
-// contentPath returns the path inside the repository for a tree, file or raw
-// link, starting after the segments the resolved ref took.
-func (r githubRead) contentPath(rev Revision) string {
-	if rev.Segments <= 0 || rev.Segments > len(r.link.RefPath) {
-		return ""
-	}
-	return strings.Join(r.link.RefPath[rev.Segments:], "/")
 }
 
 // api builds an interface URL of the family for a repository path.

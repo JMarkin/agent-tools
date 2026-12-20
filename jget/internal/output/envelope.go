@@ -45,25 +45,26 @@ func (g GuardReport) Empty() bool { return len(g.Ingest) == 0 && len(g.Yara) == 
 
 // Envelope is the machine-readable result of one fetch.
 type Envelope struct {
-	Schema           int          `json:"schema"`
-	URL              string       `json:"url"`
-	FinalURL         string       `json:"final_url,omitempty"`
-	Status           int          `json:"status,omitempty"`
-	ContentType      string       `json:"content_type,omitempty"`
-	ResolvedMode     string       `json:"resolved_mode,omitempty"`
-	Provider         string       `json:"provider,omitempty"`
-	Classification   string       `json:"classification,omitempty"`
-	Title            string       `json:"title,omitempty"`
-	Byline           *string      `json:"byline"`
-	Markdown         string       `json:"markdown,omitempty"`
-	Tokens           int          `json:"tokens"`
-	Truncated        bool         `json:"truncated"`
-	Cache            string       `json:"cache,omitempty"`
-	CredentialSource string       `json:"credential_source,omitempty"`
-	Warnings         []string     `json:"warnings,omitempty"`
-	Guard            *GuardReport `json:"guard,omitempty"`
-	FetchedAt        time.Time    `json:"fetched_at,omitzero"`
-	ElapsedMS        int64        `json:"elapsed_ms,omitempty"`
+	Git              map[string]string `json:"git,omitempty"`
+	Schema           int               `json:"schema"`
+	URL              string            `json:"url"`
+	FinalURL         string            `json:"final_url,omitempty"`
+	Status           int               `json:"status,omitempty"`
+	ContentType      string            `json:"content_type,omitempty"`
+	ResolvedMode     string            `json:"resolved_mode,omitempty"`
+	Provider         string            `json:"provider,omitempty"`
+	Classification   string            `json:"classification,omitempty"`
+	Title            string            `json:"title,omitempty"`
+	Byline           *string           `json:"byline"`
+	Markdown         string            `json:"markdown,omitempty"`
+	Tokens           int               `json:"tokens"`
+	Truncated        bool              `json:"truncated"`
+	Cache            string            `json:"cache,omitempty"`
+	CredentialSource string            `json:"credential_source,omitempty"`
+	Warnings         []string          `json:"warnings,omitempty"`
+	Guard            *GuardReport      `json:"guard,omitempty"`
+	FetchedAt        time.Time         `json:"fetched_at,omitzero"`
+	ElapsedMS        int64             `json:"elapsed_ms,omitempty"`
 }
 
 // ErrorEnvelope is what a failing task emits in a batch.

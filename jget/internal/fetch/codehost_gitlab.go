@@ -353,7 +353,7 @@ func (r gitlabRead) read(ctx context.Context, rev Revision, maxBytes int64) (con
 	}
 	// shortcut: the seam returns no project from Resolve, so a markerless read
 	// probes a second time; drop that pass once Revision carries the project.
-	if len(r.link.RefPath) == 0 || rev.Segments >= len(r.link.RefPath) {
+	if r.link.contentPath(rev) == "" {
 		return r.root(ctx, rev, limit)
 	}
 	if r.link.Shape == ShapeTree {
@@ -364,7 +364,7 @@ func (r gitlabRead) read(ctx context.Context, rev Revision, maxBytes int64) (con
 
 // file reads one file's stored bytes from the raw file route.
 func (r gitlabRead) file(ctx context.Context, rev Revision, limit int64) (content.Document, *client.Response, error) {
-	path := r.contentPath(rev)
+	path := r.link.contentPath(rev)
 	resp, err := r.get(ctx, r.fileURL(path, rev.Commit), "*/*")
 	if err != nil {
 		return content.Document{}, nil, err
@@ -381,13 +381,19 @@ func (r gitlabRead) file(ctx context.Context, rev Revision, limit int64) (conten
 
 // tree reads a directory listing, or the file a directory link points at.
 func (r gitlabRead) tree(ctx context.Context, rev Revision, limit int64) (content.Document, *client.Response, error) {
-	path := r.contentPath(rev)
+	path := r.link.contentPath(rev)
+	// The raw endpoint distinguishes a file from a directory with one same-named child.
+	doc, fileResp, err := r.file(ctx, rev, limit)
+	if errs.CodeOf(err) != errs.NotFound {
+		return doc, fileResp, err
+	}
 	entries, resp, err := r.listing(ctx, path, rev.Commit)
 	if err != nil {
 		return content.Document{}, resp, err
 	}
-	if kindOf(entries) == "file" {
-		return r.file(ctx, rev, limit)
+	// Older GitLab versions return an empty array for a missing path.
+	if len(entries) == 0 {
+		return content.Document{}, resp, notFoundf("%s: path not found", r.where())
 	}
 	return gitlabDocument(listingDocument(r.link, rev, path, entries)), resp, nil
 }
@@ -458,15 +464,6 @@ func (r gitlabRead) readmeFile(ctx context.Context, rev Revision, name string, l
 	return string(resp.Body)
 }
 
-// contentPath returns the path inside the repository, starting after the segments
-// the resolved ref took.
-func (r gitlabRead) contentPath(rev Revision) string {
-	if rev.Segments <= 0 || rev.Segments > len(r.link.RefPath) {
-		return ""
-	}
-	return strings.Join(r.link.RefPath[rev.Segments:], "/")
-}
-
 // api builds an interface URL of the family for a project and a route.
 func (r gitlabRead) api(project, suffix string) string {
 	return hostURL(r.family.API, "/projects/"+escapeSegment(project)+"/repository"+suffix)
@@ -474,7 +471,7 @@ func (r gitlabRead) api(project, suffix string) string {
 
 // fileURL builds the raw-bytes URL of one file at one commit.
 func (r gitlabRead) fileURL(path, commit string) *url.URL {
-	u := parseURL(r.api(r.link.Project, "/files/"+escapePath(path)+"/raw"))
+	u := parseURL(r.api(r.link.Project, "/files/"+escapeSegment(path)+"/raw"))
 	q := u.Query()
 	q.Set("ref", commit)
 	u.RawQuery = q.Encode()

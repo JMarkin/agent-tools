@@ -41,20 +41,22 @@ var browserFactory func() fetch.Browser
 
 // fetchOptions are the flags of one fetch request.
 type fetchOptions struct {
-	out         string
-	rawHTML     bool
-	readability bool
-	focus       string
-	jsonPath    string
-	headers     []string
-	cookies     []string
-	method      string
-	data        string
-	form        []string
-	multipart   []string
-	at          string
-	diff        bool
-	contentType string
+	gitOnly, routeOnly bool
+	gitRef, gitPath    string
+	out                string
+	rawHTML            bool
+	readability        bool
+	focus              string
+	jsonPath           string
+	headers            []string
+	cookies            []string
+	method             string
+	data               string
+	form               []string
+	multipart          []string
+	at                 string
+	diff               bool
+	contentType        string
 }
 
 // fetchCmd fetches one URL.
@@ -71,6 +73,10 @@ func (a *app) fetchCmd() *cobra.Command {
 		}),
 	}
 	f := cmd.Flags()
+	f.BoolVar(&o.gitOnly, "git-only", false, "require a repository or Gist URL")
+	f.BoolVar(&o.routeOnly, "route-only", false, "print git, local or web without fetching")
+	f.StringVar(&o.gitRef, "ref", "", "repository ref or Gist revision (requires --git-only)")
+	f.StringVar(&o.gitPath, "path", "", "repository path or Gist filename (requires --git-only)")
 	f.StringVarP(&o.out, "output", "o", "", "write the payload to a file instead of stdout")
 	f.BoolVar(&o.rawHTML, "raw-html", false, "skip markdown conversion")
 	f.BoolVar(&o.readability, "readability", false, "force article extraction")
@@ -86,9 +92,31 @@ func (a *app) fetchCmd() *cobra.Command {
 	return cmd
 }
 
+func (a *app) printRoute(rawURL string) error {
+	target, err := url.Parse(rawURL)
+	if err != nil || target.Host == "" || target.User != nil || (target.Scheme != "https" && target.Scheme != "http") {
+		return errs.New(errs.Usage, "expected an HTTP(S) URL")
+	}
+	entries, err := a.codeHosts()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(a.out, fetch.Route(target, entries))
+	return err
+}
+
 // doFetch runs one request and writes the payload.
 func (a *app) doFetch(ctx context.Context, rawURL string, o *fetchOptions) error {
+	if !o.gitOnly && (o.gitRef != "" || o.gitPath != "") {
+		return errs.New(errs.Usage, "--ref and --path require --git-only")
+	}
+	if o.routeOnly {
+		return a.printRoute(rawURL)
+	}
 	if _, ok := localPath(rawURL); ok {
+		if o.gitOnly {
+			return errs.New(errs.Usage, "expected a repository URL")
+		}
 		return a.doLocal(ctx, rawURL, o)
 	}
 	a.log.Infof("fetch %s", liblog.URLTarget(rawURL))
@@ -132,6 +160,7 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 		return fetch.Result{}, "", err
 	}
 	res, err := f.Fetch(ctx, fetch.Options{
+		GitOnly: o.gitOnly, GitRef: o.gitRef, GitPath: o.gitPath,
 		URL:         rawURL,
 		Method:      o.method,
 		Header:      header,

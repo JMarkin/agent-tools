@@ -442,7 +442,7 @@ func TestGitLabReadFileIsVerbatim(t *testing.T) {
 		t.Fatalf("meta = %+v", doc.Meta)
 	}
 	last := site.calls[len(site.calls)-1]
-	if !strings.Contains(last, "/files/cmd/main.go/raw?ref="+sha) {
+	if !strings.Contains(last, "/files/cmd%2Fmain.go/raw?ref="+sha) {
 		t.Fatalf("file request = %q, want the file route at the resolved commit", last)
 	}
 }
@@ -587,6 +587,15 @@ func TestGitLabFetchOverTLS(t *testing.T) {
 				t.Fatalf("%s: markdown %q misses %q", raw, res.Document.Markdown, mark)
 			}
 		}
+	}
+}
+
+func TestGitLabSingleFileDirectory(t *testing.T) {
+	site := gitlabFixture()
+	site.tree["docs"] = map[string]string{"": gitlabTreeJSON([]gitlabFixtureEntry{{Name: "one.md", Type: "blob"}})}
+	doc, err := gitlabReadFixture(t, site, "https://gitlab.test/group/proj/-/tree/main/docs", 1<<20)
+	if err != nil || doc.Meta["kind"] != "tree" || !strings.Contains(doc.Markdown, "one.md") {
+		t.Fatalf("directory: %v %v", doc, err)
 	}
 }
 

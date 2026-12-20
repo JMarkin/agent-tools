@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,16 +40,19 @@ type Browser interface {
 
 // Options is one fetch request.
 type Options struct {
-	URL         string
-	Method      string
-	Header      http.Header
-	Cookies     []*http.Cookie
-	Body        []byte
-	Readability bool
-	RawHTML     bool
-	Focus       string
-	JSONPath    string
-	NoBrowser   bool
+	GitOnly         bool
+	GitRef, GitPath string
+	git             *gitRequest
+	URL             string
+	Method          string
+	Header          http.Header
+	Cookies         []*http.Cookie
+	Body            []byte
+	Readability     bool
+	RawHTML         bool
+	Focus           string
+	JSONPath        string
+	NoBrowser       bool
 	// NoVMCookies keeps the resolved cookies out of the engine session while
 	// the static path still sends them: the opt-out is about the VM only.
 	NoVMCookies bool
@@ -94,6 +99,9 @@ type Fetcher struct {
 // Fetch performs one request, answers from the archive when it may, and stores
 // what it learns.
 func (f *Fetcher) Fetch(ctx context.Context, o Options) (Result, error) {
+	if err := f.prepareGit(&o); err != nil {
+		return Result{}, err
+	}
 	if o.At != nil || o.Diff {
 		return f.historical(o)
 	}
@@ -112,6 +120,10 @@ func (f *Fetcher) Fetch(ctx context.Context, o Options) (Result, error) {
 			return Result{}, offlineRefusal(plan.action, o)
 		}
 	}
+	return f.fetchAndStore(ctx, o, plan)
+}
+
+func (f *Fetcher) fetchAndStore(ctx context.Context, o Options, plan *cachePlan) (Result, error) {
 	res, mode, resp, err := f.network(ctx, o, plan)
 	if err != nil {
 		return Result{}, err
@@ -173,13 +185,10 @@ func (f *Fetcher) network(ctx context.Context, o Options, plan *cachePlan) (Resu
 // codehost runs the repository path for a URL one entry claims, reporting false
 // when no entry claims it: the caller then keeps the page path.
 func (f *Fetcher) codehost(ctx context.Context, target *url.URL, o Options, start time.Time) (res Result, mode string, resp *client.Response, handled bool, err error) {
-	if (o.Method != "" && o.Method != http.MethodGet) || len(o.Body) > 0 || o.RawHTML {
+	if o.git == nil {
 		return Result{}, "", nil, false, nil
 	}
-	h, entry, link, ok := f.claim(target, o)
-	if !ok {
-		return Result{}, "", nil, false, nil
-	}
+	h, entry, link := o.git.host, o.git.entry, o.git.link
 	f.Log.Debugf("code host %s claims %s", entry.Kind, liblog.URLTarget(o.URL))
 	get := f.codeHostGet(h, entry)
 	rev, err := h.Resolve(ctx, entry, link, get)
@@ -199,6 +208,7 @@ func (f *Fetcher) codehost(ctx context.Context, target *url.URL, o Options, star
 		resp.FinalURL = target
 	}
 	res = f.result(doc, output.ModeProvider, resp, o, start, report.Report)
+	res.Envelope.Git = doc.Meta
 	return res, output.ModeProvider, resp, true, nil
 }
 
@@ -217,10 +227,15 @@ func (f *Fetcher) claim(target *url.URL, o Options) (host, Entry, Link, bool) {
 	return nil, Entry{}, Link{}, false
 }
 
-// codeHostEntries returns the entries this run may read: the declared list, the
-// previous release's single github deployment, and the fixture host map.
+// Anonymous defaults must not participate in credential selection or private-IP exemptions.
+var publicCodeHosts = []Entry{
+	{Kind: KindGitHub, Base: "https://" + defaultGitHubHost},
+	{Kind: KindGitLab, Base: "https://gitlab.com"},
+	{Kind: KindForgejo, Base: "https://codeberg.org"},
+}
+
 func (f *Fetcher) codeHostEntries(target *url.URL, o Options) []Entry {
-	entries := make([]Entry, 0, len(o.CodeHosts)+2)
+	entries := make([]Entry, 0, len(o.CodeHosts)+2+len(publicCodeHosts))
 	if o.GitHub != nil {
 		entries = append(entries, o.GitHub.entry())
 	}
@@ -230,8 +245,10 @@ func (f *Fetcher) codeHostEntries(target *url.URL, o Options) []Entry {
 	if f.FamilyMap != nil && target != nil {
 		entries = append(entries, Entry{Kind: KindGitHub, Base: "https://" + strings.ToLower(target.Host)})
 	}
-	if len(entries) == 0 {
-		entries = append(entries, Entry{Kind: KindGitHub, Base: "https://" + defaultGitHubHost})
+	for _, public := range publicCodeHosts {
+		if !slices.ContainsFunc(entries, func(e Entry) bool { return strings.EqualFold(baseHost(e.Base), baseHost(public.Base)) }) {
+			entries = append(entries, public)
+		}
 	}
 	return entries
 }
@@ -399,7 +416,7 @@ func rawBody(resp *client.Response, o Options) []byte {
 // holds: the same markdown on a revalidation, else the same body when the
 // server offered no validators.
 func (f *Fetcher) sameRendition(plan *cachePlan, meta archive.Meta, markdown string) bool {
-	if plan.stored == nil {
+	if plan.stored == nil || !maps.Equal(plan.stored.Meta.Git, meta.Git) {
 		return false
 	}
 	if plan.action == archive.Revalidate {
@@ -688,6 +705,7 @@ func metaFrom(env output.Envelope, mode string, resp *client.Response, o Options
 	raw := resp.Body
 	sum := sha256.Sum256(raw)
 	meta := archive.Meta{
+		Git:            env.Git,
 		Schema:         output.Schema,
 		URL:            env.URL,
 		FinalURL:       env.FinalURL,

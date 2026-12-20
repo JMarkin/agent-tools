@@ -254,7 +254,7 @@ func (r forgejoRead) read(ctx context.Context, rev Revision, maxBytes int64) (co
 	case ShapeRoot:
 		return r.root(ctx, rev, limit)
 	case ShapeTree:
-		if rev.Segments == len(r.link.RefPath) {
+		if r.link.contentPath(rev) == "" {
 			return r.root(ctx, rev, limit)
 		}
 		return r.tree(ctx, rev, limit)
@@ -265,7 +265,7 @@ func (r forgejoRead) read(ctx context.Context, rev Revision, maxBytes int64) (co
 
 // file reads one file's bytes from the interface's raw route.
 func (r forgejoRead) file(ctx context.Context, rev Revision, limit int64) (content.Document, *client.Response, error) {
-	filePath := r.contentPath(rev)
+	filePath := r.link.contentPath(rev)
 	resp, err := r.get(ctx, r.rawURL(rev.Commit, filePath), "*/*")
 	if err != nil {
 		return content.Document{}, nil, err
@@ -282,12 +282,12 @@ func (r forgejoRead) file(ctx context.Context, rev Revision, limit int64) (conte
 
 // tree reads a directory listing, or the file a directory link points at.
 func (r forgejoRead) tree(ctx context.Context, rev Revision, limit int64) (content.Document, *client.Response, error) {
-	dirPath := r.contentPath(rev)
+	dirPath := r.link.contentPath(rev)
 	listing, err := r.contents(ctx, rev, dirPath)
 	if err != nil {
 		return content.Document{}, listing.resp, err
 	}
-	if kindOf(listing.entries) == "file" {
+	if contentsFile(listing.resp, listing.entries) {
 		return r.file(ctx, rev, limit)
 	}
 	return r.kindDocument(withWarning(listingDocument(r.link, rev, dirPath, listing.entries), listing.warning)), listing.resp, nil
@@ -417,15 +417,6 @@ func (r forgejoRead) readREADME(ctx context.Context, rev Revision, limit int64) 
 		return string(resp.Body)
 	}
 	return ""
-}
-
-// contentPath returns the path inside the repository, starting after the segments
-// the resolved ref took.
-func (r forgejoRead) contentPath(rev Revision) string {
-	if rev.Segments <= 0 || rev.Segments > len(r.link.RefPath) {
-		return ""
-	}
-	return strings.Join(r.link.RefPath[rev.Segments:], "/")
 }
 
 // rawURL builds the raw route of one revision and path; the commit, not the ref

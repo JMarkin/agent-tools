@@ -20,6 +20,7 @@ import (
 
 // Meta is the commit record of one stored version.
 type Meta struct {
+	Git            map[string]string  `json:"git,omitempty"`
 	Schema         int                `json:"schema"`
 	URL            string             `json:"url"`
 	FinalURL       string             `json:"final_url"`

@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ func (f *Fetcher) plan(o Options) (*cachePlan, error) {
 	if f.Archive == nil || o.NoCache {
 		return nil, nil
 	}
-	entry, err := archive.Derive(f.Archive.Root, o.URL, o.CredFP)
+	entry, err := archive.Derive(f.Archive.Root, o.URL, o.cacheIdentity())
 	if err != nil {
 		return nil, err
 	}
@@ -34,6 +35,9 @@ func (f *Fetcher) plan(o Options) (*cachePlan, error) {
 		return nil, err
 	}
 	newest := archive.Newest(versions)
+	if newest != nil && (newest.Meta.Git != nil) != (o.git != nil) {
+		newest = nil
+	}
 	if o.JSONPath != "" {
 		newest = nil // stored markdown cannot be re-sliced, so --json-path always fetches
 	}
@@ -70,6 +74,7 @@ func (f *Fetcher) serveStored(plan *cachePlan, v *archive.Version, cache string,
 	meta := v.Meta
 	guard := meta.Guard
 	env := output.Envelope{
+		Git:            meta.Git,
 		Schema:         output.Schema,
 		URL:            meta.URL,
 		FinalURL:       meta.FinalURL,
@@ -97,6 +102,7 @@ func (f *Fetcher) serveStored(plan *cachePlan, v *archive.Version, cache string,
 		env.Warnings = append([]string{"--json-path ignored: a stored version cannot be re-sliced"}, env.Warnings...)
 	}
 	doc := content.Document{
+		Meta:           meta.Git,
 		Title:          env.Title,
 		Markdown:       env.Markdown,
 		Provider:       meta.Provider,
@@ -112,7 +118,7 @@ func (f *Fetcher) historical(o Options) (Result, error) {
 		return Result{}, errs.New(errs.Usage, "--at and --diff need the archive").
 			WithHint("drop --no-cache or point JGET_ARCHIVE_DIR at an archive")
 	}
-	entry, err := archive.Derive(f.Archive.Root, o.URL, o.CredFP)
+	entry, err := archive.Derive(f.Archive.Root, o.URL, o.cacheIdentity())
 	if err != nil {
 		return Result{}, err
 	}
@@ -120,6 +126,7 @@ func (f *Fetcher) historical(o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	versions = slices.DeleteFunc(versions, func(v archive.Version) bool { return (v.Meta.Git != nil) != (o.git != nil) })
 	if len(versions) == 0 {
 		return Result{}, errs.New(errs.CacheMiss, "no stored versions of %s", o.URL)
 	}

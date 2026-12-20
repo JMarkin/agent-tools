@@ -115,8 +115,11 @@ type Link struct {
 	// path inside the repository, which no grammar can tell apart.
 	RefPath []string
 	// Tail holds the segments a markerless link could not assign to the project.
-	Tail   []string
-	Anchor string
+	Tail          []string
+	Anchor        string
+	GistID        string
+	RequestedPath string
+	RequestedRef  string
 }
 
 // Shape names the shapes a repository path can take.
@@ -221,7 +224,8 @@ func Applies(u *url.URL, e Entry) bool {
 		return false
 	}
 	fam := familyOf(e)
-	if u == nil || u.Host == "" || !fam.allows(u.Host) {
+	// Gist links resolve through api.github.com, never send a token to the link host.
+	if u == nil || u.Host == "" || (!fam.allows(u.Host) && !isGistHost(u.Host)) {
 		return false
 	}
 	_, isLink := h(nil).Parse(u, fam)

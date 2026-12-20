@@ -654,6 +654,11 @@ func TestFetchGitHubFileAndToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Fetch: %v", err)
 	}
+	for _, env := range []Result{res, second} {
+		if git := env.Envelope.Git; git["commit"] != sha || git["path"] != "a.md" || git["repo"] != "acme/widgets" || git["kind"] != "blob" {
+			t.Fatalf("git metadata: %v", git)
+		}
+	}
 	if second.Envelope.Cache == "miss" || second.Document.Markdown != res.Document.Markdown {
 		t.Fatalf("second read = %+v, want the stored rendition", second.Envelope)
 	}
