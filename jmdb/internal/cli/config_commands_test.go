@@ -374,3 +374,24 @@ func TestAuthStatusRejectsMalformedCredentialWithoutFallback(t *testing.T) {
 		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 }
+
+func TestConfigAndAuthUseImportedAliases(t *testing.T) {
+	path := storeFile(t)
+	keyringStubs(t, false)
+	t.Setenv("JMDB_PROD_PASSWORD", "test-password")
+	writeStore(t, path, `import = ["hosts.toml"]`)
+	writeStore(t, filepath.Join(filepath.Dir(path), "hosts.toml"), `active = "prod"
+[connections.prod]
+url = "postgres://app@db/prod"
+driver = "postgres"
+`)
+	stdout, stderr, code := run(t, "config", "show")
+	if code != dberr.CodeOK || !strings.Contains(stdout, "connections.prod.readonly = false # default") {
+		t.Fatalf("config show: %d %q %q", code, stdout, stderr)
+	}
+	stdout, stderr, code = run(t, "auth", "status")
+	if code != dberr.CodeOK || !strings.Contains(stdout, "credential: connections.prod.url (required)") ||
+		!strings.Contains(stdout, "JMDB_PROD_PASSWORD - selected") {
+		t.Fatalf("auth status: %d %q %q", code, stdout, stderr)
+	}
+}

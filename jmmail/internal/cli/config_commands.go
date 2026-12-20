@@ -39,13 +39,13 @@ func configAdapter() configcmd.Adapter {
 // effectiveEntries loads the file the way a run does, defaults included, and
 // flattens the result into entries carrying their origin.
 func effectiveEntries(loc libconfig.Location) ([]configcmd.Entry, error) {
-	doc, err := libconfig.ReadDocument(loc.Path)
+	doc, err := libconfig.ReadMerged(loc)
 	if err != nil {
 		return nil, err
 	}
 	cfg := &config.Config{}
 	if !loc.Missing {
-		if cfg, err = config.Load(loc.Path); err != nil {
+		if cfg, err = config.LoadLocation(loc); err != nil {
 			return nil, err
 		}
 	}
@@ -157,7 +157,7 @@ func accountCredentials(loc libconfig.Location) ([]secret.Credential, error) {
 	if loc.Missing {
 		return nil, nil
 	}
-	cfg, err := config.Load(loc.Path)
+	cfg, err := config.LoadLocation(loc)
 	if err != nil {
 		return nil, err
 	}

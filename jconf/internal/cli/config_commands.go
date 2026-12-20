@@ -31,7 +31,7 @@ func newConfigAdapter(root *cobra.Command) configcmd.Adapter {
 // targetCredentials lists one token per configured target. Only the default
 // target's token is required: a run without --target cannot work without it.
 func targetCredentials(loc libconfig.Location) ([]secret.Credential, error) {
-	doc, err := libconfig.ReadDocument(loc.Path)
+	doc, err := libconfig.ReadMerged(loc)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func tokenEnv(path string) (string, bool) {
 // effectiveConfig merges the file document with the defaults and the overrides
 // this run applies, so show prints the values a request would really use.
 func effectiveConfig(root *cobra.Command, loc config.Location) ([]configcmd.Entry, error) {
-	doc, err := libconfig.ReadDocument(loc.Path)
+	doc, err := libconfig.ReadMerged(loc)
 	if err != nil {
 		return nil, err
 	}

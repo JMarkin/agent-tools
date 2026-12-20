@@ -43,6 +43,29 @@ func readConfigDoc(t *testing.T, path string) map[string]any {
 	return doc
 }
 
+func TestConfigImportOverrides(t *testing.T) {
+	path := userConfig(t)
+	writeConfigFile(t, path, "import=['targets.toml']\ndefault='work'")
+	writeConfigFile(t, filepath.Join(filepath.Dir(path), "targets.toml"), "[targets.work]\nurl='https://wiki.example.com'\ntoken='canary'\ntimeout='8s'")
+	for _, args := range [][]string{{"set", "targets.work.timeout=3s"}, {"unset", "targets.work.timeout"}} {
+		if code, _, stderr := run(t, append([]string{"config"}, args...)...); code != 0 {
+			t.Fatal(stderr)
+		}
+	}
+	cfg, err := config.Load(path)
+	if err != nil || cfg.Targets["work"].Timeout != "8s" {
+		t.Fatalf("import fallback: %v", err)
+	}
+	code, out, stderr := run(t, "config", "show")
+	if code != 0 || !strings.Contains(out, "targets.work.token = <masked>") || strings.Contains(out+stderr, "canary") {
+		t.Fatal("imported token not masked")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(raw), "canary") || strings.Contains(string(raw), "wiki.example.com") {
+		t.Fatal("import copied to main file")
+	}
+}
+
 // TestConfigShowPrintsPathFileValuesAndDefaults covers US1: the payload names the
 // path, every effective setting and where each value came from.
 func TestConfigShowPrintsPathFileValuesAndDefaults(t *testing.T) {

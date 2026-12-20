@@ -66,16 +66,8 @@ const keyringService = "jget"
 
 // credentialInventory reports the selected document, preserving its source trust.
 func (a *app) credentialInventory(loc libconfig.Location) ([]secret.Credential, error) {
-	doc, err := libconfig.ReadDocument(loc.Path)
-	if err != nil {
-		return nil, err
-	}
-	body, err := toml.Marshal(doc)
-	if err != nil {
-		return nil, errs.Wrap(errs.Config, err, "read credential inventory")
-	}
 	var cfg Config
-	if err := toml.Unmarshal(body, &cfg); err != nil {
+	if err := cfg.loadFile(loc); err != nil {
 		return nil, errs.Wrap(errs.Config, err, "read credential inventory")
 	}
 	creds, err := a.codeHostCredentials(cfg, loc)
@@ -169,7 +161,7 @@ func sessionCredentials(name string) []secret.Credential {
 // effectiveEntries loads the destination the way a run would and flattens it, so
 // every line is a value this file really produces.
 func (a *app) effectiveEntries(loc libconfig.Location, flags *pflag.FlagSet) ([]configcmd.Entry, error) {
-	doc, err := libconfig.ReadDocument(loc.Path)
+	doc, err := libconfig.ReadMerged(loc)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +207,7 @@ func (a *app) settingsFor(loc libconfig.Location) (Config, error) {
 	}
 	cfg := Default()
 	if !loc.Missing {
-		if err := cfg.loadFile(loc.Path); err != nil {
+		if err := cfg.loadFile(loc); err != nil {
 			return Config{}, errs.Wrap(errs.Config, err, "read %s", loc.Path)
 		}
 	}

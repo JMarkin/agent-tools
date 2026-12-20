@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
 
@@ -29,7 +31,8 @@ type ProjectSettings struct {
 	// same reason.
 	CodeHosts []CodeHostEntry
 	// Refusal is why the file was ignored, empty when it was used.
-	Refusal string
+	Refusal   string
+	importErr error
 	// Trusted preserves config-origin trust independently of the file permission gate.
 	Trusted bool
 }
@@ -40,7 +43,10 @@ func LoadSettings(c *Config, path string) ProjectSettings {
 	if reason := settingsTrust(path); reason != "" {
 		return ProjectSettings{Path: path, Refusal: reason}
 	}
-	raw, err := os.ReadFile(path) //nolint:gosec // the path is the discovered project settings file
+	raw, err := libconfig.ReadFile(libconfig.Location{Path: path})
+	if errors.Is(err, libconfig.ErrImport) {
+		return ProjectSettings{Path: path, Refusal: err.Error(), importErr: err}
+	}
 	if err != nil {
 		return ProjectSettings{Path: path, Refusal: fmt.Sprintf("ignoring %s: %v", path, err)}
 	}
@@ -67,7 +73,7 @@ func (a *app) LoadProjectCredentials() {
 		a.diag.Notice("warn", "%s", reason)
 		return
 	}
-	raw, err := os.ReadFile(path) //nolint:gosec // the trust gate ran above
+	raw, err := libconfig.ReadFile(libconfig.Location{Path: path})
 	if err != nil {
 		a.diag.Notice("warn", "ignoring %s: %v", path, err)
 		return

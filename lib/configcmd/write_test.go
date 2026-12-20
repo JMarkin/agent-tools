@@ -71,6 +71,44 @@ func TestSetCreatesThenReplacesTheUserFile(t *testing.T) {
 	}
 }
 
+func TestWriteUsesEffectiveArrayIndex(t *testing.T) {
+	a := newAdapter(t, nil)
+	path := userPath(t, a)
+	writeFile(t, path, "import=['base.toml']\n[[hosts]]\nname='local'")
+	writeFile(t, filepath.Join(filepath.Dir(path), "base.toml"), "[[hosts]]\nname='imported'")
+	for _, args := range [][]string{{"set", "hosts[0].name=wrong"}, {"unset", "hosts[0].name"}} {
+		if _, _, err := runTool(t, a, append([]string{"config"}, args...)...); err == nil {
+			t.Fatal("modified imported index")
+		}
+	}
+	if _, _, err := runTool(t, a, "config", "set", "hosts[1].name=new"); err != nil {
+		t.Fatal(err)
+	}
+	local := func() map[string]any { return readDoc(t, path)["hosts"].([]any)[0].(map[string]any) }
+	if local()["name"] != "new" {
+		t.Fatal("wrong local index")
+	}
+	if _, _, err := runTool(t, a, "config", "unset", "hosts[1].name"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := local()["name"]; ok {
+		t.Fatal("local value survived unset")
+	}
+}
+
+func TestSetRejectsImportConflictBeforeWriting(t *testing.T) {
+	a := newAdapter(t, nil)
+	path := userPath(t, a)
+	writeFile(t, path, "import=['base.toml']")
+	writeFile(t, filepath.Join(filepath.Dir(path), "base.toml"), "timeout=42")
+	if _, _, err := runTool(t, a, "config", "set", "timeout=slow"); err == nil {
+		t.Fatal("accepted conflicting override")
+	}
+	if _, ok := readDoc(t, path)["timeout"]; ok {
+		t.Fatal("invalid override persisted")
+	}
+}
+
 func TestSetAndUnsetKeepKeysTheToolDoesNotKnow(t *testing.T) {
 	a := newAdapter(t, nil)
 	path := userPath(t, a)
@@ -469,6 +507,22 @@ func TestSetLocalCreatesTheIgnoreFile(t *testing.T) {
 }
 
 // TestSetLocalRollsBackTheIgnoreFileWithoutAWrite: a refused batch leaves no trace.
+func TestImportedIndexRefusalLeavesNoIgnoreFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	swapGit(t, config.GitState{InRepo: true})
+	a := tokenAdapter(t)
+	writeFile(t, projectPath(a), "import=['base.toml']")
+	writeFile(t, filepath.Join(a.Tool.Project, "base.toml"), "hosts=['imported']")
+	for _, args := range [][]string{{"set", "--local", "hosts[0]=other"}, {"unset", "--local", "hosts[0]"}} {
+		if _, _, err := runTool(t, a, append([]string{"config"}, args...)...); err == nil {
+			t.Fatal("accepted imported index")
+		}
+		if _, err := os.Stat(filepath.Join(a.Tool.Project, ".gitignore")); !os.IsNotExist(err) {
+			t.Fatal("left .gitignore behind")
+		}
+	}
+}
+
 func TestSetLocalRollsBackTheIgnoreFileWithoutAWrite(t *testing.T) {
 	t.Chdir(t.TempDir())
 	swapGit(t, config.GitState{InRepo: true})

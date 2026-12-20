@@ -45,7 +45,7 @@ func edit(cmd *cobra.Command, a Adapter) error {
 	if err := runEditor(append(argv, loc.Path)); err != nil {
 		return errs.Wrap(errs.Config, err, "run %s", argv[0])
 	}
-	_, err = config.ReadDocument(loc.Path)
+	_, err = config.ReadMerged(loc)
 	return err
 }
 

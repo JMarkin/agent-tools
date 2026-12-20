@@ -29,7 +29,7 @@ func newConfigAdapter() configcmd.Adapter {
 // connection is required, and only when its URL carries no password: that is the
 // case a run cannot recover from on its own.
 func aliasCredentials(loc libconfig.Location) ([]secret.Credential, error) {
-	doc, err := libconfig.ReadDocument(loc.Path)
+	doc, err := libconfig.ReadMerged(loc)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func explicitStorePath(cmd *cobra.Command) string {
 // effectiveStore reports the store as data plus the value readonly falls back to;
 // unknown keys stay, because a document is not a schema.
 func effectiveStore(loc libconfig.Location) ([]configcmd.Entry, error) {
-	doc, err := libconfig.ReadDocument(loc.Path)
+	doc, err := libconfig.ReadMerged(loc)
 	if err != nil {
 		return nil, err
 	}

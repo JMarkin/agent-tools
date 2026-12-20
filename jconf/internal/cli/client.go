@@ -33,7 +33,7 @@ func locateFor(cmd *cobra.Command) (config.Location, error) {
 // sources its location allows.
 func pickTarget(cmd *cobra.Command, loc config.Location) (*config.Target, error) {
 	loggerOf(cmd).Debugf("config: %s", loc.Path)
-	cfg, err := config.Load(loc.Path)
+	cfg, err := config.LoadLocation(loc)
 	if err != nil {
 		return nil, err
 	}

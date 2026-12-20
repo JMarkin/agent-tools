@@ -45,7 +45,7 @@ func credentialStatus(cmd *cobra.Command, a Adapter) error {
 	if err != nil {
 		return err
 	}
-	doc, err := config.ReadDocument(loc.Path)
+	doc, err := config.ReadMerged(loc)
 	if err != nil {
 		return err
 	}

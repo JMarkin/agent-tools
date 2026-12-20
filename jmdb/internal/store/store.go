@@ -163,26 +163,23 @@ func Save(alias, rawURL, drv string) error {
 
 // SaveReadOnly stores a connection with its protection and makes it active.
 func SaveReadOnly(alias, rawURL, drv string, readOnly bool) error {
-	data, err := load()
+	_, location, err := load()
 	if err != nil {
 		return err
 	}
-	data.Connections[alias] = Conn{URL: rawURL, Driver: drv, ReadOnly: readOnly}
-	data.Active = &alias
-	return write(data)
+	return write(location.Path, alias, &Conn{URL: rawURL, Driver: drv, ReadOnly: readOnly})
 }
 
 // SetActive reports false when alias is unknown.
 func SetActive(alias string) (bool, error) {
-	data, err := load()
+	data, location, err := load()
 	if err != nil {
 		return false, err
 	}
 	if _, ok := data.Connections[alias]; !ok {
 		return false, nil
 	}
-	data.Active = &alias
-	return true, write(data)
+	return true, write(location.Path, alias, nil)
 }
 
 // Active resolves JMDB_URL first, then the stored active alias. A trusted store
@@ -191,11 +188,7 @@ func Active() (Info, bool, error) {
 	if rawURL := os.Getenv("JMDB_URL"); rawURL != "" {
 		return Info{Alias: "env", URL: rawURL, Driver: driver.Detect(rawURL)}, true, nil
 	}
-	location, err := Locate()
-	if err != nil {
-		return Info{}, false, err
-	}
-	data, err := load()
+	data, location, err := load()
 	if err != nil {
 		return Info{}, false, err
 	}
@@ -214,11 +207,7 @@ func Active() (Info, bool, error) {
 // Lookup returns one saved connection with its password attached, so a command
 // can open a connection that is not the active one.
 func Lookup(alias string) (Conn, bool, error) {
-	location, err := Locate()
-	if err != nil {
-		return Conn{}, false, err
-	}
-	data, err := load()
+	data, location, err := load()
 	if err != nil {
 		return Conn{}, false, err
 	}
@@ -236,7 +225,7 @@ func Lookup(alias string) (Conn, bool, error) {
 // List returns every saved connection without resolving passwords: completing an
 // alias must not run a keychain query per candidate.
 func List() (map[string]Conn, error) {
-	data, err := load()
+	data, _, err := load()
 	if err != nil {
 		return nil, err
 	}
@@ -323,36 +312,40 @@ func Redact(rawURL string) string { return driver.Redact(rawURL) }
 // publish: *** stored there would be a password no server accepts.
 func WithoutPassword(rawURL string) string { return driver.WithoutPassword(rawURL) }
 
-func load() (*contents, error) {
-	data := &contents{Connections: map[string]Conn{}}
-	// Locate, not Path: Path swallows a refusal and would read as "no connections".
+func load() (*contents, libconfig.Location, error) {
 	location, err := Locate()
 	if err != nil {
-		return nil, err
+		return nil, location, err
 	}
-	raw, err := os.ReadFile(location.Path) // #nosec G304 -- path comes from the user's flag, env or home.
-	if errors.Is(err, os.ErrNotExist) {
-		return data, nil
+	data := &contents{Connections: map[string]Conn{}}
+	raw, err := libconfig.ReadFile(location)
+	if location.Missing && errors.Is(err, os.ErrNotExist) {
+		return data, location, nil
+	}
+	if err == nil {
+		err = toml.Unmarshal(raw, data)
 	}
 	if err != nil {
-		return nil, err
+		return nil, location, fmt.Errorf("parse %s: %w", location.Path, err)
 	}
-	if err := toml.Unmarshal(raw, data); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", location.Path, err)
-	}
-	if data.Connections == nil {
-		data.Connections = map[string]Conn{}
-	}
-	return data, nil
+	return data, location, nil
 }
 
-func write(data *contents) error {
-	path := Path()
+func write(path, alias string, conn *Conn) error {
+	// Never copy imported aliases or vault settings into the root document.
+	doc, err := libconfig.ReadDocument(path)
+	if err != nil {
+		return err
+	}
+	doc["active"] = alias
+	if conn != nil {
+		setConnection(doc, alias, conn)
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	raw, err := toml.Marshal(data)
+	raw, err := toml.Marshal(doc)
 	if err != nil {
 		return err
 	}
@@ -367,6 +360,27 @@ func write(data *contents) error {
 		return err
 	}
 	return nil
+}
+
+func setConnection(doc map[string]any, alias string, conn *Conn) {
+	connections, _ := doc["connections"].(map[string]any)
+	if connections == nil {
+		connections = map[string]any{}
+		doc["connections"] = connections
+	}
+	if _, imports := doc["import"]; !imports {
+		connections[alias] = conn
+		return
+	}
+	table, _ := connections[alias].(map[string]any)
+	if table == nil {
+		table = map[string]any{}
+		connections[alias] = table
+	}
+	table["url"] = conn.URL
+	table["driver"] = conn.Driver
+	// An omitted false would inherit readonly = true from an import.
+	table["readonly"] = conn.ReadOnly
 }
 
 // ensureIgnoreEntry keeps a project store and its temp names out of git: a converted

@@ -530,7 +530,7 @@ func configOrFail(t *testing.T) Config {
 		t.Fatalf("locate config: %v", err)
 	}
 	c := Default()
-	if err := c.loadFile(loc.Path); err != nil {
+	if err := c.loadFile(loc); err != nil {
 		t.Fatalf("load config: %v", err)
 	}
 	c.applyEnv()

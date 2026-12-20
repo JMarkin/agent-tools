@@ -90,6 +90,25 @@ func mail(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errOut.String()
 }
 
+func TestConfigImportedAccounts(t *testing.T) {
+	configHome(t)
+	path := mailConfig(t)
+	if err := os.Rename(path, filepath.Join(filepath.Dir(path), "accounts.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("import=['accounts.toml']"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := mail(t, "config", "show")
+	if code != 0 || strings.Contains(out+stderr, mailPassword) || !strings.Contains(out, "accounts.work.password = <masked>") {
+		t.Fatal("imported password not masked")
+	}
+	creds, err := accountCredentials(libconfig.Location{Path: path})
+	if err != nil || len(creds) != 2 || creds[0].Trusted || creds[1].Trusted {
+		t.Fatalf("project account trust: %v", err)
+	}
+}
+
 func TestConfigPrintsDefaultsWithoutAFile(t *testing.T) {
 	home := configHome(t)
 

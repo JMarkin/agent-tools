@@ -144,6 +144,13 @@ it came from, never the value.
 A host you have not declared is not a repository host: its link keeps the page conversion.
 Issue, pull-request, merge-request, wiki and gist links keep it too, on every kind.
 
+Set `import = ["hosts.toml"]` at the top of `settings.toml` to share TOML settings.
+Paths resolve relative to the settings file. Imports cannot import other files.
+Arrays append in order; later values override earlier ones, main file last.
+Project settings replace user settings and confine imports to `.jget/`.
+On Unix, secret imports require the current owner and mode `0400` or `0600`.
+`config set` and `unset` edit only the main file. Never inspect a secret file.
+
 ### A 404 on a private repository is not a permission error
 
 Every host answers `404`, not `403`, for a repository the credential cannot see, so the

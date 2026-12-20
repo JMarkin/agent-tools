@@ -135,9 +135,14 @@ func Locate(explicit string) (libconfig.Location, error) {
 	return libconfig.Locate(Tool, explicit)
 }
 
-// Load reads and validates the file at path.
+// Load treats a caller-supplied path like an explicit config flag.
 func Load(path string) (*Config, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 — path comes from the user's own config env or home.
+	return LoadLocation(libconfig.Location{Path: path, Trusted: true})
+}
+
+func LoadLocation(loc libconfig.Location) (*Config, error) {
+	path := loc.Path
+	raw, err := libconfig.ReadFile(loc)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, liberrs.New(liberrs.Code(errs.CodeConfig),
 			"no config at %s: set JMMMAIL_CONFIG or create the file", path).

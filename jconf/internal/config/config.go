@@ -82,9 +82,14 @@ type Target struct {
 	vault VaultConfig
 }
 
-// Load reads and validates the file at path.
+// Load treats a caller-supplied path like an explicit config flag.
 func Load(path string) (*Config, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- path comes from the user's env or home.
+	return LoadLocation(libconfig.Location{Path: path, Trusted: true})
+}
+
+func LoadLocation(loc libconfig.Location) (*Config, error) {
+	path := loc.Path
+	raw, err := libconfig.ReadFile(loc)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errs.New(errs.Config, "no config at %s", path).
 			WithHint("run `jconf config init`, or set %s", EnvPath)

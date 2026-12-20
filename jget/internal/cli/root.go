@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
+	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/upgrade"
@@ -44,7 +46,7 @@ type app struct {
 	project ProjectSettings
 	// cfgPath is the config file the run resolved, used to name it in hints.
 	cfgPath string
-	// configErr fails the run when --config or JGET_CONFIG named a missing file.
+	// Missing explicit files and broken imports must not silently enable defaults.
 	configErr error
 	// hosts caches the resolved code hosts: resolving twice would repeat the
 	// duplicate-origin warning.
@@ -128,7 +130,7 @@ func newApp(out, errOut io.Writer, in io.Reader) *app {
 // loadConfig resolves the config file and the environment, and reports why a
 // file was ignored. Nothing is created and a missing file is not an error.
 func (a *app) loadConfig(explicit string) {
-	a.cfg, a.project = Default(), ProjectSettings{}
+	a.cfg, a.project, a.configErr = Default(), ProjectSettings{}, nil
 	loc, err := locate(explicit)
 	if err != nil {
 		a.diag.Notice("warn", "config file ignored: %v", err)
@@ -144,27 +146,37 @@ func (a *app) loadConfig(explicit string) {
 		return
 	case loc.Missing:
 	case loc.Trusted:
-		if err := a.cfg.loadFile(loc.Path); err != nil {
+		if err := a.cfg.loadFile(loc); err != nil {
+			if errors.Is(err, libconfig.ErrImport) {
+				a.configErr = err
+				return
+			}
 			a.diag.Notice("warn", "config file ignored: %v", err)
 		}
 	default:
-		// File permissions permit literals, but never grant access to secret stores.
-		path, err := filepath.Abs(loc.Path)
-		if err != nil {
-			path = loc.Path
-		}
-		a.project = LoadSettings(&a.cfg, path)
-		a.project.Trusted = loc.Trusted
-		if a.project.Refusal != "" {
-			a.diag.Notice("warn", "%s", a.project.Refusal)
-		}
-		a.LoadProjectCredentials()
+		a.loadProjectConfig(loc.Path)
 	}
 	a.cfg.applyEnv()
 	// A duplicate origin could send the wrong token, so it is never silent.
 	for _, warning := range duplicateOrigins(a.project.Instances, a.cfg.Confluence.Instances) {
 		a.diag.Notice("warn", "%s", warning)
 	}
+}
+
+// File permissions permit literals, but never grant access to secret stores.
+func (a *app) loadProjectConfig(path string) {
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	a.project = LoadSettings(&a.cfg, path)
+	if a.project.importErr != nil {
+		a.configErr = a.project.importErr
+		return
+	}
+	if a.project.Refusal != "" {
+		a.diag.Notice("warn", "%s", a.project.Refusal)
+	}
+	a.LoadProjectCredentials()
 }
 
 // applyConfigFlag resolves the config again when --config names a file. The file

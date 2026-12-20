@@ -42,15 +42,15 @@ func setValues(cmd *cobra.Command, a Adapter, assignments []string) error {
 	if err != nil {
 		return err
 	}
-	undo, err := prepareLocal(cmd, loc)
-	if err != nil {
-		return err
-	}
 	doc, err := config.ReadDocument(loc.Path)
 	if err != nil {
 		return err
 	}
-	if err := config.SetValues(doc, assignments); err != nil {
+	if err := loc.SetValues(doc, assignments); err != nil {
+		return err
+	}
+	undo, err := prepareLocal(cmd, loc)
+	if err != nil {
 		return err
 	}
 	if err := refuseSecrets(a, loc.Path, assignments); err != nil {
@@ -83,22 +83,21 @@ func unsetValue(cmd *cobra.Command, a Adapter, key string) error {
 	if err != nil {
 		return err
 	}
-	undo, err := prepareLocal(cmd, loc)
-	if err != nil {
-		return err
-	}
 	doc, err := config.ReadDocument(loc.Path)
 	if err != nil {
 		return err
 	}
-	found, err := config.UnsetValue(doc, key)
+	found, err := loc.UnsetValue(doc, key)
 	if err != nil {
 		return err
 	}
 	if !found {
-		undo()
 		fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s is not set\n", loc.Path, key)
 		return nil
+	}
+	undo, err := prepareLocal(cmd, loc)
+	if err != nil {
+		return err
 	}
 	if err := publish(loc, doc); err != nil {
 		undo()
@@ -110,6 +109,9 @@ func unsetValue(cmd *cobra.Command, a Adapter, key string) error {
 // publish encodes the document and replaces the file, or creates it when this
 // command would be its first writer.
 func publish(loc config.Location, doc map[string]any) error {
+	if _, err := config.MergeImports(loc, doc); err != nil {
+		return err
+	}
 	body, err := toml.Marshal(doc)
 	if err != nil {
 		return errs.Wrap(errs.Config, err, "encode %s", loc.Path)

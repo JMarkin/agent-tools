@@ -31,7 +31,7 @@ func loadForCompletion(cmd *cobra.Command) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return config.Load(location.Path)
+	return config.LoadLocation(location)
 }
 
 // completeFolders offers the folders already cached for the account; it must

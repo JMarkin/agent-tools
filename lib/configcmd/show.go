@@ -2,7 +2,6 @@ package configcmd
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,18 +9,12 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/ref"
 )
 
 // masked replaces a whole value: no prefix, suffix or length of it survives.
 const masked = "<masked>"
-
-// conservativeRE is the fallback for keys the tool does not classify. It masks a
-// little too much rather than printing a credential back.
-var conservativeRE = regexp.MustCompile(`(?i)(password|token|secret|passwd|pwd|api_key|credential|auth)`)
-
-// userinfoRE matches scheme://user:password@, a credential no key name reveals.
-var userinfoRE = regexp.MustCompile(`://[^/@\s]+@`)
 
 func showCommand(a Adapter) *cobra.Command {
 	return &cobra.Command{
@@ -87,11 +80,7 @@ func credential(a Adapter, key string, value any) (envName string, secret bool) 
 			return env, true
 		}
 	}
-	if conservativeRE.MatchString(key) {
-		return "", true
-	}
-	text, ok := value.(string)
-	return "", ok && userinfoRE.MatchString(text)
+	return "", config.Sensitive(key, value)
 }
 
 // flattenAll expands nested tables and arrays into one dotted-key list.

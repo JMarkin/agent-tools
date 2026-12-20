@@ -138,6 +138,7 @@ func TestShowMasksEveryCredentialShape(t *testing.T) {
 			{Key: "endpoint", Value: "https://bob:hunter2@example.com/x", Origin: "default"},
 			{Key: "public", Value: "https://example.com/x", Origin: "env"},
 			{Key: "api_key", Value: "credentialLikeValue", Origin: "flag"},
+			{Key: "sql", Value: "postgres://db/app?ssl%70assword=canary", Origin: "file"},
 		}, nil
 	})
 	a.SecretKey = func(key string) (string, bool) {
@@ -154,6 +155,7 @@ func TestShowMasksEveryCredentialShape(t *testing.T) {
 		`db.password = <masked> # file`,
 		`endpoint = <masked> # default`,
 		`public = "https://example.com/x" # env`,
+		`sql = <masked> # file`,
 		`targets.work.token = <masked> # file`,
 		"",
 	}, "\n")

@@ -59,7 +59,7 @@ func openApp(cmd *cobra.Command, needBackend bool) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(location.Path)
+	cfg, err := config.LoadLocation(location)
 	if err != nil {
 		return nil, err
 	}

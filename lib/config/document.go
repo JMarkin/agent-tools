@@ -33,13 +33,17 @@ func ReadDocument(path string) (map[string]any, error) {
 // they name. The batch applies completely or not at all, so a refused write
 // never leaves a document half-changed.
 func SetValues(doc map[string]any, assignments []string) error {
+	return Location{}.SetValues(doc, assignments)
+}
+
+func (loc Location) SetValues(doc map[string]any, assignments []string) error {
 	work := cloneDoc(doc)
 	for _, raw := range assignments {
 		key, value, err := parseAssignment(raw)
 		if err != nil {
 			return err
 		}
-		steps, err := parseKey(key)
+		steps, err := loc.localSteps(doc, key)
 		if err != nil {
 			return err
 		}
@@ -54,12 +58,43 @@ func SetValues(doc map[string]any, assignments []string) error {
 // UnsetValue removes key and reports whether it was there. A missing key is not
 // an error: `config unset` stays quiet on an already absent value.
 func UnsetValue(doc map[string]any, key string) (bool, error) {
-	steps, err := parseKey(key)
+	return Location{}.UnsetValue(doc, key)
+}
+
+func (loc Location) UnsetValue(doc map[string]any, key string) (bool, error) {
+	steps, err := loc.localSteps(doc, key)
 	if err != nil {
 		return false, err
 	}
 	_, found, err := cut(doc, key, "", steps)
 	return found, err
+}
+
+// Only the first array is concatenated. Its elements keep their own nested indices.
+func (loc Location) localSteps(doc map[string]any, key string) ([]keyStep, error) {
+	steps, err := parseKey(key)
+	imports, ok := doc["import"]
+	if err != nil || !ok || loc.Path == "" || !strings.Contains(key, "[") || steps[0].name == "import" {
+		return steps, err
+	}
+	base, err := MergeImports(loc, map[string]any{"import": imports})
+	if err != nil {
+		return nil, err
+	}
+	var node any = base
+	for i, step := range steps {
+		if step.array {
+			items, _ := node.([]any)
+			if step.index < len(items) {
+				return nil, errs.New(errs.Usage, "%q belongs to an imported array; edit the source file", key)
+			}
+			steps[i].index -= len(items)
+			break
+		}
+		table, _ := node.(map[string]any)
+		node = table[step.name]
+	}
+	return steps, nil
 }
 
 // parseAssignment splits "key=value" at the first '=' and parses the value.

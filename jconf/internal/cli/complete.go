@@ -16,7 +16,7 @@ func completeTargets(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.
 	if err != nil {
 		return nil, cobrahelp.NoFileComp
 	}
-	cfg, err := config.Load(loc.Path)
+	cfg, err := config.LoadLocation(loc)
 	if err != nil {
 		return nil, cobrahelp.NoFileComp
 	}

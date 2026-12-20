@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"maps"
 	"net/url"
 	"os"
@@ -259,15 +260,20 @@ func locate(explicit string) (libconfig.Location, error) {
 }
 
 // loadFile merges a TOML file into the config. A missing file is not an error.
-func (c *Config) loadFile(path string) error {
-	b, err := os.ReadFile(path) //nolint:gosec // path comes from the resolved config home
+func (c *Config) loadFile(loc libconfig.Location) error {
+	b, err := libconfig.ReadFile(loc)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return err
 	}
-	return toml.Unmarshal(b, c)
+	probe := *c
+	if err := toml.Unmarshal(b, &probe); err != nil {
+		return err
+	}
+	*c = probe
+	return nil
 }
 
 // applyEnv applies the documented JGET_* variables.

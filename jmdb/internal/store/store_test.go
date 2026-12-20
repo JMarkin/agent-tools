@@ -697,3 +697,69 @@ func TestActiveRefusesAReferenceInAnUntrustedStore(t *testing.T) {
 		t.Fatal("Active() resolved a keyring reference from an untrusted store")
 	}
 }
+
+func TestImportedConnectionsStayInTheirFile(t *testing.T) {
+	setup(t)
+	path := filepath.Join(".jmdb", "config.toml")
+	hosts := filepath.Join(".jmdb", "hosts.toml")
+	const body = `active = "prod"
+[connections.prod]
+url = "postgres://app@db/prod"
+driver = "postgres"
+readonly = true
+[connections.other]
+url = "sqlite:///tmp/other.db"
+driver = "sqlite"
+[vault]
+address = "https://vault.example.com"
+`
+	seed(t, hosts, body)
+	seed(t, path, `import = ["hosts.toml"]
+custom = "keep"
+[connections.prod]
+url = "postgres://app@local/prod"
+`)
+	t.Setenv("JMDB_PROD_PASSWORD", "unused")
+	info, ok, err := store.Active()
+	if err != nil || !ok || info.URL != "postgres://app@local/prod" || !info.ReadOnly || info.Driver != "postgres" {
+		t.Fatalf("Active() = %+v, %v, %v", info, ok, err)
+	}
+	if ok, err := store.SetActive("other"); err != nil || !ok {
+		t.Fatalf("SetActive() = %v, %v", ok, err)
+	}
+	doc, err := libconfig.ReadDocument(path)
+	if err != nil || doc["active"] != "other" || bytes.Contains(readStore(t, path), []byte("driver")) {
+		t.Fatalf("SetActive copied imported fields or failed: %v", err)
+	}
+	if err := store.Save("prod", "sqlite:///tmp/new.db", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	conn, ok, err := store.Lookup("prod")
+	if err != nil || !ok || conn.ReadOnly || conn.URL != "sqlite:///tmp/new.db" {
+		t.Fatalf("Lookup() = %+v, %v, %v", conn, ok, err)
+	}
+	list, err := store.List()
+	if err != nil || list["other"].Driver != "sqlite" {
+		t.Fatalf("lost imported connection: %v", err)
+	}
+	doc, err = libconfig.ReadDocument(path)
+	if err != nil || doc["custom"] != "keep" || doc["vault"] != nil || bytes.Contains(readStore(t, path), []byte("other")) {
+		t.Fatalf("unexpected root after Save: %v", err)
+	}
+	if string(readStore(t, hosts)) != body {
+		t.Fatal("import changed")
+	}
+}
+
+func TestInvalidImportBlocksSave(t *testing.T) {
+	setup(t)
+	path := filepath.Join(".jmdb", "config.toml")
+	seed(t, "outside.toml", storeBody("postgres://db/prod"))
+	for _, name := range []string{"../outside.toml", "missing.toml"} {
+		body := `import = ["` + name + `"]`
+		seed(t, path, body)
+		if err := store.Save("new", "sqlite:///tmp/new.db", "sqlite"); err == nil || string(readStore(t, path)) != body {
+			t.Errorf("Save did not reject %q without writing", name)
+		}
+	}
+}
