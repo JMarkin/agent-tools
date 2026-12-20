@@ -10,9 +10,61 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/spf13/cobra"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/upgrade"
 )
+
+func TestUpgradeSkipsConfig(t *testing.T) {
+	if upgrade.Disabled() {
+		t.Skip("upgrade disabled in this build")
+	}
+	t.Setenv("JGET_CONFIG", filepath.Join(inTempHome(t), "missing.toml"))
+	a := defaultApp(&bytes.Buffer{}, &bytes.Buffer{}, nil)
+	args := []string{"--config", "missing.toml", "upgrade"}
+	root := a.rootForArgs(args)
+	cmd, _, err := root.Find(args)
+	if err != nil || cmd.Name() != "upgrade" {
+		t.Fatalf("find upgrade: %v, %v", cmd, err)
+	}
+	if a.configErr != nil {
+		t.Fatalf("loaded config before upgrade: %v", a.configErr)
+	}
+	cmd.RunE = func(*cobra.Command, []string) error { return nil }
+	root.SetArgs(args)
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrintConfigRejectsUpgrade(t *testing.T) {
+	if upgrade.Disabled() {
+		t.Skip("upgrade disabled in this build")
+	}
+	var out, stderr bytes.Buffer
+	if code := Main([]string{"--print-config", "upgrade"}, &out, &stderr); code != int(errs.Usage) || !strings.Contains(stderr.String(), "--print-config") {
+		t.Fatalf("exit = %d, stderr = %s", code, &stderr)
+	}
+}
+
+func TestOfflineSkipsUpgradeNotice(t *testing.T) {
+	path := filepath.Join(inTempHome(t), "offline.toml")
+	workDir(t)
+	t.Setenv(Tool.Env, "")
+	if err := os.WriteFile(path, []byte("offline = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := notifyUpgrade
+	t.Cleanup(func() { notifyUpgrade = old })
+	notifyUpgrade = func(*cobra.Command) { t.Fatal("unexpected upgrade check") }
+	for _, args := range [][]string{{"--offline", "version"}, {"--config", path, "version"}, {"--print-config"}} {
+		var out, stderr bytes.Buffer
+		if code := Main(args, &out, &stderr); code != int(errs.OK) {
+			t.Fatalf("%v: exit = %d, stderr = %s", args, code, &stderr)
+		}
+	}
+}
 
 // inTempHome points every XDG directory at a fresh temp tree.
 func inTempHome(t *testing.T) string {

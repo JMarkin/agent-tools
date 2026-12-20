@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/spf13/cobra"
+
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/cache"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
@@ -473,6 +475,9 @@ func TestSyncForceSurfacesTheFailure(t *testing.T) {
 }
 
 func TestListNeedsNoPasswordWithSyncNever(t *testing.T) {
+	old := notifyUpgrade
+	t.Cleanup(func() { notifyUpgrade = old })
+	notifyUpgrade = func(*cobra.Command) { t.Fatal("unexpected upgrade check") }
 	h := newHarness(t)
 	h.seed("1", "Inbox", "тема", "ip@example.com", time.Date(2026, 11, 12, 9, 14, 0, 0, time.UTC), false)
 	if code := h.run("list"); code != errs.CodeOK {

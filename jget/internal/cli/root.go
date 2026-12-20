@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -20,10 +21,13 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/upgrade"
 )
 
 // version is reported by --version and `jget version`; a var, ldflags cannot set a const.
 var version = "dev"
+
+var notifyUpgrade = upgrade.Notify
 
 // The engine build stamp: nix/package.nix sets both through ldflags, so what
 // this binary expects can be printed without booting anything.
@@ -70,8 +74,8 @@ func Main(args []string, out, errOut io.Writer) int {
 
 // MainWithInput runs the command tree with an explicit stdin.
 func MainWithInput(args []string, out, errOut io.Writer, in io.Reader) int {
-	a := newApp(out, errOut, in)
-	root := newRoot(a)
+	a := defaultApp(out, errOut, in)
+	root := a.rootForArgs(args)
 	root.SetArgs(args)
 	// An interrupt must reach the renderer so its machine stops with the process.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -96,10 +100,27 @@ func NewRootWithInput(out, errOut io.Writer, in io.Reader) *cobra.Command {
 	return newRoot(newApp(out, errOut, in))
 }
 
-// newApp loads the configuration and binds the streams.
-func newApp(out, errOut io.Writer, in io.Reader) *app {
+func defaultApp(out, errOut io.Writer, in io.Reader) *app {
 	a := &app{cfg: Default(), out: out, errOut: errOut, in: in}
 	a.bindDiagnostics()
+	return a
+}
+
+func (a *app) rootForArgs(args []string) *cobra.Command {
+	// Config supplies flag defaults and may access credentials. Resolve upgrade before loading it.
+	if slices.Contains(args, "upgrade") {
+		root := newRoot(a)
+		if cmd, _, err := root.Find(args); err == nil && cmd.Name() == "upgrade" {
+			return root
+		}
+	}
+	a.loadConfig("")
+	return newRoot(a)
+}
+
+// newApp loads the configuration and binds the streams.
+func newApp(out, errOut io.Writer, in io.Reader) *app {
+	a := defaultApp(out, errOut, in)
 	a.loadConfig("")
 	return a
 }
@@ -219,6 +240,7 @@ func newRoot(a *app) *cobra.Command {
 	root.AddCommand(a.versionCmd(), a.fetchCmd(), a.cacheCmd(), a.cookiesCmd(), a.sessionCmd(), a.contextCmd(), a.submitCmd(), a.loginCmd(), a.otpCmd(), a.doctorCmd(), a.validateCmd(), a.benchCmd(), a.fingerprintCmd(), a.browserCmd(), a.engineCmd())
 	root.SetOut(a.out)
 	root.SetErr(a.errOut)
+	upgrade.Register(root)
 	return root
 }
 
@@ -289,10 +311,37 @@ func exactlyOne(name string) cobra.PositionalArgs {
 
 // preRun validates the configuration and handles --print-config.
 func (a *app) preRun(cmd *cobra.Command, _ []string) error {
-	// Tab must work even with a broken config; cobra runs this hook for __complete too.
-	if cmd.Name() == cobra.ShellCompRequestCmd {
+	// Completion and self-update must work even with a broken config.
+	switch cmd.Name() {
+	case "upgrade":
+		if a.cfg.PrintConfig {
+			return errs.New(errs.Usage, "--print-config cannot be used with upgrade")
+		}
+		return nil
+	case cobra.ShellCompRequestCmd:
 		return nil
 	}
+	if err := a.prepareConfig(cmd); err != nil {
+		return err
+	}
+	if !a.cfg.PrintConfig {
+		if !a.cfg.Offline {
+			notifyUpgrade(cmd.Root())
+		}
+		return nil
+	}
+	rendered, err := a.printableConfig()
+	if err != nil {
+		return errs.Wrap(errs.Failure, err, "render configuration")
+	}
+	if _, err := io.WriteString(a.out, rendered); err != nil {
+		return errs.Wrap(errs.Failure, err, "write configuration")
+	}
+	a.printed = true
+	return nil
+}
+
+func (a *app) prepareConfig(cmd *cobra.Command) error {
 	if err := a.applyConfigFlag(cmd); err != nil {
 		return err
 	}
@@ -310,17 +359,6 @@ func (a *app) preRun(cmd *cobra.Command, _ []string) error {
 	if a.cfg.GuardBypass {
 		a.diag.Notice("warn", "guard bypass enabled: bodies are delivered unscanned")
 	}
-	if !a.cfg.PrintConfig {
-		return nil
-	}
-	rendered, err := a.printableConfig()
-	if err != nil {
-		return errs.Wrap(errs.Failure, err, "render configuration")
-	}
-	if _, err := io.WriteString(a.out, rendered); err != nil {
-		return errs.Wrap(errs.Failure, err, "write configuration")
-	}
-	a.printed = true
 	return nil
 }
 

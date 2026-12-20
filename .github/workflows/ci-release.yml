@@ -156,6 +156,10 @@ jobs:
           make test
           make lint
 
+      - name: Test standalone upgrades
+        if: ${{ !matrix.gate }}
+        run: go test ./lib/upgrade
+
       - name: Build and package
         shell: bash
         env:

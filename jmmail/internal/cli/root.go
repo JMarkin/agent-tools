@@ -15,10 +15,13 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/upgrade"
 )
 
 // Version is set at build time with -ldflags.
 var Version = "dev"
+
+var notifyUpgrade = upgrade.Notify
 
 // Execute runs jmmail with the process streams and returns its exit code.
 func Execute() int {
@@ -55,7 +58,16 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	}
 	root.SetOut(stdout)
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		return validateEnumFlags(cmd)
+		if cmd.Name() == "upgrade" {
+			return nil
+		}
+		if err := validateEnumFlags(cmd); err != nil {
+			return err
+		}
+		if syncMode != syncNever {
+			notifyUpgrade(root)
+		}
+		return nil
 	}
 	root.PersistentFlags().StringVarP(&account, "account", "a", "", "account name from the config")
 	root.PersistentFlags().StringVar(&syncMode, "sync", syncAuto, "sync policy: auto|never|force")
@@ -80,6 +92,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		newTasksCmd(),
 		newSnapCmd(),
 	)
+	upgrade.Register(root)
 	return root
 }
 

@@ -15,6 +15,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/cobrahelp"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/configcmd"
 	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/upgrade"
 )
 
 // version is stamped by the nix build; a plain go build reports dev.
@@ -31,6 +32,7 @@ func ExecuteArgs(args []string, stdout, stderr io.Writer) int {
 	root := newRoot(stdout)
 	root.SetErr(stderr)
 	root.SetArgs(args)
+	upgrade.Notify(root)
 	err := root.Execute()
 	if err == nil {
 		return int(errs.OK)
@@ -83,6 +85,9 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		if opts.token != "" { // a diagnostic can echo a flag value, so mask it before any check
 			errs.Register(opts.token)
 		}
+		if cmd.Name() == "upgrade" {
+			return nil
+		}
 		return output.CheckFormat(opts.format)
 	}
 	flags := root.PersistentFlags()
@@ -96,6 +101,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	cobrahelp.CompleteFlag(root, "target", completeTargets)
 	root.AddCommand(newPageCmd(), newCommentCmd(), newAttachmentCmd(), newLabelCmd(), newSearchCmd())
 	configcmd.Add(root, newConfigAdapter(root))
+	upgrade.Register(root)
 	return root
 }
 

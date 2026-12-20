@@ -134,6 +134,10 @@ $exp"
 		fail "$tool reported \"$actual\", expected \"$expected\""
 	fi
 
+	"$bin" upgrade --help >"$work/upgrade.help"
+	grep -q 'Update this tool from GitHub Releases' "$work/upgrade.help" ||
+		fail "$tool is missing the upgrade command"
+
 	check_deps "$bin" "$tool"
 	if [ -f "$unpack/$tool/bin/yara_x_capi.dll" ]; then
 		check_deps "$unpack/$tool/bin/yara_x_capi.dll" "yara_x_capi.dll"

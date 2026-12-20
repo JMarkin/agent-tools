@@ -17,6 +17,7 @@ import (
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/upgrade"
 )
 
 // Version is set at build time with -ldflags; release provenance is part of the agent contract.
@@ -32,6 +33,7 @@ func ExecuteArgs(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := newRoot(stdin, stdout)
 	root.SetErr(stderr)
 	root.SetArgs(args)
+	upgrade.Notify(root)
 	err := root.Execute()
 	if err == nil {
 		return dberr.CodeOK
@@ -59,6 +61,9 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 	root.SetIn(stdin)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return dberr.Usage(err.Error()) })
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		if cmd.Name() == "upgrade" {
+			return nil
+		}
 		flags := cmd.Root().PersistentFlags()
 		path, _ := flags.GetString("config")
 		if flags.Changed("config") && path == "" {
@@ -81,6 +86,7 @@ func newRoot(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		newRecipeCmd(),
 	)
 	configcmd.Add(root, newConfigAdapter())
+	upgrade.Register(root)
 	return root
 }
 
