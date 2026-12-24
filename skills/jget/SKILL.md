@@ -52,6 +52,29 @@ it is treated as a URL. A directory fails with exit 1.
 The content type is sniffed from the first bytes; `--content-type` overrides it
 when a tool knows better.
 
+## Select rendered Markdown
+
+```sh
+jget fetch https://example.com/docs --toc
+jget fetch https://example.com/docs --section Deploy --max-tokens 800
+jget fetch https://example.com/docs --offline --lines 20:40 -o fragment.md
+```
+
+Only `fetch` accepts one selector. Count rendered lines, not source lines,
+including blanks, from 1. Use N, A:B, :B or A: inclusive. Match a unique
+case-sensitive heading including descendants. The outline shows ranges.
+This also applies to Git/Gist, stdin and local files. Never combine with
+raw HTML, route-only, diff, focus, JSON path or guard bypass. Raw results fail (2).
+
+The tool still acquires and scans the whole source. Treat stderr guard counts
+as warnings about the entire document, even outside the excerpt. Never bypass
+guards to recover a selection. The archive keeps full renditions, not excerpts.
+Online reads replace unverified candidates by fetching anew. Offline and
+`--at` reject unverifiable scans (9); missing session entries return 11.
+Changing cookies may require an online read. Check incoming truncation.
+The token cap applies after selection. For the full selection use `-o`
+with a new file outside the archive and no symlink parents (0600).
+
 ## Bound the cost
 
 ```sh

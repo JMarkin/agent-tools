@@ -114,6 +114,45 @@ Flags shared across the commands that read or write:
 | `--limit N` / `--all` | pagination; default `--limit 25` |
 | `--force` | required by `page delete` and `attachment delete` |
 
+## Read locally first
+
+```sh
+jconf page get 123 --path
+jconf page get 123 --offline --toc
+jconf page get 123 --offline --section Deploy
+jconf page get 123 --offline --lines 2:6
+```
+
+Start with `--path`, then use read-only local tools on the returned complete
+Markdown file. Never edit, stage or share the snapshot. Use separate targets
+per server and account. Revocation does not erase private copies.
+Normal reads probe the version. Check `:miss`, `:hit`, `:refreshed`,
+`:offline` or `:no-cache`. Disclose `:stale` and its `:error:...` reason,
+even on exit 0 (including 401/403/404). Never turn stale or offline text
+directly into an edit. Use `--no-cache` for a live read without fallback.
+
+Choose one Markdown selector instead of `--path`. Count blank lines from 1;
+N, A:B, :B and A: are inclusive. Outline rows give ranges. Match a unique
+case-sensitive heading with descendants. `:partial` marks selection;
+`:truncated` means stdout lost data. Use `-o` outside the cache for the
+uncapped selection. The cache path always identifies the full page.
+
+### Preview a pinned edit
+
+```sh
+jconf page get 123 --no-cache --max-bytes 0
+jconf page update 123 --version 8 --old-text "port: 8080" --new-text "port: 9090" --dry-run --max-bytes 0
+```
+
+Use the observed live version, not the example pin. Use the ID or an ID URL
+under the configured origin and base path. Replace one unique plain text
+span; an empty new value deletes it. Alternatively use `--lines 5:7
+--body-file replacement.md` for complete plain paragraphs only. Do not mix
+these forms with each other, section, raw storage, title or parent changes.
+Inspect the entire preview, including changes past byte 20000. Publish the
+same pinned request without dry-run only when authorized. Never retry a PUT
+after a conflict (7), redirect or refresh warning. Re-read live first.
+
 ## Commands
 
 ### page — read and change wiki pages
@@ -197,12 +236,14 @@ JSON document per command; errors stay one plain line at any format.
 ```
 id=123456789 space=DEV version=7 updated=2026-11-30T13:00:00Z parent=111222333 title="Runbook"
 url=https://confluence.internal/wiki/spaces/DEV/pages/123456789/Runbook
+tags=:hit
+path=/home/user/.config/jconf/cache/work/123456789.md
 <markdown body, capped by --max-bytes>
 ```
 
 With `-o FILE`: the same metadata on stdout, the full uncapped body in the file, and
 `wrote <n> bytes to <path>` on stderr. JSON: `{"id","title","space","version","updated","url",
-"parent","body","labels"}`.
+"parent","body","labels","tags","path"}`. Selection may add `line_start`, `line_end` and `total_lines`.
 
 | command | text | json |
 |---|---|---|

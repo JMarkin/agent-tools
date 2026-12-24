@@ -116,11 +116,26 @@ fails with exit 13 when the server is unreachable.
 
 ```
 jmmail read 9f3c2a1 [--body-bytes 4000] [--no-attachments]
+jmmail read 9f3c2a1 --lines 120:140
+jmmail read 9f3c2a1 --lines 2:6 --sync never
 ```
 
 Header block plus plain-text body. HTML bodies are converted; a body longer than
 `--body-bytes` is cut with `note:body truncated` on stderr. Attachment names and
 sizes are listed, not downloaded.
+
+Only `read` accepts one `--lines` range: N, A:B, :B or A:, one-based
+and inclusive. Count blank lines in decoded plain text, not headers or
+attachments. There are no Markdown selectors. Invalid ranges exit 2.
+With a selector, `--sync never` forbids even lazy downloads (missing or
+empty body: 4). An ordinary read without lines may still load missing MIME.
+Other sync modes can fetch the full message and cache it after successful
+output. A late line beyond byte 4000 is selectable before the body cap.
+
+`--body-bytes 0` removes the body cap. `JMMMAIL_BUDGET` also limits the
+encoded response, including metadata and newline. If headers and attachment
+metadata cannot fit, exit 3. Check stderr and `message.truncated` for actual
+shortening, not selection. A failed output write exits 1 without a lazy save.
 
 ### One attachment: `attachment`
 
