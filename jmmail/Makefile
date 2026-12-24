@@ -32,7 +32,7 @@ check: lint test cover cross
 cover:
 	@set -e; failed=0; \
 	for pkg in $$($(GO) list ./...); do \
-		case "$$pkg" in $(COVER_EXEMPT)|jmmail/cmd/*) echo "exempt $$pkg"; continue;; esac; \
+		case "$$pkg" in */$(COVER_EXEMPT)|*/jmmail/cmd/*) echo "exempt $$pkg"; continue;; esac; \
 		out=$$(JMMMAIL_TEST_EWS_URL= JMMMAIL_TEST_IMAP_HOST= $(GO) test -cover "$$pkg" 2>&1); \
 		case "$$out" in *"[no test files]"*) echo "no tests $$pkg"; continue;; esac; \
 		pct=$$(printf '%s\n' "$$out" | sed -n 's/.*coverage: \([0-9][0-9.]*\)%.*/\1/p' | tail -1); \

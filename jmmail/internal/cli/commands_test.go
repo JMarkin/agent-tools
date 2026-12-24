@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,8 +15,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/cache"
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/config"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mailbox"
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mime"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
 )
 
 const harnessConfig = `
@@ -684,4 +689,204 @@ func TestAttachmentSavesThePayloadItFetched(t *testing.T) {
 	if err != nil || saved == nil || saved.Digest == "" {
 		t.Fatalf("attachment not saved: %+v, %v", saved, err)
 	}
+}
+
+func selectionFixture(t *testing.T) (*harness, cache.Message) {
+	t.Helper()
+	h := newHarness(t)
+	h.seedFolder("Inbox")
+	// Keep the header outside the eager body window even on a forced sync.
+	msg := h.seed("42", "Inbox", "subject", "ip@example.com", time.Unix(1, 0), false)
+	h.write(func(w *cache.Writer) error {
+		return w.PutAttachment(t.Context(), cache.Attachment{MessageID: msg.ServerID, FileName: "report.pdf", Size: 42})
+	})
+	return h, msg
+}
+
+func (h *harness) checkRead(want int, args ...string) {
+	h.t.Helper()
+	if code := h.run(append([]string{"read"}, args...)...); code != want {
+		h.t.Fatalf("%v: code %d, want %d: %s", args, code, want, h.stderrText())
+	}
+	if want != 0 && h.stdout.Len() != 0 {
+		h.t.Fatalf("unexpected payload: %q", h.stdoutText())
+	}
+}
+
+func (h *harness) cachedMessage(msg cache.Message) *cache.Message {
+	h.t.Helper()
+	got, err := h.cache.Message(h.t.Context(), msg.Folder, msg.ServerID)
+	if err != nil || got == nil {
+		h.t.Fatalf("missing message: %v", err)
+	}
+	return got
+}
+
+func (h *harness) checkUnfilled(msg cache.Message) {
+	h.t.Helper()
+	got := h.cachedMessage(msg)
+	if got.MIME != nil || got.BodyText != "" || got.Converted || got.IsRead {
+		h.t.Fatal("unexpected cache mutation")
+	}
+}
+
+func forbidMailConnection(t *testing.T) {
+	t.Helper()
+	old := connectHook
+	t.Cleanup(func() { connectHook = old })
+	connectHook = func(*config.Account, config.VaultConfig, bool, liblog.Logger) (mailbox.Backend, error) {
+		t.Fatal("unexpected credential resolution or backend connection")
+		return nil, nil
+	}
+}
+
+func TestReadLinesValidationBeforeSync(t *testing.T) {
+	h, msg := selectionFixture(t)
+	forbidMailConnection(t)
+	for _, flags := range [][]string{{"--lines="}, {"--lines", "0"}, {"--lines=3:2"}, {"--lines=1", "--lines", "2"}} {
+		h.checkRead(2, append([]string{msg.ShortID, "--sync", "force"}, flags...)...)
+	}
+	root := newRoot(&h.stdout)
+	for _, cmd := range root.Commands() {
+		if (cmd.Flags().Lookup("lines") != nil) != (cmd.Name() == "read") {
+			t.Errorf("unexpected --lines registration on %s", cmd.Name())
+		}
+	}
+	for _, name := range []string{"toc", "section"} {
+		if newReadCmd().Flags().Lookup(name) != nil {
+			t.Errorf("unexpected --%s on read", name)
+		}
+	}
+}
+
+func TestReadLinesOffline(t *testing.T) {
+	h, msg := selectionFixture(t)
+	forbidMailConnection(t)
+	old := notifyUpgrade
+	t.Cleanup(func() { notifyUpgrade = old })
+	notifyUpgrade = func(*cobra.Command) { t.Fatal("unexpected upgrade check") }
+	h.checkRead(4, msg.ShortID, "--lines=1")
+	h.seedBody(msg, "outside\ninside\n", false)
+	h.checkRead(4, msg.ShortID, "--folder=Sent", "--lines=1")
+	h.checkRead(2, msg.ShortID, "--lines=3")
+	h.checkRead(0, msg.ShortID[:4], "--folder=Inbox", "--lines=2:")
+	for _, s := range []string{msg.ShortID, "me@example.com", "report.pdf (42 B)", "inside"} {
+		requireContains(t, h.stdoutText(), s)
+	}
+	requireAbsent(t, h.stdoutText(), "outside")
+	h.checkRead(0, msg.ShortID, "--lines=:1", "--no-attachments")
+	requireAbsent(t, h.stdoutText(), "report.pdf")
+	requireContains(t, h.stdoutText(), "outside")
+}
+
+type selectionBackend struct {
+	stubBackend
+	fetchErr error
+	syncErr  error
+	fetches  int
+	onFetch  func()
+}
+
+func (b *selectionBackend) Sync(context.Context, string, mailbox.Marker) ([]mailbox.Summary, error) {
+	return nil, b.syncErr
+}
+
+func (b *selectionBackend) FetchMIME(context.Context, string, string) ([]byte, error) {
+	b.fetches++
+	if b.onFetch != nil {
+		b.onFetch()
+	}
+	return b.mime, b.fetchErr
+}
+
+func TestReadLinesFetchFailures(t *testing.T) {
+	for _, mode := range []string{syncAuto, syncForce} {
+		t.Run(mode, func(t *testing.T) {
+			h, msg := selectionFixture(t)
+			b := &selectionBackend{fetchErr: errs.Auth("denied")}
+			useBackend(t, b)
+			args := []string{msg.ShortID, "--lines=1", "--sync", mode}
+			h.checkRead(errs.CodeAuth, args...)
+			b.fetchErr, b.mime = nil, []byte("malformed header\r\n\r\n")
+			h.checkRead(1, args...)
+			b.mime = []byte("From: ip@example.com\r\n\r\n")
+			h.checkRead(4, args...)
+			h.checkUnfilled(msg)
+			if b.fetches != 3 {
+				t.Fatalf("fetches = %d", b.fetches)
+			}
+		})
+	}
+}
+
+func TestReadLinesSyncPolicyAndLegacyFallback(t *testing.T) {
+	h, msg := selectionFixture(t)
+	b := &selectionBackend{syncErr: errs.Unreachable("offline"), fetchErr: errs.Auth("denied")}
+	useBackend(t, b)
+	h.checkRead(errs.CodeUnreachable, msg.ShortID, "--lines=1", "--sync", "force")
+	if b.fetches != 0 {
+		t.Fatal("fetched after failed forced sync")
+	}
+	h.checkRead(errs.CodeAuth, msg.ShortID, "--lines=1", "--sync", "auto")
+	requireContains(t, h.stderrText(), "skipped: unreachable")
+	h.checkRead(0, msg.ShortID)
+	requireContains(t, h.stderrText(), "body not cached")
+	requireContains(t, h.stdoutText(), "subject: subject")
+}
+
+func TestReadLinesLazyHTML(t *testing.T) {
+	h, msg := selectionFixture(t)
+	raw := []byte("From: ip@example.com\r\nContent-Type: text/html\r\n\r\n<p>early</p><p>later</p>")
+	parsed, err := mime.Parse(msg.ServerID, raw)
+	if err != nil || !strings.Contains(parsed.BodyText, "\n") {
+		t.Fatalf("invalid HTML fixture: %v", err)
+	}
+	b := &selectionBackend{stubBackend: stubBackend{mime: raw}}
+	useBackend(t, b)
+	last := strconv.Itoa(strings.Count(parsed.BodyText, "\n") + 1)
+	h.checkRead(0, msg.ShortID, "--lines", last, "--body-bytes=3", "--sync", "auto")
+	requireContains(t, h.stdoutText(), "\nlat\n")
+	requireAbsent(t, h.stdoutText(), "early")
+	requireContains(t, h.stderrText(), "note: body converted from html")
+	got := h.cachedMessage(msg)
+	if got.BodyText != parsed.BodyText || !got.Converted || !bytes.Equal(got.MIME, raw) || got.IsRead || b.fetches != 1 {
+		t.Fatal("expected one fetch and complete converted message without read-state changes")
+	}
+	forbidMailConnection(t)
+	h.checkRead(0, msg.ShortID, "--lines=1")
+	requireContains(t, h.stdoutText(), "early")
+}
+
+func TestReadLinesBusySave(t *testing.T) {
+	h, msg := selectionFixture(t)
+	useBackend(t, &stubBackend{mime: []byte(fetchedMIME)})
+	h.holdWriteLock()
+	h.checkRead(0, msg.ShortID, "--lines=1", "--sync", "auto")
+	requireContains(t, h.stdoutText(), "тело из сети")
+	requireContains(t, h.stderrText(), "body not saved")
+	h.checkUnfilled(msg)
+}
+
+func TestReadLinesUIDValidityChangesDuringFetch(t *testing.T) {
+	h, msg := selectionFixture(t)
+	state := cache.FolderState{Name: msg.Folder, FullSyncDone: true, Marker: mailbox.Marker{UIDValidity: 10}}
+	h.write(func(w *cache.Writer) error { return w.SaveFolder(t.Context(), state) })
+	b := &selectionBackend{stubBackend: stubBackend{mime: []byte(fetchedMIME)}}
+	b.onFetch = func() {
+		h.write(func(w *cache.Writer) error {
+			if err := w.ClearFolder(t.Context(), msg.Folder); err != nil {
+				return err
+			}
+			if _, err := w.UpsertMessage(t.Context(), msg); err != nil {
+				return err
+			}
+			state.Marker.UIDValidity++
+			return w.SaveFolder(t.Context(), state)
+		})
+	}
+	useBackend(t, b)
+	h.checkRead(0, msg.ShortID, "--lines=1", "--sync", "auto")
+	requireContains(t, h.stdoutText(), "тело из сети")
+	requireContains(t, h.stderrText(), "body not saved")
+	h.checkUnfilled(msg)
 }

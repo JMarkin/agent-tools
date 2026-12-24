@@ -284,7 +284,17 @@ func TestSyncReadsHeadersAndReportsMarker(t *testing.T) {
 	if !backend.TookFullSync("Inbox") {
 		t.Fatal("a first pass must report a full sync")
 	}
-	marker := backend.Marker("Inbox")
+	var reporter mailbox.MarkerReporter = backend
+	marker, ok := reporter.Marker("Inbox")
+	if !ok {
+		t.Fatal("missing marker")
+	}
+	if _, err := backend.FetchMIMEAt(t.Context(), "Inbox", "1", marker.UIDValidity+1); errs.Code(err) != errs.CodeNotFound {
+		t.Fatal(err)
+	}
+	if _, err := backend.FetchMIMEAt(t.Context(), "Inbox", "1", marker.UIDValidity); err != nil {
+		t.Fatal(err)
+	}
 	if marker.UIDValidity == 0 || marker.UIDNext == 0 {
 		t.Fatalf("marker = %+v", marker)
 	}

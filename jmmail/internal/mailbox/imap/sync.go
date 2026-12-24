@@ -57,6 +57,18 @@ func (b *Backend) Sync(ctx context.Context, folder string, marker mailbox.Marker
 
 // FetchMIME returns one message as raw RFC822 bytes, without touching \Seen.
 func (b *Backend) FetchMIME(ctx context.Context, folder, serverID string) ([]byte, error) {
+	marker, _ := b.Marker(folder)
+	return b.fetchMIME(ctx, folder, serverID, marker.UIDValidity)
+}
+
+func (b *Backend) FetchMIMEAt(ctx context.Context, folder, serverID string, epoch uint32) ([]byte, error) {
+	if epoch == 0 {
+		return nil, errs.NotFound("missing UIDVALIDITY; sync the folder first")
+	}
+	return b.fetchMIME(ctx, folder, serverID, epoch)
+}
+
+func (b *Backend) fetchMIME(ctx context.Context, folder, serverID string, epoch uint32) ([]byte, error) {
 	b.muConn.Lock()
 	defer b.muConn.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -67,8 +79,12 @@ func (b *Backend) FetchMIME(ctx context.Context, folder, serverID string) ([]byt
 	if err != nil || uid == 0 {
 		return nil, errs.NotFound("%s/%s: not an IMAP UID", folder, serverID)
 	}
-	if _, err := b.examine(folder); err != nil {
+	selected, err := b.examine(folder)
+	if err != nil {
 		return nil, err
+	}
+	if epoch != 0 && epoch != selected.UIDValidity {
+		return nil, errs.NotFound("UIDVALIDITY changed; sync the folder again")
 	}
 
 	messages, err := b.client.Fetch(imapv2.UIDSetNum(imapv2.UID(uid)), &imapv2.FetchOptions{
@@ -95,10 +111,11 @@ func (b *Backend) TookFullSync(folder string) bool {
 }
 
 // Marker is the position the last Sync of folder observed; zero when unknown.
-func (b *Backend) Marker(folder string) mailbox.Marker {
+func (b *Backend) Marker(folder string) (mailbox.Marker, bool) {
 	b.muState.Lock()
 	defer b.muState.Unlock()
-	return b.markers[folder]
+	m, ok := b.markers[folder]
+	return m, ok
 }
 
 // planSync picks the cheapest complete read for marker.

@@ -433,6 +433,25 @@ func (w *Writer) SetBody(ctx context.Context, folder, serverID, body string, con
 	return nil
 }
 
+// SetBodyMIME rejects reused IMAP UIDs if a sync replaced the folder during the fetch.
+func (w *Writer) SetBodyMIME(ctx context.Context, msg Message, uidValidity uint32) error {
+	result, err := w.DB.ExecContext(ctx, `UPDATE messages SET body_text = ?, converted = ?, mime = ?
+		WHERE folder = ? AND id = ? AND short_id = ? AND COALESCE(
+		  (SELECT json_extract(marker_json, '$.uid_validity') FROM folders WHERE folder = messages.folder), 0) = ?`,
+		msg.BodyText, msg.Converted, msg.MIME, msg.Folder, msg.ServerID, msg.ShortID, uidValidity)
+	if err != nil {
+		return fmt.Errorf("store body and mime: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check body update: %w", err)
+	}
+	if n != 1 {
+		return errors.New("message or folder changed during fetch")
+	}
+	return nil
+}
+
 // SetMIME stores the raw message so attachments work offline.
 func (w *Writer) SetMIME(ctx context.Context, folder, serverID string, raw []byte) error {
 	_, err := w.DB.ExecContext(ctx,

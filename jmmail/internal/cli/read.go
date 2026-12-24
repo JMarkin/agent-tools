@@ -10,13 +10,16 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/format"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mime"
+	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textselect"
 )
 
 // defaultBodyBytes keeps a body inside a useful slice of agent context.
 const defaultBodyBytes = 4000
 
 type readFlags struct {
+	lines         *textselect.Range
 	folder        string
 	bodyBytes     int
 	noAttachments bool
@@ -24,10 +27,24 @@ type readFlags struct {
 
 func newReadCmd() *cobra.Command {
 	flags := &readFlags{}
+	var lines []string
 	cmd := &cobra.Command{
 		Use:   "read ID",
 		Short: "Read one message by short id or its unique prefix",
-		Args:  cobra.ExactArgs(1),
+		Args: cobra.MatchAll(cobra.ExactArgs(1), func(*cobra.Command, []string) error {
+			if len(lines) == 0 {
+				return nil
+			}
+			if len(lines) > 1 {
+				return liberrs.New(liberrs.Usage, "--lines may only be specified once")
+			}
+			r, err := textselect.Parse(lines[0])
+			if err != nil {
+				return liberrs.Wrap(liberrs.Usage, err, "invalid --lines")
+			}
+			flags.lines = &r
+			return nil
+		}),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := openApp(cmd, false)
 			if err != nil {
@@ -44,6 +61,7 @@ func newReadCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flags.folder, "folder", "", "restrict the lookup to one folder")
 	cmd.Flags().IntVar(&flags.bodyBytes, "body-bytes", defaultBodyBytes, "body size cap in bytes")
 	cmd.Flags().BoolVar(&flags.noAttachments, "no-attachments", false, "hide attachment metadata")
+	cmd.Flags().StringArrayVar(&lines, "lines", nil, "body lines: N, A:B, A: or :B")
 	addOutputFlags(cmd)
 	return cmd
 }
@@ -56,6 +74,13 @@ func (a *app) read(ctx context.Context, id string, flags *readFlags) error {
 	if flags.folder != "" && msg.Folder != flags.folder {
 		return errs.NotFound("message %s is not in folder %q", msg.ShortID, flags.folder)
 	}
+	if flags.lines != nil {
+		return a.readSelected(ctx, msg, flags)
+	}
+	return a.readFull(ctx, msg, flags)
+}
+
+func (a *app) readFull(ctx context.Context, msg cache.Message, flags *readFlags) error {
 	var fetched []byte
 	if msg.BodyText == "" {
 		msg, fetched = a.fillBody(ctx, msg)
@@ -70,12 +95,7 @@ func (a *app) read(ctx context.Context, id string, flags *readFlags) error {
 		warning = "body not cached"
 	}
 	if a.format == formatText {
-		a.print(format.Message{
-			Row:         row(msg),
-			Recipients:  msg.Recipients,
-			Body:        body,
-			Attachments: attachmentLabels(files),
-		}.Text() + "\n")
+		a.print(readText(msg, files, body))
 		a.readNotes(msg, truncated, flags.bodyBytes)
 	} else if err := a.printJSON(map[string]any{"message": readFields(msg, body, truncated), "attachments": files, "warning": warning}); err != nil {
 		return err
@@ -87,16 +107,61 @@ func (a *app) read(ctx context.Context, id string, flags *readFlags) error {
 	return nil
 }
 
+func readText(msg cache.Message, files []cache.Attachment, body string) string {
+	return format.Message{Row: row(msg), Recipients: msg.Recipients, Body: body, Attachments: attachmentLabels(files)}.Text() + "\n"
+}
+
+func (a *app) readSelected(ctx context.Context, msg cache.Message, flags *readFlags) error {
+	if msg.BodyText != "" {
+		return a.printSelected(ctx, msg, flags)
+	}
+	if a.syncMode == syncNever {
+		return errs.NotFound("body not cached")
+	}
+	state, _, err := a.store.Folder(ctx, msg.Folder)
+	if err != nil {
+		return err
+	}
+	raw, err := a.fetchBodyMIME(ctx, msg, &state.Marker.UIDValidity)
+	if err != nil {
+		return err
+	}
+	parsed, err := mime.Parse(msg.ServerID, raw)
+	if err != nil {
+		return fmt.Errorf("body unreadable: %w", err)
+	}
+	if parsed.BodyText == "" {
+		return errs.NotFound("empty message body")
+	}
+	msg.BodyText, msg.Converted, msg.MIME = parsed.BodyText, parsed.Converted, raw
+	if err := a.printSelected(ctx, msg, flags); err != nil {
+		return err
+	}
+	err = a.write(ctx, func(w *cache.Writer) error { return w.SetBodyMIME(ctx, msg, state.Marker.UIDValidity) })
+	if err != nil {
+		a.note("body not saved: %v", err)
+	}
+	return nil
+}
+
+func (a *app) fetchBodyMIME(ctx context.Context, msg cache.Message, epoch *uint32) ([]byte, error) {
+	backend, err := a.requireBackend()
+	if err != nil {
+		return nil, err
+	}
+	if b, ok := backend.(interface {
+		FetchMIMEAt(context.Context, string, string, uint32) ([]byte, error)
+	}); ok && epoch != nil {
+		return b.FetchMIMEAt(ctx, msg.Folder, msg.ServerID, *epoch)
+	}
+	return backend.FetchMIME(ctx, msg.Folder, msg.ServerID)
+}
+
 // fillBody fetches the message when it is missing from the cache and returns the
 // raw bytes the caller may remember afterwards; offline it answers headers only,
 // because a cached listing beats an error.
 func (a *app) fillBody(ctx context.Context, msg cache.Message) (filled cache.Message, raw []byte) {
-	backend, err := a.requireBackend()
-	if err != nil {
-		a.note("body not cached")
-		return msg, nil
-	}
-	raw, err = backend.FetchMIME(ctx, msg.Folder, msg.ServerID)
+	raw, err := a.fetchBodyMIME(ctx, msg, nil)
 	if err != nil {
 		a.note("body not cached")
 		return msg, nil

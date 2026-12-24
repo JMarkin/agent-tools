@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -315,5 +316,53 @@ func TestDefaultPathFollowsXDGWithAndWithoutHome(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "")
 	if got, want := DefaultPath("work"), filepath.Join("jmmail", "work.db"); got != want {
 		t.Fatalf("without HOME and XDG, got %q want %q", got, want)
+	}
+}
+
+func TestSetBodyMIMEAtomic(t *testing.T) {
+	ctx := t.Context()
+	store, w := newCache(t)
+	msg := sampleMessage("42", "Inbox")
+	msg.BodyText, msg.MIME = "original", []byte("original MIME")
+	id, err := w.UpsertMessage(ctx, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg.ShortID = id
+	read := func() Message {
+		t.Helper()
+		got, err := store.Message(ctx, msg.Folder, msg.ServerID)
+		if err != nil || got == nil {
+			t.Fatalf("missing message: %v", err)
+		}
+		return *got
+	}
+	original := read()
+	msg.BodyText, msg.MIME, msg.Converted = "complete\nbody", []byte("new MIME"), true
+	if _, err := w.DB.Exec(`CREATE TRIGGER reject_mime BEFORE UPDATE OF mime ON messages
+		BEGIN SELECT RAISE(ABORT, 'rejected MIME'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetBodyMIME(ctx, msg, 0); err == nil || !strings.Contains(err.Error(), "rejected MIME") {
+		t.Fatalf("expected trigger rejection, got %v", err)
+	}
+	if !reflect.DeepEqual(read(), original) {
+		t.Fatal("partial update after SQL rejection")
+	}
+	if _, err := w.DB.Exec(`DROP TRIGGER reject_mime`); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetBodyMIME(ctx, msg, 0); err != nil {
+		t.Fatal(err)
+	}
+	original.BodyText, original.MIME, original.Converted = msg.BodyText, msg.MIME, msg.Converted
+	if !reflect.DeepEqual(read(), original) {
+		t.Fatal("expected only body, conversion flag and MIME to change")
+	}
+	if err := w.DeleteMessage(ctx, msg.Folder, msg.ServerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetBodyMIME(ctx, msg, 0); err == nil {
+		t.Fatal("missing row reported as saved")
 	}
 }
