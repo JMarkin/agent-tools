@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/config"
@@ -67,6 +68,11 @@ func (c *canned) requests() []hit {
 // isolateWithServer points the config at a fake instance; the token stays in the environment.
 func isolateWithServer(t *testing.T, handler http.Handler) {
 	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -84,6 +90,42 @@ func newCanned(t *testing.T, respond func(w http.ResponseWriter, r *http.Request
 	c := &canned{respond: respond}
 	isolateWithServer(t, c)
 	return c
+}
+
+type mutablePage struct {
+	*canned
+	version atomic.Int32
+	status  atomic.Int32
+}
+
+func largePage(t *testing.T) *mutablePage {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	p := &mutablePage{}
+	p.version.Store(7)
+	body := "<h1>Deploy</h1><p>" + strings.Repeat("x", 100_000) + "</p><p>Last line</p>"
+	p.canned = newCanned(t, func(w http.ResponseWriter, r *http.Request) {
+		if status := p.status.Load(); status != 0 {
+			failJSON(w, int(status), "unavailable")
+			return
+		}
+		v := int(p.version.Load())
+		if !strings.Contains(r.URL.Query().Get("expand"), "body.storage") {
+			writeJSON(w, fmt.Sprintf(`{"id":"123","title":"Runbook","space":{"key":"DEV"},"version":{"number":%d}}`, v))
+			return
+		}
+		writeJSON(w, answerPage("123", "Runbook", body, v))
+	})
+	return p
+}
+
+func TestLargePageFixture(t *testing.T) {
+	p := largePage(t)
+	code, out, _ := run(t, "page", "get", "123", "--max-bytes", "0")
+	if code != 0 || len(p.requests()) != 1 || len(out) < 100_000 {
+		t.Fatalf("exit %d, requests %d, bytes %d", code, len(p.requests()), len(out))
+	}
+	wantContains(t, "page", out, "version=7", "Last line")
 }
 
 // writeJSON answers with one canned JSON body.
@@ -757,4 +799,19 @@ func TestFlagTokenIsMaskedBeforeConfigLoad(t *testing.T) {
 	wantMissing(t, "stdout", stdout, secret)
 	wantMissing(t, "stderr", stderr, secret)
 	wantContains(t, "stderr", stderr, "unknown format")
+}
+
+func TestOfflineSkipsUpgrade(t *testing.T) {
+	for _, arg := range []string{"--offline", "--offline=true"} {
+		notified := false
+		notifyOnline([]string{"page", "get", "123", arg}, func() { notified = true })
+		if notified {
+			t.Errorf("would start interactive upgrade check for %s", arg)
+		}
+	}
+	notified := false
+	notifyOnline([]string{"page", "get", "123", "--offline=false"}, func() { notified = true })
+	if !notified {
+		t.Fatal("online check disabled")
+	}
 }

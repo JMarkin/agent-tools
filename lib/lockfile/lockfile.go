@@ -26,6 +26,11 @@ func Acquire(path string, timeout time.Duration) (*Lock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lockfile: open %s.lock: %w", path, err)
 	}
+	return AcquireFile(file, path, timeout)
+}
+
+// AcquireFile takes ownership so callers can open and validate the lock under a confined root.
+func AcquireFile(file *os.File, path string, timeout time.Duration) (*Lock, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		flockErr := lockExclusive(file)

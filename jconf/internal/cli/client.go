@@ -32,16 +32,24 @@ func locateFor(cmd *cobra.Command) (config.Location, error) {
 // pickTarget loads the config, picks the target and resolves its token from the
 // sources its location allows.
 func pickTarget(cmd *cobra.Command, loc config.Location) (*config.Target, error) {
+	target, err := configuredTarget(cmd, loc)
+	if err != nil {
+		return nil, err
+	}
+	return authorizedTarget(cmd, loc, target)
+}
+
+func configuredTarget(cmd *cobra.Command, loc config.Location) (*config.Target, error) {
 	loggerOf(cmd).Debugf("config: %s", loc.Path)
 	cfg, err := config.LoadLocation(loc)
 	if err != nil {
 		return nil, err
 	}
+	return cfg.Pick(optionsOf(cmd).target)
+}
+
+func authorizedTarget(cmd *cobra.Command, loc config.Location, target *config.Target) (*config.Target, error) {
 	opts := optionsOf(cmd)
-	target, err := cfg.Pick(opts.target)
-	if err != nil {
-		return nil, err
-	}
 	log := loggerOf(cmd)
 	log.Infof("credential resolution started")
 	log.Debugf("credential policy: trusted=%t explicit=%t", loc.Trusted, opts.token != "")
@@ -50,7 +58,8 @@ func pickTarget(cmd *cobra.Command, loc config.Location) (*config.Target, error)
 			log.Debugf("credential reference source=%s", source)
 		}
 	}
-	if err := target.ResolveToken(opts.token, loc.Trusted); err != nil {
+	err := target.ResolveToken(opts.token, loc.Trusted)
+	if err != nil {
 		log.Infof("credential resolution failed")
 		return nil, err
 	}

@@ -32,7 +32,7 @@ func ExecuteArgs(args []string, stdout, stderr io.Writer) int {
 	root := newRoot(stdout)
 	root.SetErr(stderr)
 	root.SetArgs(args)
-	upgrade.Notify(root)
+	notifyOnline(args, func() { upgrade.Notify(root) })
 	err := root.Execute()
 	if err == nil {
 		return int(errs.OK)
@@ -40,6 +40,15 @@ func ExecuteArgs(args []string, stdout, stderr io.Writer) int {
 	classified := classify(err)
 	report(stderr, errs.Render(classified))
 	return int(errs.CodeOf(classified))
+}
+
+func notifyOnline(args []string, notify func()) {
+	for _, arg := range args {
+		if arg == "--offline" || strings.HasPrefix(arg, "--offline=") && arg != "--offline=false" {
+			return
+		}
+	}
+	notify()
 }
 
 // classify tags cobra's own untyped errors as usage failures.

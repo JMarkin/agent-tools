@@ -8,16 +8,17 @@ import (
 
 // Page is one wiki page. IDs stay strings: Confluence ids exceed 2^53.
 type Page struct {
-	ID       string    `json:"id"`
-	Title    string    `json:"title"`
-	Space    string    `json:"space,omitempty"`
-	Parent   string    `json:"parent,omitempty"`
-	Version  int       `json:"version,omitempty"`
-	Updated  time.Time `json:"updated,omitzero"`
-	URL      string    `json:"url,omitempty"`
-	Body     string    `json:"body,omitempty"`
-	Markdown string    `json:"markdown,omitempty"`
-	Labels   []Label   `json:"labels,omitempty"`
+	hasStorage bool
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Space      string    `json:"space,omitempty"`
+	Parent     string    `json:"parent,omitempty"`
+	Version    int       `json:"version,omitempty"`
+	Updated    time.Time `json:"updated,omitzero"`
+	URL        string    `json:"url,omitempty"`
+	Body       string    `json:"body,omitempty"`
+	Markdown   string    `json:"markdown,omitempty"`
+	Labels     []Label   `json:"labels,omitempty"`
 }
 
 // Comment is a footer or inline comment; a reply carries ParentID.
@@ -122,7 +123,11 @@ type pageWire struct {
 			When string `json:"when"`
 		} `json:"lastUpdated"`
 	} `json:"history"`
-	Body     wireBody `json:"body"`
+	Body struct {
+		Storage struct {
+			Value *string `json:"value"`
+		} `json:"storage"`
+	} `json:"body"`
 	Metadata struct {
 		Labels struct {
 			Results []Label `json:"results"`
@@ -138,15 +143,18 @@ func (p *Page) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	*p = Page{
-		ID:      w.ID,
-		Title:   w.Title,
-		Space:   w.Space.Key,
-		Parent:  parentOf(w.Ancestors),
-		Version: w.Version.Number,
-		Updated: parseTime(w.History.LastUpdated.When, w.Version.When),
-		URL:     joinLink(w.Links.Base, w.Links.WebUI),
-		Body:    w.Body.Storage.Value,
-		Labels:  w.Metadata.Labels.Results,
+		ID:         w.ID,
+		Title:      w.Title,
+		Space:      w.Space.Key,
+		Parent:     parentOf(w.Ancestors),
+		Version:    w.Version.Number,
+		Updated:    parseTime(w.History.LastUpdated.When, w.Version.When),
+		URL:        joinLink(w.Links.Base, w.Links.WebUI),
+		hasStorage: w.Body.Storage.Value != nil,
+		Labels:     w.Metadata.Labels.Results,
+	}
+	if p.hasStorage {
+		p.Body = *w.Body.Storage.Value
 	}
 	return nil
 }

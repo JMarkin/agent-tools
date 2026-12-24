@@ -1,0 +1,41 @@
+package mdselect
+
+import "testing"
+
+const document = "intro\n# Deploy\n## **Run** [now](https://example.com)\n\n~~~text\n# hidden\n~~~\n> # quote\n\n- # list\n\nNext\n====\ntext\n"
+
+func TestOutline(t *testing.T) {
+	got := Outline(document)
+	want := "2:11 # Deploy\n3:11 ## Run now\n12:14 # Next\n"
+	if got != want {
+		t.Fatalf("outline %q, want %q", got, want)
+	}
+	if Outline("plain text") != "" {
+		t.Fatal("unexpected heading")
+	}
+	if got := Outline("# A\n# A"); got != "1:1 # A\n2:2 # A\n" {
+		t.Fatal(got)
+	}
+}
+
+func TestSection(t *testing.T) {
+	for _, name := range []string{"", "deploy", "absent"} {
+		if _, err := Section(document, name); err == nil {
+			t.Errorf("accepted %q", name)
+		}
+	}
+	if _, err := Section("# A\n# A", "A"); err == nil {
+		t.Fatal("accepted ambiguous heading")
+	}
+	span, err := Section(document, "Deploy")
+	if err != nil || span.First != 2 || span.Last != 11 || span.Total != 14 || document[span.Start:span.End] != document[6:len(document)-len("Next\n====\ntext\n")] {
+		t.Fatalf("%+v %v", span, err)
+	}
+	span, err = Section(document, "Next")
+	if err != nil || document[span.Start:span.End] != "Next\n====\ntext\n" {
+		t.Fatalf("%+v %v", span, err)
+	}
+	if got := Outline("  # Hello `world`\r\nbody"); got != "1:2 # Hello world\n" {
+		t.Fatal(got)
+	}
+}

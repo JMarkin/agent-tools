@@ -863,3 +863,64 @@ func TestCopyWithoutNewIDFails(t *testing.T) {
 	_, err := client.Copy(context.Background(), "123", "OPS", "Copied", "", true)
 	sameCode(t, err, errs.Upstream)
 }
+
+func TestProbePage(t *testing.T) {
+	c, calls := apiServer(t, Options{}, func(w http.ResponseWriter, call apiCall) {
+		page := `{"id":"123","title":"Runbook","space":{"key":"DEV"},"version":{"number":7}}`
+		if call.Path == "/content" {
+			page = `{"results":[` + page + `]}`
+		}
+		_, _ = io.WriteString(w, page)
+	})
+	for _, id := range []string{"123", ""} {
+		p, err := c.Probe(t.Context(), id, "DEV", "Runbook")
+		pass(t, "probe", err)
+		same(t, "id", p.ID, "123")
+		sameInt(t, "version", p.Version, 7)
+	}
+	for _, call := range calls() {
+		expand := call.Query.Get("expand")
+		if strings.Contains(expand, "body") || !strings.Contains(expand, "version") {
+			t.Fatal(expand)
+		}
+	}
+	same(t, "title", calls()[1].Query.Get("title"), "Runbook")
+	same(t, "space", calls()[1].Query.Get("spaceKey"), "DEV")
+}
+
+func TestCurrentStoragePresence(t *testing.T) {
+	for _, tc := range []struct {
+		storage string
+		ok      bool
+	}{
+		{`{}`, false}, {`{"value":null}`, false}, {`{"value":""}`, true},
+	} {
+		c, _ := apiServer(t, Options{}, func(w http.ResponseWriter, _ apiCall) {
+			_, _ = io.WriteString(w, `{"id":"123","version":{"number":7},"body":{"storage":`+tc.storage+`}}`)
+		})
+		_, err := c.Get(t.Context(), "123")
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.storage, err)
+		}
+		if _, err := c.Get(t.Context(), "124"); err == nil {
+			t.Error("wrong id accepted")
+		}
+	}
+}
+
+func TestProbeRejectsMismatches(t *testing.T) {
+	for _, body := range []string{
+		`{"id":"123"}`, `{"id":"123","version":{"number":0}}`, `{"id":"456","version":{"number":7}}`,
+		`{"results":[{"id":"123","title":"Other","space":{"key":"DEV"},"version":{"number":7}}]}`,
+		`{"results":[{"id":"123","title":"Runbook","space":{"key":"OTHER"},"version":{"number":7}}]}`,
+	} {
+		c, _ := apiServer(t, Options{}, func(w http.ResponseWriter, _ apiCall) { _, _ = io.WriteString(w, body) })
+		id := "123"
+		if strings.Contains(body, "results") {
+			id = ""
+		}
+		if _, err := c.Probe(t.Context(), id, "DEV", "Runbook"); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+}

@@ -145,3 +145,41 @@ func TestNewClientErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestConfiguredTargetNeedsNoCredentials(t *testing.T) {
+	writeConfig(t, `[targets.offline]
+url="https://wiki.example.com"
+token="{{env:JCONF_UNSET_FOR_TEST}}"
+`)
+	t.Setenv("JCONF_OFFLINE_TOKEN", "")
+	t.Setenv("JCONF_UNSET_FOR_TEST", "")
+	root := newRoot(os.Stderr)
+	loc, err := locateFor(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := configuredTarget(root, loc)
+	if err != nil || target.Name != "offline" {
+		t.Fatalf("select target: %v", err)
+	}
+}
+
+func TestConfiguredTargetSkipsVault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected Vault request") }))
+	defer srv.Close()
+	t.Setenv("VAULT_TOKEN", "fake")
+	writeConfig(t, fmt.Sprintf(`[vault]
+address=%q
+[targets.offline]
+url="https://wiki.example.com"
+token="{{vault:kv/work#token}}"
+`, srv.URL))
+	root := newRoot(os.Stderr)
+	loc, err := locateFor(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := configuredTarget(root, loc); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -273,7 +273,8 @@ func TestPageWireFlattening(t *testing.T) {
 		t.Fatalf("decode page: %v", err)
 	}
 	want := Page{
-		ID: "42", Title: "Runbook", Space: "DEV", Parent: "3", Version: 7,
+		hasStorage: true,
+		ID:         "42", Title: "Runbook", Space: "DEV", Parent: "3", Version: 7,
 		Updated: time.Date(2024, 5, 1, 10, 0, 0, 0, time.UTC),
 		URL:     "https://wiki.example.com/wiki/spaces/DEV/pages/42/Runbook",
 		Body:    "<p>hi</p>", Labels: []Label{{Name: "runbook", Prefix: "global"}},
@@ -389,5 +390,25 @@ func TestRedirectAcrossOriginsDropsTheCredential(t *testing.T) {
 	}
 	if len(stolen) != 0 {
 		t.Fatalf("off-origin instance saw headers = %v, want none", stolen)
+	}
+}
+
+func TestRemoteStatus(t *testing.T) {
+	for _, status := range []int{401, 403, 404, 409, 429, 500, 502, 503} {
+		c, _ := apiServer(t, Options{}, func(w http.ResponseWriter, _ apiCall) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"message":"failure"}`))
+		})
+		_, err := c.Get(t.Context(), "123")
+		if got := HTTPStatus(err); got != status {
+			t.Errorf("status %d became %d", status, got)
+		}
+	}
+	c, _ := apiServer(t, Options{}, func(w http.ResponseWriter, _ apiCall) {
+		_, _ = w.Write([]byte(strings.Repeat("x", maxResponse+1)))
+	})
+	_, err := c.Probe(t.Context(), "123", "", "")
+	if HTTPStatus(err) != 0 || errs.CodeOf(err) != errs.Upstream {
+		t.Fatalf("oversize probe: %v", err)
 	}
 }

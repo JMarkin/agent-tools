@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -169,7 +170,7 @@ func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
 	c.log.Debugf("%s %s -> %d (%d bytes) in %s", method, path, resp.StatusCode, len(raw), took(start))
 	c.log.Tracef("response %s %s: status=%d bytes=%d", method, path, resp.StatusCode, len(raw))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, statusError(method, resp, raw)
+		return nil, &responseError{statusError(method, resp, raw), resp.StatusCode}
 	}
 	if over {
 		return nil, errs.New(errs.Upstream, "%s %s: response over the %d byte cap", method, path, maxResponse)
@@ -178,6 +179,22 @@ func (c *Client) send(req *http.Request, method, path string) ([]byte, error) {
 		return nil, errs.New(errs.Upstream, "%s %s: %s body is not JSON: %s", method, path, resp.Status, excerpt(raw))
 	}
 	return raw, nil
+}
+
+type responseError struct {
+	error
+	status int
+}
+
+func (e *responseError) Unwrap() error { return e.error }
+
+// HTTPStatus keeps exact status codes distinct even when they share an exit code.
+func HTTPStatus(err error) int {
+	var response *responseError
+	if errors.As(err, &response) {
+		return response.status
+	}
+	return 0
 }
 
 // took renders a duration at a stable millisecond resolution for log lines.

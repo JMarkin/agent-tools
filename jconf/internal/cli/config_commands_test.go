@@ -17,6 +17,7 @@ func userConfig(t *testing.T) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	home := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv(config.EnvPath, "")
 	return filepath.Join(home, "jconf", "config.toml")

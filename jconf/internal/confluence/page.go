@@ -16,7 +16,8 @@ import (
 
 const (
 	// expandPage is mandatory: a field not requested comes back as an _expandable stub.
-	expandPage = "body.storage,version,space,history,ancestors,metadata.labels"
+	expandMeta = "version,space,history,ancestors,metadata.labels"
+	expandPage = "body.storage," + expandMeta
 	// expandChildren is all a child listing needs; ancestors are not requested there.
 	expandChildren = "version,space"
 	// expandTree asks for the chain the space listing derives Parent from.
@@ -33,33 +34,67 @@ const (
 
 // Get reads one page with every field the CLI reports.
 func (c *Client) Get(ctx context.Context, id string) (*Page, error) {
-	page, err := fetchJSON[Page](ctx, c, "/content/"+id, url.Values{"expand": {expandPage}})
+	return c.readCurrent(ctx, id, "", "", expandPage)
+}
+
+func (c *Client) Probe(ctx context.Context, id, space, title string) (*Page, error) {
+	return c.readCurrent(ctx, id, space, title, expandMeta)
+}
+
+func (c *Client) readCurrent(ctx context.Context, id, space, title, expand string) (*Page, error) {
+	var page Page
+	var err error
+	if id == "" {
+		page, err = c.byTitle(ctx, space, title, expand)
+	} else {
+		page, err = fetchJSON[Page](ctx, c, "/content/"+id, url.Values{"expand": {expand}})
+	}
 	if err != nil {
 		return nil, err
+	}
+	if !page.matches(id, space, title) {
+		return nil, errs.New(errs.Upstream, "unexpected page identity or version")
+	}
+	if expand == expandPage && !page.hasStorage {
+		return nil, errs.New(errs.Upstream, "missing page storage")
 	}
 	return &page, nil
 }
 
+func (p Page) matches(id, space, title string) bool {
+	if p.ID == "" || p.Version <= 0 {
+		return false
+	}
+	if id != "" {
+		return p.ID == id
+	}
+	return p.Space == space && p.Title == title
+}
+
 // GetByTitle resolves a space+title pair; a title must identify exactly one page.
 func (c *Client) GetByTitle(ctx context.Context, spaceKey, title string) (*Page, error) {
+	return c.readCurrent(ctx, "", spaceKey, title, expandPage)
+}
+
+func (c *Client) byTitle(ctx context.Context, spaceKey, title, expand string) (Page, error) {
 	query := url.Values{
 		"spaceKey": {spaceKey},
 		"title":    {title},
 		"type":     {"page"},
 		"status":   {"current"},
-		"expand":   {expandPage},
+		"expand":   {expand},
 	}
 	found, err := fetchJSON[rawPage[Page]](ctx, c, "/content", query)
 	if err != nil {
-		return nil, err
+		return Page{}, err
 	}
 	switch len(found.Results) {
 	case 1:
-		return &found.Results[0], nil
+		return found.Results[0], nil
 	case 0:
-		return nil, errs.New(errs.NotFound, "no page titled %q in space %s", title, spaceKey)
+		return Page{}, errs.New(errs.NotFound, "no page titled %q in space %s", title, spaceKey)
 	}
-	return nil, errs.New(errs.Upstream, "%d pages titled %q in space %s", len(found.Results), title, spaceKey).
+	return Page{}, errs.New(errs.Upstream, "%d pages titled %q in space %s", len(found.Results), title, spaceKey).
 		WithHint("ambiguous title, address the page by id")
 }
 

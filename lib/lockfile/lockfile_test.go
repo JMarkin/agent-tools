@@ -100,3 +100,39 @@ func TestBusyNamesPathAndHolder(t *testing.T) {
 		t.Fatalf("Error = %q, want %q", busy.Error(), want)
 	}
 }
+
+func TestAcquireFileOwnsDescriptor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "target")
+	open := func() *os.File {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	f := open()
+	held, err := AcquireFile(f, path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Unlock() }()
+	next := open()
+	start := time.Now()
+	_, err = AcquireFile(next, path, 10*time.Millisecond)
+	if time.Since(start) < 10*time.Millisecond {
+		t.Error("timeout not observed")
+	}
+	var busy *Busy
+	if !errors.As(err, &busy) || busy.Path != path {
+		t.Fatalf("lock error: %v", err)
+	}
+	if _, err := next.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("leaked busy descriptor: %v", err)
+	}
+	if err := held.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("leaked descriptor: %v", err)
+	}
+}
