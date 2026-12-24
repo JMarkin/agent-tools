@@ -38,12 +38,13 @@ type Options struct {
 
 // Client talks to one instance: base is <url>/rest/api, site is <url> for _links joins.
 type Client struct {
-	base  *url.URL
-	site  *url.URL
-	token string
-	http  *http.Client
-	opts  Options
-	log   liblog.Logger
+	target string
+	base   *url.URL
+	site   *url.URL
+	token  string
+	http   *http.Client
+	opts   Options
+	log    liblog.Logger
 }
 
 // New validates the target and derives the two base URLs; a bad target is a config error.
@@ -71,16 +72,19 @@ func New(t *config.Target, o Options) (*Client, error) {
 	}
 	o.Log.Infof("confluence %s (timeout %s, dry-run %t)", liblog.URLTarget(site.String()), o.Timeout, o.DryRun)
 	return &Client{
-		base:  &base,
-		site:  site,
-		token: t.Secret(),
-		http:  &http.Client{CheckRedirect: crossHostRedirect},
-		opts:  o,
-		log:   o.Log,
+		target: t.Name,
+		base:   &base,
+		site:   site,
+		token:  t.Secret(),
+		http:   &http.Client{CheckRedirect: crossHostRedirect},
+		opts:   o,
+		log:    o.Log,
 	}, nil
 }
 
 // authHeader is the only auth this client speaks: a personal access token (D3).
+func (c *Client) Instance() (target, server string) { return c.target, c.site.String() }
+
 func (c *Client) authHeader() string { return "Bearer " + c.token }
 
 // DryRunEnabled reports whether write helpers must call DoDry instead of Do.

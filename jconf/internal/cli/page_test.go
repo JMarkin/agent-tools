@@ -31,8 +31,8 @@ func pageServer(t *testing.T) {
 func TestPageGetReferenceForms(t *testing.T) {
 	forms := map[string][]string{
 		"id":       {"page", "get", "1"},
-		"url":      {"page", "get", "https://wiki.example.com/wiki/spaces/DEV/pages/1/Runbook"},
-		"viewpage": {"page", "get", "https://wiki.example.com/pages/viewpage.action?pageId=1"},
+		"url":      {"page", "get", "/wiki/spaces/DEV/pages/1/Runbook"},
+		"viewpage": {"page", "get", "/pages/viewpage.action?pageId=1"},
 		"title":    {"page", "get", "--space", "DEV", "--title", "Runbook"},
 	}
 	var first string
@@ -48,6 +48,7 @@ func TestPageGetReferenceForms(t *testing.T) {
 				"url=https://wiki.example.com/spaces/DEV/pages/1/Runbook",
 				"Deploy", "Run it.")
 			wantMissing(t, "stdout", stdout, "<h1>")
+			stdout = strings.ReplaceAll(stdout, os.Getenv("XDG_CONFIG_HOME"), "$XDG_CONFIG_HOME")
 			if first != "" && stdout != first {
 				t.Fatalf("form %s differs:\n%s\nwant\n%s", name, stdout, first)
 			}
@@ -480,7 +481,7 @@ func writeServer(body string) func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, page)
 		case r.URL.Path == "/rest/api/content" && r.Method == http.MethodGet:
 			writeJSON(w, listFixture([]string{page}, 0, ""))
-		case r.URL.Path == "/rest/api/content" && r.Method == http.MethodPost:
+		case r.URL.Path == "/rest/api/content" && r.Method == http.MethodPost, r.URL.Path == "/rest/api/content/2" && r.Method == http.MethodGet:
 			writeJSON(w, answerPage("2", "New page", body, 1))
 		case r.Method == http.MethodPut:
 			writeJSON(w, answerPage("1", "Runbook", body, 8))
@@ -960,7 +961,7 @@ func copyServer(t *testing.T) *canned {
 				`"_links":{"download":"/download/attachments/1/run.sh"}}`}, 0, ""))
 		case r.URL.Path == "/download/attachments/1/run.sh":
 			_, _ = w.Write([]byte("#!/bin/sh\n"))
-		case r.URL.Path == "/rest/api/content" && r.Method == http.MethodPost:
+		case r.URL.Path == "/rest/api/content" && r.Method == http.MethodPost, r.URL.Path == "/rest/api/content/2" && r.Method == http.MethodGet:
 			writeJSON(w, answerPage("2", "Copy", storageBody, 1))
 		default:
 			writeJSON(w, "{}")
@@ -985,8 +986,8 @@ func TestPageCopy(t *testing.T) {
 	}
 	wantContains(t, "body", sent.Body.Storage.Value, "Deploy")
 	// The reference is read to find the page, and Copy reads the source body itself.
-	if got := writes(c, http.MethodGet); len(got) != 2 {
-		t.Fatalf("GET requests = %d, want the two source reads: %v", len(got), got)
+	if got := writes(c, http.MethodGet); len(got) != 3 || got[2].path != "/content/2" {
+		t.Fatalf("GET requests = %d, want two source reads and destination refresh: %v", len(got), got)
 	}
 }
 

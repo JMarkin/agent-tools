@@ -181,7 +181,7 @@ func downloadPageTarget(cmd *cobra.Command, args []string, dir string) (*conflue
 	if err != nil {
 		return nil, "", err
 	}
-	page, err := fetchRef(cmd, client, ref)
+	page, err := incidentalPage(cmd, client, ref)
 	if err != nil {
 		return nil, "", err
 	}

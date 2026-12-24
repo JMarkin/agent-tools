@@ -11,6 +11,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/confluence"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
+	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/pageref"
 )
 
 // newPageChildrenCmd lists the direct children of one page.
@@ -66,7 +67,7 @@ func childRows(items []confluence.Page, parent string) []pageRow {
 func loadBodies(cmd *cobra.Command, client *confluence.Client, items []confluence.Page) error {
 	format := bodyFormatOf(cmd)
 	for i := range items {
-		full, err := client.Get(cmd.Context(), items[i].ID)
+		full, err := incidentalPage(cmd, client, pageref.Ref{PageID: items[i].ID})
 		if err != nil {
 			return err
 		}

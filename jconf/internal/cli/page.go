@@ -72,28 +72,65 @@ func newPageGetCmd() *cobra.Command {
 	refFlags(cmd)
 	bodyFormatFlag(cmd)
 	cmd.Flags().StringP("output", "o", "", "write the body to this file, uncapped")
+	cmd.Flags().Bool("offline", false, "use only a cached page")
+	cmd.Flags().Bool("no-cache", false, "bypass page cache")
+	cmd.Flags().Bool("path", false, "return metadata and the full local Markdown path")
 	return cmd
 }
 
 // runPageGet prints the capped body, or writes the uncapped one to --output.
 func runPageGet(cmd *cobra.Command, args []string) error {
-	page, _, err := resolvePage(cmd, args)
+	ref, err := referenceOf(cmd, args)
 	if err != nil {
 		return err
 	}
-	body, err := renderBody(cmd, page.Body, bodyFormatOf(cmd))
+	pathOnly, _ := cmd.Flags().GetBool("path")
+	bypass, _ := cmd.Flags().GetBool("no-cache")
+	offline, _ := cmd.Flags().GetBool("offline")
+	dest, _ := cmd.Flags().GetString("output")
+	format := bodyFormatOf(cmd)
+	if incompatibleRead(bypass, offline, pathOnly, dest, format) {
+		return errs.New(errs.Usage, "incompatible page cache flags")
+	}
+	if format != bodyMarkdown && format != bodyStorage {
+		return errs.New(errs.Usage, "unknown body format")
+	}
+	view, err := pageForRead(cmd, args, ref, dest)
 	if err != nil {
 		return err
 	}
-	opts := optionsOf(cmd)
-	path, _ := cmd.Flags().GetString("output")
-	if path == "" {
-		return emit(cmd, output.Payload{Text: pageText(page, body), Fields: pageFields(page, body)}, opts)
+	return emitPageView(cmd, view, dest, pathOnly)
+}
+
+func incompatibleRead(bypass, offline, pathOnly bool, dest, format string) bool {
+	return bypass && (offline || pathOnly) || pathOnly && (dest != "" || format != bodyMarkdown)
+}
+
+func emitPageView(cmd *cobra.Command, v *pageView, dest string, pathOnly bool) error {
+	body := v.Page.Markdown
+	if bodyFormatOf(cmd) == bodyStorage {
+		body = v.Page.Body
+	} else if len(v.Dropped) > 0 {
+		report(cmd.ErrOrStderr(), "conversion dropped: "+strings.Join(v.Dropped, ", "))
 	}
-	if err := emit(cmd, output.Payload{Text: metadataText(page), Fields: pageFields(page, body)}, opts); err != nil {
+	if pathOnly {
+		body = ""
+	}
+	p := output.Payload{Header: metadataText(&v.Page), Fields: pageFields(&v.Page, body), Tags: v.tags, RequirePath: pathOnly}
+	if v.path != "" {
+		p.Fields["path"] = v.path
+		p.Text = "path=" + v.path + "\n"
+	}
+	if dest == "" {
+		p.Text += body
+	}
+	if err := emit(cmd, p, optionsOf(cmd)); err != nil {
 		return err
 	}
-	return writeBody(cmd, path, []byte(body))
+	if dest != "" {
+		return writeBody(cmd, dest, []byte(body))
+	}
+	return nil
 }
 
 // emitRows renders one page listing in the requested format.
@@ -145,7 +182,7 @@ func runPageCreate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(cmd, writePayload(page), optionsOf(cmd))
+	return published(cmd, client, page)
 }
 
 // createSpecOf validates the create flags, then converts the body to storage.
@@ -226,7 +263,7 @@ func runPageUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(cmd, writePayload(updated), optionsOf(cmd))
+	return published(cmd, client, updated)
 }
 
 // updateSection sends the one spliced PUT, or prints it with --dry-run.
@@ -241,7 +278,7 @@ func updateSection(cmd *cobra.Command, client *confluence.Client, spec confluenc
 	if err != nil {
 		return err
 	}
-	return emit(cmd, writePayload(updated), optionsOf(cmd))
+	return published(cmd, client, updated)
 }
 
 // updateRef resolves the page an update targets. A reference argument makes --title the new
@@ -332,6 +369,7 @@ func runPageDelete(cmd *cobra.Command, args []string) error {
 	if err := client.Delete(cmd.Context(), page.ID); err != nil {
 		return err
 	}
+	forgetPage(cmd, client, page.ID)
 	return emit(cmd, output.Payload{Text: "id=" + page.ID, Fields: map[string]any{"id": page.ID}}, optionsOf(cmd))
 }
 
@@ -376,7 +414,7 @@ func runPageMove(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(cmd, writePayload(moved), optionsOf(cmd))
+	return published(cmd, client, moved)
 }
 
 // newPageCopyCmd clones one page into another space under a new title.
@@ -423,7 +461,7 @@ func runPageCopy(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(cmd, writePayload(created), optionsOf(cmd))
+	return published(cmd, client, created)
 }
 
 // dryRunFlag adds --dry-run to one write command.

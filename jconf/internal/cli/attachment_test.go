@@ -314,6 +314,7 @@ func isolateCap(t *testing.T, handler http.Handler, maxDownload string) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv(config.EnvPath, path)
 	t.Setenv("JCONF_UNIT_TOKEN", "s3cr3t")
 }

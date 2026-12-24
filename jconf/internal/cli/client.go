@@ -75,11 +75,15 @@ func newClient(cmd *cobra.Command) (*confluence.Client, error) {
 
 // newClientDry is newClient with the dry-run flag the write commands carry.
 func newClientDry(cmd *cobra.Command, dry bool) (*confluence.Client, error) {
-	opts := optionsOf(cmd)
 	target, err := loadTarget(cmd)
 	if err != nil {
 		return nil, err
 	}
+	return clientFor(cmd, target, dry)
+}
+
+func clientFor(cmd *cobra.Command, target *config.Target, dry bool) (*confluence.Client, error) {
+	opts := optionsOf(cmd)
 	return confluence.New(target, confluence.Options{
 		Timeout:   opts.timeout, // 0 unless the user set --timeout, so the target wins
 		DryRun:    dry,

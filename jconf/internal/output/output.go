@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
@@ -28,8 +29,11 @@ const markerKey = "truncated_bytes"
 // Payload is one command result: Text is the default rendering, Fields the
 // structured one.
 type Payload struct {
-	Text   string
-	Fields map[string]any
+	Tags        []string
+	Header      string
+	RequirePath bool
+	Text        string
+	Fields      map[string]any
 }
 
 // Options select the format and the byte cap.
@@ -48,6 +52,9 @@ type Info struct {
 
 // Render writes payload in the requested format, capped at Options.MaxBytes.
 func Render(w io.Writer, payload Payload, opts Options) (Info, error) {
+	if len(payload.Tags) > 0 {
+		return renderPage(w, payload, opts)
+	}
 	limited := opts.MaxBytes > 0
 	if limited && structured(opts.Format) && payload.Fields != nil {
 		return renderStructured(w, payload.Fields, opts.MaxBytes)
@@ -70,6 +77,61 @@ func Render(w io.Writer, payload Payload, opts Options) (Info, error) {
 		return info, errs.Wrap(errs.Failure, err, "write output")
 	}
 	return info, nil
+}
+
+func renderPage(w io.Writer, p Payload, opts Options) (Info, error) {
+	tags := p.Tags
+	p.Tags = nil
+	p.Fields = copyFields(p.Fields)
+	p.Fields["tags"] = tags
+	header := "tags=" + strings.Join(tags, " ") + "\n"
+	p.Text = p.Header + header + p.Text
+	raw, err := encode(p, opts.Format)
+	if err != nil {
+		return Info{}, err
+	}
+	if opts.MaxBytes <= 0 || len(raw) <= opts.MaxBytes {
+		return Render(w, p, opts)
+	}
+	tags = append(append([]string{}, tags...), ":truncated")
+	p.Fields["tags"] = tags
+	if structured(opts.Format) {
+		return limitedPageJSON(w, p, len(raw)-1, opts.MaxBytes)
+	}
+	status := "tags=" + strings.Join(tags, " ")
+	if p.RequirePath {
+		status += "\npath=" + p.Fields["path"].(string)
+	}
+	if len(status)+len(noteOf(len(raw), len(raw))) > opts.MaxBytes {
+		return Info{}, errs.New(errs.Usage, "max-bytes cannot hold page status")
+	}
+	rest := strings.TrimPrefix(p.Text, p.Header+header)
+	if p.RequirePath {
+		rest = ""
+	}
+	p.Text = status + "\n" + p.Header + rest
+	return Render(w, p, opts)
+}
+
+func limitedPageJSON(w io.Writer, p Payload, original, budget int) (Info, error) {
+	work := p.Fields
+	for _, key := range []string{"body", "labels", "url", "parent", "space", "title", "updated", "path", "line_start", "line_end", "total_lines", "id", "version", ""} {
+		if key == "path" && p.RequirePath {
+			continue
+		}
+		if key != "" {
+			delete(work, key)
+		}
+		doc := withNotice(work, original)
+		if len(doc)+1 > budget {
+			continue
+		}
+		if _, err := w.Write(append(doc, '\n')); err != nil {
+			return Info{}, errs.Wrap(errs.Failure, err, "write output")
+		}
+		return Info{Bytes: len(doc), Tokens: textcap.Tokens(string(doc)), Truncated: true}, nil
+	}
+	return Info{}, errs.New(errs.Usage, "max-bytes cannot hold page status")
 }
 
 // renderStructured writes json or jsonl, trimming the document structurally so

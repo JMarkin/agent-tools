@@ -21,6 +21,8 @@ import (
 // version is stamped by the nix build; a plain go build reports dev.
 var version = "dev"
 
+var notifyUpgrade = upgrade.Notify
+
 // Execute runs jconf with the process streams and returns its exit code.
 func Execute() int {
 	return ExecuteArgs(os.Args[1:], os.Stdout, os.Stderr)
@@ -32,7 +34,7 @@ func ExecuteArgs(args []string, stdout, stderr io.Writer) int {
 	root := newRoot(stdout)
 	root.SetErr(stderr)
 	root.SetArgs(args)
-	notifyOnline(args, func() { upgrade.Notify(root) })
+	notifyOnline(args, func() { notifyUpgrade(root) })
 	err := root.Execute()
 	if err == nil {
 		return int(errs.OK)

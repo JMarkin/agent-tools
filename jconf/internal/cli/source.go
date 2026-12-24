@@ -36,7 +36,7 @@ func resolvePage(cmd *cobra.Command, args []string) (*confluence.Page, *confluen
 	if err != nil {
 		return nil, nil, err
 	}
-	page, err := fetchRef(cmd, client, ref)
+	page, err := incidentalPage(cmd, client, ref)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,15 +201,6 @@ func stamp(t time.Time) string {
 func metadataText(page *confluence.Page) string {
 	return fmt.Sprintf("id=%s space=%s version=%d updated=%s parent=%s title=%q\nurl=%s\n",
 		page.ID, page.Space, page.Version, stamp(page.Updated), page.Parent, page.Title, page.URL)
-}
-
-// pageText puts the body below the metadata header, keeping the body bytes as they came.
-func pageText(page *confluence.Page, body string) string {
-	text := metadataText(page) + body
-	if body != "" && !strings.HasSuffix(body, "\n") {
-		text += "\n"
-	}
-	return text
 }
 
 // pageFields is the JSON shape of one page read.

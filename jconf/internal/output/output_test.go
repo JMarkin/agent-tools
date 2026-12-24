@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 )
@@ -221,5 +222,25 @@ func TestTextRetainedCountExcludesTheNote(t *testing.T) {
 	}
 	if info.Bytes != len(body) {
 		t.Fatalf("info.Bytes = %d, payload kept = %d", info.Bytes, len(body))
+	}
+}
+
+func TestProtectedPageTags(t *testing.T) {
+	for _, format := range []string{Text, JSON, JSONL} {
+		var buf bytes.Buffer
+		p := Payload{Text: strings.Repeat("ж", 300), Fields: map[string]any{"body": strings.Repeat("ж", 300)}, Tags: []string{":stale", ":error:403"}}
+		info, err := Render(&buf, p, Options{Format: format, MaxBytes: 180})
+		if err != nil || !info.Truncated || buf.Len() > 180 || !utf8.Valid(buf.Bytes()) {
+			t.Fatal(info, err)
+		}
+		for _, tag := range []string{":stale", ":error:403", ":truncated"} {
+			if !strings.Contains(buf.String(), tag) {
+				t.Error(buf.String())
+			}
+		}
+		buf.Reset()
+		if _, err := Render(&buf, p, Options{Format: format, MaxBytes: 2}); err == nil || buf.Len() != 0 {
+			t.Fatal("unsafe truncation")
+		}
 	}
 }
