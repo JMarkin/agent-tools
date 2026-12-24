@@ -5,21 +5,22 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/cache"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/format"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mime"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/mdselect"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
-	"git.jmarkin.ru/jmarkin/agent-tools/lib/textselect"
 )
 
 // defaultBodyBytes keeps a body inside a useful slice of agent context.
 const defaultBodyBytes = 4000
 
 type readFlags struct {
-	lines         *textselect.Range
+	selection     mdselect.Selector
 	folder        string
 	bodyBytes     int
 	noAttachments bool
@@ -27,24 +28,11 @@ type readFlags struct {
 
 func newReadCmd() *cobra.Command {
 	flags := &readFlags{}
-	var lines []string
+
 	cmd := &cobra.Command{
 		Use:   "read ID",
 		Short: "Read one message by short id or its unique prefix",
-		Args: cobra.MatchAll(cobra.ExactArgs(1), func(*cobra.Command, []string) error {
-			if len(lines) == 0 {
-				return nil
-			}
-			if len(lines) > 1 {
-				return liberrs.New(liberrs.Usage, "--lines may only be specified once")
-			}
-			r, err := textselect.Parse(lines[0])
-			if err != nil {
-				return liberrs.Wrap(liberrs.Usage, err, "invalid --lines")
-			}
-			flags.lines = &r
-			return nil
-		}),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := openApp(cmd, false)
 			if err != nil {
@@ -61,7 +49,18 @@ func newReadCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flags.folder, "folder", "", "restrict the lookup to one folder")
 	cmd.Flags().IntVar(&flags.bodyBytes, "body-bytes", defaultBodyBytes, "body size cap in bytes")
 	cmd.Flags().BoolVar(&flags.noAttachments, "no-attachments", false, "hide attachment metadata")
-	cmd.Flags().StringArrayVar(&lines, "lines", nil, "body lines: N, A:B, A: or :B")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		if fe, ok := err.(interface{ GetFlag() *pflag.Flag }); ok {
+			switch fe.GetFlag().Name {
+			case "lines", "toc", "section":
+				return liberrs.Wrap(liberrs.Usage, err, "invalid read selection")
+			}
+		}
+		return err
+	})
+	cmd.Flags().Func("lines", "body lines: N, A:B, A: or :B", flags.selection.Lines)
+	cmd.Flags().BoolFunc("toc", "list body headings and line ranges", flags.selection.TOC)
+	cmd.Flags().Func("section", "select a unique heading and its descendants", flags.selection.Heading)
 	addOutputFlags(cmd)
 	return cmd
 }
@@ -74,7 +73,7 @@ func (a *app) read(ctx context.Context, id string, flags *readFlags) error {
 	if flags.folder != "" && msg.Folder != flags.folder {
 		return errs.NotFound("message %s is not in folder %q", msg.ShortID, flags.folder)
 	}
-	if flags.lines != nil {
+	if flags.selection.Active() {
 		return a.readSelected(ctx, msg, flags)
 	}
 	return a.readFull(ctx, msg, flags)
@@ -112,7 +111,7 @@ func readText(msg cache.Message, files []cache.Attachment, body string) string {
 }
 
 func (a *app) readSelected(ctx context.Context, msg cache.Message, flags *readFlags) error {
-	if msg.BodyText != "" {
+	if flags.cached(msg) {
 		return a.printSelected(ctx, msg, flags)
 	}
 	if a.syncMode == syncNever {

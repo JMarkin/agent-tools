@@ -54,7 +54,9 @@ func (s *Selector) TOC(value string) error {
 
 func (s Selector) Outline() bool { return s.toc }
 
-func (s Selector) Active() bool { return s.toc || s.lines != nil || s.heading != "" }
+func (s Selector) UsesHeadings() bool { return s.toc || s.heading != "" }
+
+func (s Selector) Active() bool { return s.UsesHeadings() || s.lines != nil }
 
 func (s Selector) Apply(body string) (string, textselect.Span, error) {
 	var span textselect.Span

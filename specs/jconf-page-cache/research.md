@@ -2,7 +2,7 @@
 
 ## Shared selection (revised scope)
 
-- Decision: three line consumers: jconf page get, jget fetch and jmmail read. Only the first two use Markdown navigation. Use lib/textselect for exact line intervals and lib/mdselect for Markdown outlines and subtrees over those same intervals. No shared flags, CLI errors, caching, credentials, truncation policy or editing.
+- Decision: three line consumers: jconf page get, jget fetch and jmmail read. All three use Markdown navigation. Use lib/textselect for exact line intervals and lib/mdselect for Markdown outlines and subtrees over those same intervals. No shared flags, CLI errors, caching, credentials, truncation policy or editing.
 - Rationale: both commands select the same rendered bytes, but jget retains append-only credential-scoped archives and jconf needs versioned working copies. jget/internal/fetch/cache.go can cap even Document.Markdown, whereas fetch.go retains a full live document. Pass zero token budget only for selection, use the guarded Envelope.Markdown on both paths, then apply the original budget at the CLI boundary. Selection never controls guards, archive contents or keys.
 - Alternatives: a common cache policy conflates archive freshness with page versions. Slicing rendered stdout counts metadata. Moving flags into global config would affect context and submit. Defer grep until separately specified.
 - Decision: share existing lib/lockfile locking logic via an already-open descriptor entry point used by both Acquire and the confined snapshot caller. Preserve the old path API for other tools.
@@ -11,9 +11,9 @@
 
 ## Mail and archive boundaries
 
-- Decision: add --lines only to jmmail read, on the full BodyText after MIME parsing and before textcap.Cut. Keep the existing mailbox, cache schema, read-only adapters and full MIME save. With selection enforce the existing JMMMAIL_BUDGET on the final serialized response, not just body bytes.
+- Decision: add mutually exclusive --lines, --toc and --section to jmmail read after MIME parsing and before textcap.Cut. Keep the existing mailbox, cache schema, read-only adapters and full MIME save. With selection enforce the existing JMMMAIL_BUDGET on the final serialized response, not just body bytes.
 - Rationale: jmmail/internal/cli/read.go currently limits the body at 4,000 bytes. mime/mime.go converts HTML to plain text. syncpolicy.go skips sync under never but fillBody can still connect; explicitly disallow that for selected reads. No selector means the existing behavior stays intact.
-- Alternatives: interpreting arbitrary email as Markdown invents structure. Reconstructing headings from raw MIME changes text boundaries. Reusing the jconf cache would duplicate sensitive mail.
+- Alternatives: guessing headings from prose invents structure. Preserve explicit headings in a separate view. Reusing the jconf cache would duplicate sensitive mail.
 - Decision: jget selectors require a compatible positive guard record for the exact archived rendition. Add optional evidence to new archive metadata only; never rewrite legacy entries. Use a protected create-only destination for selected -o.
 - Rationale: an empty GuardReport cannot distinguish bypass from a clean scan. Re-scanning only Markdown loses hidden source findings. Older entries can refresh online but cannot be assumed checked offline. Ordinary os.WriteFile can overwrite archive versions via aliases.
 - Alternatives: changing all historical reads or reprocessing every archived body would broaden scope and still miss source markup not retained by some providers.

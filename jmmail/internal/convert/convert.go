@@ -7,11 +7,58 @@ import (
 	"strings"
 
 	"github.com/k3a/html2text"
+	"golang.org/x/net/html"
 )
 
+// Mark explicit headings before the plain-text renderer removes tag names.
+func HTMLWithHeadings(source string) string {
+	z := html.NewTokenizer(strings.NewReader(source))
+	var b strings.Builder
+	for {
+		kind := z.Next()
+		b.Write(z.Raw())
+		if kind == html.ErrorToken {
+			break
+		}
+		if kind == html.StartTagToken {
+			name, _ := z.TagName()
+			if len(name) == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6' {
+				writeHeading(&b, z, string(name))
+			}
+		}
+	}
+	return HTMLToText(b.String())
+}
+
+func writeHeading(out *strings.Builder, z *html.Tokenizer, tag string) {
+	var inner strings.Builder
+	for {
+		kind := z.Next()
+		if kind == html.ErrorToken {
+			break
+		}
+		if kind == html.StartTagToken || kind == html.EndTagToken {
+			name, _ := z.TagName()
+			if kind == html.EndTagToken && string(name) == tag {
+				break
+			}
+			// html2text substitutes the URL for the label unless we drop the anchor.
+			if string(name) == "a" {
+				continue
+			}
+		}
+		inner.Write(z.Raw())
+	}
+	if HTMLToText(inner.String()) != "" {
+		out.WriteString(strings.Repeat("#", int(tag[1]-'0')) + " ")
+	}
+	out.WriteString(inner.String())
+	out.WriteString("</" + tag + ">")
+}
+
 // HTMLToText renders HTML as plain text without links or images.
-func HTMLToText(html string) string {
-	return strings.TrimSpace(html2text.HTML2Text(html))
+func HTMLToText(source string) string {
+	return strings.TrimSpace(html2text.HTML2Text(source))
 }
 
 // Attachment converts attachment bytes to text, or reports why it cannot.

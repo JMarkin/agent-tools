@@ -743,7 +743,7 @@ func forbidMailConnection(t *testing.T) {
 func TestReadLinesValidationBeforeSync(t *testing.T) {
 	h, msg := selectionFixture(t)
 	forbidMailConnection(t)
-	for _, flags := range [][]string{{"--lines="}, {"--lines", "0"}, {"--lines=3:2"}, {"--lines=1", "--lines", "2"}} {
+	for _, flags := range [][]string{{"--lines="}, {"--lines", "0"}, {"--lines=3:2"}, {"--lines=1", "--lines", "2"}, {"--toc", "--section=A"}, {"--lines=1", "--toc"}, {"--section="}, {"--toc", "--toc"}, {"--section=A", "--section=A"}} {
 		h.checkRead(2, append([]string{msg.ShortID, "--sync", "force"}, flags...)...)
 	}
 	root := newRoot(&h.stdout)
@@ -753,8 +753,8 @@ func TestReadLinesValidationBeforeSync(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"toc", "section"} {
-		if newReadCmd().Flags().Lookup(name) != nil {
-			t.Errorf("unexpected --%s on read", name)
+		if newReadCmd().Flags().Lookup(name) == nil {
+			t.Errorf("missing --%s on read", name)
 		}
 	}
 }

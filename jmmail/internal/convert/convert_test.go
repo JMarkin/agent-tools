@@ -7,6 +7,28 @@ import (
 	"testing"
 )
 
+func TestVisibleHeadingText(t *testing.T) {
+	for raw, want := range map[string]string{
+		`<h2><a href="https://example.org">Итоги</a></h2>`: "## Итоги",
+		`<h1><img src="logo.png"></h1><h2>Новости</h2>`:    "## Новости",
+	} {
+		if got := HTMLWithHeadings(raw); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+func TestHTMLWithHeadings(t *testing.T) {
+	raw := `<p>Intro</p><h2 class="title">One <b>two</b></h2><p>body</p><H6>Last</H6>`
+	got := HTMLWithHeadings(raw)
+	if !strings.Contains(got, "## One two") || !strings.Contains(got, "###### Last") || strings.Contains(got, "class=") {
+		t.Fatal(got)
+	}
+	if strings.ReplaceAll(strings.ReplaceAll(got, "###### ", ""), "## ", "") != HTMLToText(raw) {
+		t.Fatal("changed body layout")
+	}
+}
+
 func TestHTMLToText(t *testing.T) {
 	got := HTMLToText("  <p>Hello <b>world</b></p>\n")
 	if strings.ContainsAny(got, "<>") {

@@ -116,6 +116,8 @@ fails with exit 13 when the server is unreachable.
 
 ```
 jmmail read 9f3c2a1 [--body-bytes 4000] [--no-attachments]
+jmmail read 9f3c2a1 --toc
+jmmail read 9f3c2a1 --section "Summary"
 jmmail read 9f3c2a1 --lines 120:140
 jmmail read 9f3c2a1 --lines 2:6 --sync never
 ```
@@ -126,7 +128,12 @@ sizes are listed, not downloaded.
 
 Only `read` accepts one `--lines` range: N, A:B, :B or A:, one-based
 and inclusive. Count blank lines in decoded plain text, not headers or
-attachments. There are no Markdown selectors. Invalid ranges exit 2.
+attachments. Alternatively use `--toc` or `--section NAME`, never together.
+Count Markdown headings and HTML h1–h6, not inferred prose titles.
+The outline body is empty without headings. Sections include descendants.
+Missing or duplicate exact case-sensitive names and invalid ranges exit 2.
+HTML navigation requires original MIME. If only converted text is cached,
+allow a lazy load or expect exit 4 under `--sync never`.
 With a selector, `--sync never` forbids even lazy downloads (missing or
 empty body: 4). An ordinary read without lines may still load missing MIME.
 Other sync modes can fetch the full message and cache it after successful

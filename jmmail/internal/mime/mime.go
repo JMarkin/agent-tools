@@ -39,6 +39,16 @@ type Message struct {
 
 // Parse reads an RFC822 message. serverID comes from the backend, not from the message.
 func Parse(serverID string, raw []byte) (*Message, error) {
+	return htmlRenderer(convert.HTMLToText).parse(serverID, raw)
+}
+
+func ParseHeadings(serverID string, raw []byte) (*Message, error) {
+	return htmlRenderer(convert.HTMLWithHeadings).parse(serverID, raw)
+}
+
+type htmlRenderer func(string) string
+
+func (render htmlRenderer) parse(serverID string, raw []byte) (*Message, error) {
 	msg, err := mail.ReadMessage(strings.NewReader(string(raw)))
 	if err != nil {
 		return nil, err
@@ -59,13 +69,13 @@ func Parse(serverID string, raw []byte) (*Message, error) {
 		out.Date = stamp
 	}
 	contentType := msg.Header.Get("Content-Type")
-	out.BodyText, out.Converted, out.Attachments = extract(
+	out.BodyText, out.Converted, out.Attachments = render.extract(
 		contentType, msg.Header.Get("Content-Disposition"), body)
 	return out, nil
 }
 
 // extract walks a body, returning text, whether HTML was converted, and attachments.
-func extract(contentType, disposition string, body []byte) (text string, converted bool, files []Attachment) {
+func (render htmlRenderer) extract(contentType, disposition string, body []byte) (text string, converted bool, files []Attachment) {
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return string(body), false, nil
@@ -75,9 +85,9 @@ func extract(contentType, disposition string, body []byte) (text string, convert
 		return "", false, []Attachment{{ContentType: mediaType, Size: len(body)}}
 	}
 	if strings.HasPrefix(mediaType, "multipart/") {
-		return extractMultipart(params["boundary"], body)
+		return render.extractMultipart(params["boundary"], body)
 	}
-	return part(mediaType, body)
+	return render.part(mediaType, body)
 }
 
 func isAttachment(disposition string) bool {
@@ -85,7 +95,7 @@ func isAttachment(disposition string) bool {
 	return err == nil && strings.EqualFold(kind, "attachment")
 }
 
-func extractMultipart(boundary string, body []byte) (text string, converted bool, files []Attachment) {
+func (render htmlRenderer) extractMultipart(boundary string, body []byte) (text string, converted bool, files []Attachment) {
 	reader := multipart.NewReader(strings.NewReader(string(body)), boundary)
 	for {
 		next, err := reader.NextPart()
@@ -93,7 +103,7 @@ func extractMultipart(boundary string, body []byte) (text string, converted bool
 			break
 		}
 		header := next.Header
-		partText, partConverted, partFiles := extractWithName(
+		partText, partConverted, partFiles := render.extractWithName(
 			header.Get("Content-Type"), header.Get("Content-Disposition"),
 			readPart(header, next), fileName(header))
 		files = append(files, partFiles...)
@@ -104,8 +114,8 @@ func extractMultipart(boundary string, body []byte) (text string, converted bool
 	return text, converted, files
 }
 
-func extractWithName(contentType, disposition string, body []byte, name string) (text string, converted bool, files []Attachment) {
-	text, converted, files = extract(contentType, disposition, body)
+func (render htmlRenderer) extractWithName(contentType, disposition string, body []byte, name string) (text string, converted bool, files []Attachment) {
+	text, converted, files = render.extract(contentType, disposition, body)
 	if len(files) > 0 {
 		files[0].FileName = name
 	}
@@ -155,10 +165,10 @@ func decodeTransferEncoding(encoding string, data []byte) []byte {
 	}
 }
 
-func part(mediaType string, body []byte) (text string, converted bool, files []Attachment) {
+func (render htmlRenderer) part(mediaType string, body []byte) (text string, converted bool, files []Attachment) {
 	switch {
 	case mediaType == "text/html":
-		return convert.HTMLToText(string(body)), true, nil
+		return render(string(body)), true, nil
 	case strings.HasPrefix(mediaType, "text/"):
 		return string(body), false, nil
 	default:

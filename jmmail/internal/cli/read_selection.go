@@ -8,14 +8,39 @@ import (
 
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/cache"
 	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/errs"
+	"git.jmarkin.ru/jmarkin/agent-tools/jmmail/internal/mime"
 	liberrs "git.jmarkin.ru/jmarkin/agent-tools/lib/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
-func (a *app) printSelected(ctx context.Context, msg cache.Message, flags *readFlags) error {
-	span, err := flags.lines.Resolve(msg.BodyText)
+func (f *readFlags) needsHTML(msg cache.Message) bool {
+	return msg.Converted && f.selection.UsesHeadings()
+}
+
+func (f *readFlags) cached(msg cache.Message) bool {
+	return msg.BodyText != "" && (!f.needsHTML(msg) || len(msg.MIME) > 0)
+}
+
+func (f *readFlags) selectBody(msg cache.Message) (string, error) {
+	body := msg.BodyText
+	if f.needsHTML(msg) {
+		parsed, err := mime.ParseHeadings(msg.ServerID, msg.MIME)
+		if err != nil || !parsed.Converted {
+			return "", errs.NotFound("HTML message unavailable")
+		}
+		body = parsed.BodyText
+	}
+	selected, _, err := f.selection.Apply(body)
 	if err != nil {
-		return liberrs.Wrap(liberrs.Usage, err, "invalid --lines")
+		return "", liberrs.Wrap(liberrs.Usage, err, "invalid body selection")
+	}
+	return selected, nil
+}
+
+func (a *app) printSelected(ctx context.Context, msg cache.Message, flags *readFlags) error {
+	selected, err := flags.selectBody(msg)
+	if err != nil {
+		return err
 	}
 	limit, err := budget()
 	if err != nil {
@@ -25,7 +50,7 @@ func (a *app) printSelected(ctx context.Context, msg cache.Message, flags *readF
 	if err != nil {
 		return err
 	}
-	view := readView{msg: msg, files: files, format: a.format, selected: msg.BodyText[span.Start:span.End]}
+	view := readView{msg: msg, files: files, format: a.format, selected: selected}
 	payload, size, err := view.fit(flags.bodyBytes, limit)
 	if err != nil {
 		return err
