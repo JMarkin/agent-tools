@@ -173,3 +173,40 @@ func TestPageCacheTimeout(t *testing.T) {
 		t.Fatal("timeout misclassified")
 	}
 }
+
+func TestPageCacheLaggingTitleAfterRename(t *testing.T) {
+	newCanned(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/2") {
+			writeJSON(w, answerPage("2", "Original", "<p>other page</p>", 5))
+			return
+		}
+		if r.URL.Query().Get("title") != "" {
+			old := answerPage("1", "Original", "<p>obsolete</p>", 7)
+			writeJSON(w, listFixture([]string{old}, 0, ""))
+			return
+		}
+		writeJSON(w, answerPage("1", "Renamed", "<p>current</p>", 8))
+	})
+	getPage(t, "1")
+	out := getPage(t, "--space", "DEV", "--title", "Original", "--format", "json")
+	var result struct {
+		Tags              []string
+		Path, Body, Title string
+		Version           int
+	}
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(result.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(result.Tags, " ") != ":stale :error:upstream" || result.Version != 8 || result.Title != "Renamed" || result.Body != string(body) || !strings.Contains(result.Body, "current") {
+		t.Fatal(out)
+	}
+	getPage(t, "2")
+	probed := getPage(t, "--space", "DEV", "--title", "Original", "--format", "json")
+	if probed != out {
+		t.Fatalf("title probe resolved to the wrong snapshot: %s", probed)
+	}
+}

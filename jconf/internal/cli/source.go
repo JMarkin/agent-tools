@@ -3,8 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -129,8 +131,24 @@ func tooLarge() error {
 }
 
 // writeBody writes the uncapped body and reports it; --max-bytes never applies to a file.
-func writeBody(cmd *cobra.Command, path string, body []byte) error {
-	if err := os.WriteFile(path, body, 0o600); err != nil {
+func (d *pageDestination) writeBody(cmd *cobra.Command, body []byte) error {
+	path := d.path
+	f, err := d.dir.OpenFile(filepath.Base(path), os.O_WRONLY|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0o600)
+	if err != nil {
+		return errs.Wrap(errs.Failure, err, "write %s", path)
+	}
+	info, err := f.Stat()
+	if err != nil || !regularOutput(info) {
+		_ = f.Close()
+		return errs.New(errs.Usage, "unsafe output file")
+	}
+	if err = f.Truncate(0); err == nil {
+		_, err = f.Write(body)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return errs.Wrap(errs.Failure, err, "write %s", path)
 	}
 	report(cmd.ErrOrStderr(), fmt.Sprintf("wrote %d bytes to %s", len(body), path))

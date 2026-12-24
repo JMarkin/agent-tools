@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	urlpath "path"
 	"strconv"
 	"strings"
 	"time"
@@ -76,7 +77,7 @@ func New(t *config.Target, o Options) (*Client, error) {
 		base:   &base,
 		site:   site,
 		token:  t.Secret(),
-		http:   &http.Client{CheckRedirect: crossHostRedirect},
+		http:   &http.Client{CheckRedirect: redirectPolicy(site)},
 		opts:   o,
 		log:    o.Log,
 	}, nil
@@ -206,12 +207,28 @@ func took(start time.Time) time.Duration {
 	return time.Since(start).Round(time.Millisecond)
 }
 
-// crossHostRedirect stops off-origin redirects so a bearer token never leaves its origin (D3).
-func crossHostRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= maxRedirects || !sameOrigin(via[0].URL, req.URL) {
-		return http.ErrUseLastResponse
+func redirectPolicy(site *url.URL) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		// The server may have committed a write even if the redirect switches to GET.
+		if via[0].Method != http.MethodGet || len(via) >= maxRedirects {
+			return http.ErrUseLastResponse
+		}
+		u := req.URL
+		if u.User != nil || !sameOrigin(site, u) || !withinContext(site.Path, u) {
+			return http.ErrUseLastResponse
+		}
+		return nil
 	}
-	return nil
+}
+
+func withinContext(base string, u *url.URL) bool {
+	if strings.ContainsAny(u.Path, "\\%") || strings.Contains(strings.ToLower(u.RawPath), "%2f") {
+		return false
+	}
+	if u.Path != "/" && urlpath.Clean(u.Path) != strings.TrimSuffix(u.Path, "/") {
+		return false
+	}
+	return u.Path == base || strings.HasPrefix(u.Path, base+"/")
 }
 
 // sameOrigin compares scheme, case-folded host and effective port; every other

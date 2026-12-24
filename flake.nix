@@ -90,6 +90,7 @@
 
               jconf = mk {
                 pname = "jconf";
+                extra.nativeCheckInputs = [ pkgs.gitMinimal ];
                 description = "Agent-facing CLI for Confluence Server/Data Center: pages, comments, attachments, labels, CQL search";
                 homepage = "https://git.jmarkin.ru/jmarkin/jconf";
                 # The binary reports the flake revision, so `jconf version` names the build.

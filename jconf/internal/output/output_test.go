@@ -244,3 +244,28 @@ func TestProtectedPageTags(t *testing.T) {
 		}
 	}
 }
+
+func TestPageStatusDigitTransition(t *testing.T) {
+	for _, path := range []string{"", "/tmp/page.md"} {
+		p := Payload{Tags: []string{":stale", ":error:403", ":partial"}}
+		status := "tags=:stale :error:403 :partial :truncated"
+		if path != "" {
+			p.RequirePath = true
+			p.Fields = map[string]any{"path": path}
+			p.Text = "path=" + path + "\n"
+			status += "\npath=" + path
+		}
+		p.Header = strings.Repeat("x", 995-len("tags=:stale :error:403 :partial\n")-len(p.Text)-1) + "\n"
+		var buf bytes.Buffer
+		budget := len(status) + len(noteOf(995, 995))
+		_, err := Render(&buf, p, Options{Format: Text, MaxBytes: budget})
+		if errs.CodeOf(err) != errs.Usage || buf.Len() != 0 {
+			t.Errorf("budget %d: %v, %q", budget, err, buf.String())
+		}
+		buf.Reset()
+		info, err := Render(&buf, p, Options{Format: Text, MaxBytes: budget + 2})
+		if err != nil || !info.Truncated || !strings.HasPrefix(buf.String(), status+"\n") || buf.Len() > budget+2 {
+			t.Errorf("budget %d: %v, %q", budget+2, err, buf.String())
+		}
+	}
+}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/safeoutput"
 	"net"
 	"net/url"
 	"os"
@@ -77,40 +78,44 @@ func cacheError(err error) error {
 	return errs.Wrap(errs.Failure, err, "page cache")
 }
 
-func validateDestination(base, dest string) error {
-	if dest == "" {
+type pageDestination struct {
+	path string
+	dir  *os.Root
+}
+
+func (d *pageDestination) prepare(base string) error {
+	if d.path == "" {
 		return nil
 	}
-	bad := errs.New(errs.Usage, "output must not alias managed cache files")
-	dir, err := filepath.EvalSymlinks(filepath.Dir(dest))
+	dir, err := safeoutput.Parent(d.path, filepath.Join(base, "cache"))
+	if errors.Is(err, safeoutput.ErrUnsafe) {
+		return errs.New(errs.Usage, "unsafe page output path")
+	}
 	if err != nil {
 		return errs.Wrap(errs.Failure, err, "resolve output directory")
 	}
-	dir, err = filepath.Abs(dir)
-	if err != nil {
-		return bad
-	}
-	if resolved, err := filepath.EvalSymlinks(base); err == nil {
-		base = resolved
-	}
-	rel, err := filepath.Rel(filepath.Join(base, "cache"), filepath.Join(dir, filepath.Base(dest)))
-	if err != nil || filepath.IsLocal(rel) {
-		return bad
-	}
-	return checkOutputFile(dest, bad)
-}
-func checkOutputFile(dest string, bad error) error {
-	info, err := os.Lstat(dest)
+	d.dir = dir
+	info, err := dir.Lstat(filepath.Base(d.path))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
-		return bad
+	if err != nil || !regularOutput(info) {
+		return errs.New(errs.Usage, "output must not alias managed cache files")
 	}
 	return nil
 }
 
-func pageForRead(cmd *cobra.Command, args []string, ref pageref.Ref, dest string) (*pageView, error) {
+func regularOutput(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Sys().(*syscall.Stat_t).Nlink == 1
+}
+
+func (d *pageDestination) close() {
+	if d.dir != nil {
+		_ = d.dir.Close()
+	}
+}
+
+func pageForRead(cmd *cobra.Command, args []string, ref pageref.Ref, dest *pageDestination) (*pageView, error) {
 	loc, err := locateFor(cmd)
 	if err != nil {
 		return nil, err
@@ -131,7 +136,7 @@ func pageForRead(cmd *cobra.Command, args []string, ref pageref.Ref, dest string
 	if err != nil {
 		return nil, cacheError(err)
 	}
-	if err := validateDestination(base, dest); err != nil {
+	if err := dest.prepare(base); err != nil {
 		return nil, err
 	}
 	return readScoped(cmd, ref, loc, target, base)
@@ -197,26 +202,29 @@ func fallback(store *cache.Snapshots, old *cache.Snapshot, err error) (*pageView
 }
 
 func onlinePage(cmd *cobra.Command, ref pageref.Ref, c *confluence.Client, store *cache.Snapshots, old *cache.Snapshot) (*pageView, error) {
-	var probe *confluence.Page
-	if old != nil {
-		meta, err := c.Probe(cmd.Context(), ref.PageID, ref.SpaceKey, ref.Title)
-		if err != nil {
-			return fallback(store, old, err)
-		}
-		probe = meta
-		switch {
-		case meta.ID != old.Page.ID:
-			old = nil
-		case meta.Version < old.Page.Version:
-			return fallback(store, old, errs.New(errs.Upstream, "version regression"))
-		case meta.Version == old.Page.Version:
-			meta.Body, meta.Markdown = old.Page.Body, old.Page.Markdown
-			old.Page = *meta
-			return &pageView{old, []string{":hit"}, store.Path(meta.ID)}, nil
-		}
+	if old == nil {
+		return loadFresh(cmd, ref, c, store, nil, nil)
 	}
-	return loadFresh(cmd, ref, c, store, old, probe)
+	meta, err := c.Probe(cmd.Context(), ref.PageID, ref.SpaceKey, ref.Title)
+	if err != nil {
+		return fallback(store, old, err)
+	}
+	if meta.ID != old.Page.ID {
+		old, err = store.Lookup(meta.ID, "", "")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, cacheError(err)
+		}
+	} else if meta.Version == old.Page.Version {
+		meta.Body, meta.Markdown = old.Page.Body, old.Page.Markdown
+		old.Page = *meta
+		return &pageView{old, []string{":hit"}, store.Path(meta.ID)}, nil
+	}
+	if old != nil && meta.Version < old.Page.Version {
+		return fallback(store, old, errs.New(errs.Upstream, "version regression"))
+	}
+	return loadFresh(cmd, ref, c, store, old, meta)
 }
+
 func loadFresh(cmd *cobra.Command, ref pageref.Ref, c *confluence.Client, store *cache.Snapshots, old *cache.Snapshot, probe *confluence.Page) (*pageView, error) {
 	tag := ":miss"
 	if probe != nil {
@@ -236,10 +244,14 @@ func loadFresh(cmd *cobra.Command, ref pageref.Ref, c *confluence.Client, store 
 	if store == nil {
 		return &pageView{snap, []string{":no-cache"}, ""}, nil
 	}
-	if err := store.Save(snap.Page, snap.Dropped); err != nil {
+	current, err := store.SaveLatest(snap)
+	if err != nil {
 		return nil, cacheError(err)
 	}
-	return &pageView{snap, []string{tag}, store.Path(p.ID)}, nil
+	if current.Page.Version > p.Version {
+		return fallback(store, current, errs.New(errs.Upstream, "version regression"))
+	}
+	return &pageView{current, []string{tag}, store.Path(p.ID)}, nil
 }
 
 func convertSnapshot(p *confluence.Page) (*cache.Snapshot, error) {

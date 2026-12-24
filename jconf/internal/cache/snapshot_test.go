@@ -329,3 +329,16 @@ func TestSnapshotRefusesNonDirectory(t *testing.T) {
 		t.Fatal("linked cache")
 	}
 }
+
+func TestSaveLatestReturnsRetainedSnapshot(t *testing.T) {
+	s := openSnapshots(t, t.TempDir())
+	current := testPage("123", 8)
+	snapshotOK(t, s.Save(current, []string{"macro"}))
+	old := testPage("123", 7)
+	old.Markdown = "obsolete"
+	got, err := s.SaveLatest(&Snapshot{Page: old})
+	snapshotOK(t, err)
+	if got.Page.Version != current.Version || got.Page.Markdown != current.Markdown || len(got.Dropped) != 1 {
+		t.Fatalf("retained snapshot: %+v", got)
+	}
+}

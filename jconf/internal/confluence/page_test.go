@@ -924,3 +924,122 @@ func TestProbeRejectsMismatches(t *testing.T) {
 		}
 	}
 }
+
+func TestPagePatchNoReplay(t *testing.T) {
+	for _, status := range []int{302, 307, 308} {
+		for _, op := range []string{"create", "copy"} {
+			t.Run(op+strconv.Itoa(status), func(t *testing.T) {
+				c, calls := apiServer(t, Options{}, func(w http.ResponseWriter, call apiCall) {
+					if call.Path == "/content" {
+						w.Header().Set("Location", "/rest/api/content/456")
+						w.WriteHeader(status)
+						return
+					}
+					apiJSON(t, w, pageFixture("123", 7, "<p>old</p>"))
+				})
+				var err error
+				if op == "copy" {
+					_, err = c.Copy(t.Context(), "123", "DEV", "Copied", "", false)
+				} else {
+					_, err = c.Create(t.Context(), CreateSpec{Space: "DEV", Title: "New", Body: "<p>new</p>"})
+				}
+				got := calls()
+				if op == "copy" {
+					sameCount(t, got, 2)
+					got = got[1:]
+				}
+				sameCall(t, apiOne(t, got), http.MethodPost, "/content")
+				sameCode(t, err, errs.Upstream)
+			})
+		}
+	}
+	for _, status := range []int{307, 308, 409} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			c, calls := apiServer(t, Options{}, func(w http.ResponseWriter, call apiCall) {
+				switch {
+				case call.Method == http.MethodGet:
+					apiJSON(t, w, pageFixture("123", 7, "<p>old</p>"))
+				case call.Path == "/content/123":
+					w.Header().Set("Location", "/rest/api/content/456")
+					w.WriteHeader(status)
+				default:
+					apiJSON(t, w, pageFixture("456", 8, "<p>new</p>"))
+				}
+			})
+			_, err := c.Update(t.Context(), UpdateSpec{ID: "123", ExpectVersion: 7, Body: "<p>new</p>"})
+			got := calls()
+			sameCount(t, got, 2)
+			sameCall(t, got[0], http.MethodGet, "/content/123")
+			sameCall(t, got[1], http.MethodPut, "/content/123")
+			if err == nil {
+				t.Fatal("publication unexpectedly succeeded")
+			}
+			if status == 409 {
+				sameCode(t, err, errs.Conflict)
+			}
+		})
+	}
+}
+
+func TestPagePatchPreviewAndPublish(t *testing.T) {
+	const source = `<p>old</p><p data-id='keep'>live</p>`
+	for _, tc := range []struct {
+		name  string
+		patch md.Patch
+		want  string
+	}{
+		{"text", md.Patch{OldText: "old", Replacement: "new"}, `<p>new</p><p data-id='keep'>live</p>`},
+		{"lines", md.Patch{Lines: "1", Replacement: "new"}, "<p>new</p>\n<p data-id='keep'>live</p>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serve := func(w http.ResponseWriter, call apiCall) {
+				if call.Method == http.MethodGet {
+					apiJSON(t, w, pageFixture("123", 7, source))
+					return
+				}
+				apiJSON(t, w, pageFixture("123", 8, tc.want))
+			}
+			spec := UpdateSpec{ID: "123", ExpectVersion: 7, Patch: &tc.patch, Minor: true, VersionComment: "note"}
+			preview, reads := apiServer(t, Options{DryRun: true}, serve)
+			dry, err := preview.UpdateDry(t.Context(), spec)
+			pass(t, "preview", err)
+			sameCall(t, apiOne(t, reads()), http.MethodGet, "/content/123")
+			publish, calls := apiServer(t, Options{}, serve)
+			_, err = publish.Update(t.Context(), spec)
+			pass(t, "publish", err)
+			got := calls()
+			sameCount(t, got, 2)
+			sameCall(t, got[0], http.MethodGet, "/content/123")
+			sameCall(t, got[1], http.MethodPut, "/content/123")
+			same(t, "preview", string(dry.Body), string(got[1].Body))
+			sent := decodeInto[updateSent](t, got[1].Body)
+			same(t, "storage", sent.Body.Storage.Value, tc.want)
+			sameInt(t, "version", sent.Version.Number, 8)
+			sameBool(t, "minor", sent.Version.MinorEdit, true)
+			same(t, "comment", sent.Version.Message, "note")
+		})
+	}
+}
+
+func TestPagePatchUnsafeNoPut(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		patch        md.Patch
+		code         errs.Code
+	}{
+		{"stale", "<p>old</p>", md.Patch{OldText: "old"}, errs.Conflict},
+		{"ambiguous", "<p>old old</p>", md.Patch{OldText: "old"}, errs.Usage},
+		{"unsafe", "<p><b>old</b></p>", md.Patch{Lines: "1", Replacement: "new"}, errs.Usage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, calls := apiServer(t, Options{}, func(w http.ResponseWriter, _ apiCall) { apiJSON(t, w, pageFixture("123", 7, tc.source)) })
+			spec := UpdateSpec{ID: "123", ExpectVersion: 7, Patch: &tc.patch}
+			if tc.code == errs.Conflict {
+				spec.ExpectVersion = 6
+			}
+			_, err := c.Update(t.Context(), spec)
+			sameCode(t, err, tc.code)
+			sameCall(t, apiOne(t, calls()), http.MethodGet, "/content/123")
+		})
+	}
+}

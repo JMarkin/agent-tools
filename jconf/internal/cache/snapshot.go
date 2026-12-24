@@ -217,16 +217,30 @@ func (s *Snapshots) byTitle(space, title string) (*Snapshot, error) {
 }
 
 func (s *Snapshots) Save(p confluence.Page, dropped []string) error {
+	_, err := s.SaveLatest(&Snapshot{Page: p, Dropped: dropped})
+	return err
+}
+
+// SaveLatest returns the snapshot backing Path, including when a newer revision wins.
+func (s *Snapshots) SaveLatest(snap *Snapshot) (*Snapshot, error) {
+	p := snap.Page
 	if !validID(p.ID) || p.Version < 1 {
-		return errors.New("invalid snapshot identity")
+		return nil, errors.New("invalid snapshot identity")
 	}
 	old, err := s.load(p.ID)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
 	if old != nil && old.Page.Version > p.Version {
-		return nil
+		return old, nil
 	}
+	if err := s.write(p, snap.Dropped); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+func (s *Snapshots) write(p confluence.Page, dropped []string) error {
 	body := []byte(p.Markdown)
 	p.Markdown = ""
 	if u, err := url.Parse(p.URL); err == nil {

@@ -75,7 +75,12 @@ func TestWriteBodyWritesUncapped(t *testing.T) {
 	cmd.SetErr(&stderr)
 	path := filepath.Join(t.TempDir(), "body.md")
 	body := []byte(strings.Repeat("a", 5000))
-	if err := writeBody(cmd, path, body); err != nil {
+	d := &pageDestination{path: path}
+	defer d.close()
+	if err := d.prepare(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.writeBody(cmd, body); err != nil {
 		t.Fatalf("writeBody: %v", err)
 	}
 	saved, err := os.ReadFile(path)
@@ -90,10 +95,21 @@ func TestWriteBodyWritesUncapped(t *testing.T) {
 
 // TestWriteBodyReportsFailure covers the unclassified failure of an unwritable path.
 func TestWriteBodyReportsFailure(t *testing.T) {
-	cmd := &cobra.Command{}
-	cmd.SetErr(&bytes.Buffer{})
-	path := filepath.Join(t.TempDir(), "absent", "body.md")
-	if err := writeBody(cmd, path, []byte("x")); errs.CodeOf(err) != errs.Failure {
+	d := &pageDestination{path: filepath.Join(t.TempDir(), "absent", "body.md")}
+	if err := d.prepare(t.TempDir()); errs.CodeOf(err) != errs.Failure {
 		t.Fatalf("err = %v, want a failure", err)
+	}
+}
+
+func TestCacheParentTraversal(t *testing.T) {
+	largePage(t)
+	getPage(t, "123", "--path")
+	root := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "jconf", "cache")
+	alias := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(root, "unit"), alias); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run(t, "page", "get", "123", "--no-cache", "-o", alias+"/../.gitignore"); code != 2 {
+		t.Fatalf("alias exit %d", code)
 	}
 }

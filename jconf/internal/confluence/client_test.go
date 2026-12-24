@@ -209,6 +209,27 @@ func TestTimeoutIsUpstream(t *testing.T) {
 	}
 }
 
+func TestRedirectContext(t *testing.T) {
+	for _, location := range []string{"/wiki/ok", "/wiki2/other", "/other", "/wiki/%2e%2e/other", "/wiki/a%2Fb"} {
+		t.Run(location, func(t *testing.T) {
+			var followed atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/wiki/rest/api/content/1" {
+					http.Redirect(w, r, location, http.StatusFound)
+					return
+				}
+				followed.Store(true)
+			}))
+			t.Cleanup(srv.Close)
+			_, err := testClient(t, srv.URL+"/wiki", Options{}).Do(t.Context(), http.MethodGet, "/content/1", nil, nil)
+			want := location == "/wiki/ok"
+			if followed.Load() != want || (err == nil) != want {
+				t.Fatalf("followed = %t, want %t: %v", followed.Load(), want, err)
+			}
+		})
+	}
+}
+
 func TestOffHostRedirectNotFollowed(t *testing.T) {
 	var hits int32
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -344,7 +365,9 @@ func TestRedirectOriginComparison(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := crossHostRedirect(requestTo(t, tc.to), []*http.Request{requestTo(t, tc.from)})
+			from := requestTo(t, tc.from)
+			site := &url.URL{Scheme: from.URL.Scheme, Host: from.URL.Host}
+			err := redirectPolicy(site)(requestTo(t, tc.to), []*http.Request{from})
 			if kept := err == nil; kept != tc.keep {
 				t.Fatalf("credential kept = %v, want %v (%v)", kept, tc.keep, err)
 			}

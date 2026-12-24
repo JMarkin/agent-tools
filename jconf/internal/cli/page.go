@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -12,6 +13,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/pageref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/mdselect"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textselect"
 )
 
 // pageRow is one listing entry: a page and its depth in the listing being printed.
@@ -100,11 +102,13 @@ func runPageGet(cmd *cobra.Command, args []string, sel mdselect.Selector) error 
 	if err := validateSelection(sel, pathOnly, format); err != nil {
 		return err
 	}
-	view, err := pageForRead(cmd, args, ref, dest)
+	out := &pageDestination{path: dest}
+	defer out.close()
+	view, err := pageForRead(cmd, args, ref, out)
 	if err != nil {
 		return err
 	}
-	return emitPageView(cmd, view, dest, pathOnly, sel)
+	return emitPageView(cmd, view, out, pathOnly, sel)
 }
 
 func validateSelection(sel mdselect.Selector, pathOnly bool, format string) error {
@@ -121,7 +125,8 @@ func incompatibleRead(bypass, offline, pathOnly bool, dest, format string) bool 
 	return bypass && (offline || pathOnly) || pathOnly && (dest != "" || format != bodyMarkdown)
 }
 
-func emitPageView(cmd *cobra.Command, v *pageView, dest string, pathOnly bool, sel mdselect.Selector) error {
+func emitPageView(cmd *cobra.Command, v *pageView, out *pageDestination, pathOnly bool, sel mdselect.Selector) error {
+	dest := out.path
 	body := v.Page.Markdown
 	if bodyFormatOf(cmd) == bodyStorage {
 		body = v.Page.Body
@@ -136,12 +141,12 @@ func emitPageView(cmd *cobra.Command, v *pageView, dest string, pathOnly bool, s
 		return errs.New(errs.Usage, "%s", err)
 	}
 	p := output.Payload{Header: metadataText(&v.Page), Fields: pageFields(&v.Page, body), Tags: v.tags, RequirePath: pathOnly}
-	if sel.Active() {
-		addBounds(&p, span)
-	}
 	if v.path != "" {
 		p.Fields["path"] = v.path
 		p.Text += "path=" + v.path + "\n"
+	}
+	if sel.Active() {
+		addBounds(&p, span)
 	}
 	if dest == "" {
 		p.Text += body
@@ -150,7 +155,7 @@ func emitPageView(cmd *cobra.Command, v *pageView, dest string, pathOnly bool, s
 		return err
 	}
 	if dest != "" {
-		return writeBody(cmd, dest, []byte(body))
+		return out.writeBody(cmd, []byte(body))
 	}
 	return nil
 }
@@ -229,8 +234,10 @@ func createSpecOf(cmd *cobra.Command) (confluence.CreateSpec, error) {
 	return confluence.CreateSpec{Space: space, Title: title, Parent: parent, Body: storage}, nil
 }
 
-// newPageUpdateCmd rewrites one page's title, body or a single section.
+type patchFlags struct{ lines, old, replacement []string }
+
 func newPageUpdateCmd() *cobra.Command {
+	var patch patchFlags
 	cmd := &cobra.Command{
 		Use:   "update <ref|--space K --title T>",
 		Short: "update a page's title, body or one section",
@@ -238,11 +245,19 @@ func newPageUpdateCmd() *cobra.Command {
 			"the page round-trips unchanged. --version pins the version read before the write; a " +
 			"stale pin aborts before the PUT.",
 		Args: usageArgs(cobra.MaximumNArgs(1)),
-		RunE: runPageUpdate,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(patch.lines)+len(patch.old)+len(patch.replacement) > 0 {
+				return patch.run(cmd, args)
+			}
+			return runPageUpdate(cmd, args)
+		},
 	}
 	cmd.Flags().String("space", "", "space key, for a title lookup without a reference")
 	cmd.Flags().String("title", "", "new title; the lookup title when --space addresses the page")
 	cmd.Flags().String("section", "", "replace only this heading's section")
+	cmd.Flags().StringArrayVar(&patch.lines, "lines", nil, "replace whole plain paragraphs by Markdown line range (requires --version)")
+	cmd.Flags().StringArrayVar(&patch.old, "old-text", nil, "match one literal span (requires --version and --new-text)")
+	cmd.Flags().StringArrayVar(&patch.replacement, "new-text", nil, "replace --old-text with literal text, possibly empty")
 	cmd.Flags().Int("version", 0, "expected current version; a mismatch aborts before the write")
 	cmd.Flags().Bool("minor", false, "mark the edit as minor")
 	cmd.Flags().String("version-comment", "", "edit note stored with the new version")
@@ -275,6 +290,98 @@ func runPageUpdate(cmd *cobra.Command, args []string) error {
 	if section != "" {
 		return updateSection(cmd, client, spec, section)
 	}
+	return sendUpdate(cmd, client, spec)
+}
+
+func (p patchFlags) run(cmd *cobra.Command, args []string) error {
+	f := cmd.Flags()
+	spec := updateOptions(cmd)
+	if len(args) != 1 || spec.ExpectVersion <= 0 || bodyFormatOf(cmd) != bodyMarkdown {
+		return errs.New(errs.Usage, "patch requires a page id or URL, Markdown and a positive --version")
+	}
+	for _, name := range []string{"section", "title", "space", "parent"} {
+		if f.Changed(name) {
+			return errs.New(errs.Usage, "cannot combine patch with --%s", name)
+		}
+	}
+	patch, err := p.patch(cmd)
+	if err != nil {
+		return err
+	}
+	client, err := writeClient(cmd)
+	if err != nil {
+		return err
+	}
+	_, server := client.Instance()
+	id, err := patchID(args[0], server)
+	if err != nil {
+		return err
+	}
+	spec.ID, spec.Patch = id, patch
+	return sendUpdate(cmd, client, spec)
+}
+
+func patchID(raw, server string) (string, error) {
+	bad := errs.New(errs.Usage, "expected a page id or absolute page URL on the configured server")
+	raw = strings.TrimSpace(raw)
+	if strings.Trim(raw, "0123456789") != "" && !safePatchURL(raw, server) {
+		return "", bad
+	}
+	ref, err := pageref.Parse(raw)
+	if err != nil || ref.PageID == "" {
+		return "", bad
+	}
+	return ref.PageID, nil
+}
+
+func safePatchURL(raw, server string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !u.IsAbs() || u.Host == "" || u.User != nil || !safePagePath(u) {
+		return false
+	}
+	query := u.RawQuery
+	return matchOrigin(u, server) == nil && consistentPageID(u.EscapedPath(), query)
+}
+
+func consistentPageID(path, query string) bool {
+	q, err := url.ParseQuery(query)
+	if err != nil || len(q["pageId"]) > 1 {
+		return false
+	}
+	if q.Has("pageId") {
+		pathRef, pathErr := pageref.Parse(path)
+		return pathErr != nil || pathRef.PageID == q.Get("pageId")
+	}
+	return true
+}
+
+func (p patchFlags) patch(cmd *cobra.Command) (*md.Patch, error) {
+	f := cmd.Flags()
+	if len(p.lines) == 0 {
+		if len(p.old) != 1 || p.old[0] == "" || len(p.replacement) != 1 || f.Changed("body") || f.Changed("body-file") {
+			return nil, errs.New(errs.Usage, "pass --old-text and --new-text once without a body")
+		}
+		return &md.Patch{OldText: p.old[0], Replacement: p.replacement[0]}, nil
+	}
+	return linePatch(cmd, p.lines)
+}
+
+func linePatch(cmd *cobra.Command, lines []string) (*md.Patch, error) {
+	f := cmd.Flags()
+	if len(lines) != 1 || f.Changed("old-text") || f.Changed("new-text") || f.Changed("body") == f.Changed("body-file") {
+		return nil, errs.New(errs.Usage, "pass --lines once with one Markdown body")
+	}
+	if _, err := textselect.Parse(lines[0]); err != nil {
+		return nil, errs.New(errs.Usage, "%s", err)
+	}
+	body, err := bodyOf(cmd)
+	if err != nil {
+		return nil, err
+	}
+	return &md.Patch{Lines: lines[0], Replacement: body}, nil
+}
+
+func sendUpdate(cmd *cobra.Command, client *confluence.Client, spec confluence.UpdateSpec) error {
 	previewed, err := previewWrite(cmd, client, func() (*confluence.DryRun, error) {
 		return client.UpdateDry(cmd.Context(), spec)
 	})
@@ -327,18 +434,23 @@ func updateRef(cmd *cobra.Command, args []string) (pageref.Ref, string, error) {
 	return pageref.Ref{SpaceKey: space, Title: title}, "", nil
 }
 
+func updateOptions(cmd *cobra.Command) confluence.UpdateSpec {
+	var spec confluence.UpdateSpec
+	spec.ExpectVersion, _ = cmd.Flags().GetInt("version")
+	spec.Minor, _ = cmd.Flags().GetBool("minor")
+	spec.VersionComment, _ = cmd.Flags().GetString("version-comment")
+	return spec
+}
+
 // updateSpecOf reads the write flags; --section comes back apart, it is not part of the spec.
 func updateSpecOf(cmd *cobra.Command) (confluence.UpdateSpec, string, error) {
-	var spec confluence.UpdateSpec
+	spec := updateOptions(cmd)
 	body, err := bodyOf(cmd)
 	if err != nil {
 		return spec, "", err
 	}
 	format := bodyFormatOf(cmd)
 	section, _ := cmd.Flags().GetString("section")
-	spec.ExpectVersion, _ = cmd.Flags().GetInt("version")
-	spec.Minor, _ = cmd.Flags().GetBool("minor")
-	spec.VersionComment, _ = cmd.Flags().GetString("version-comment")
 	spec.Parent, _ = cmd.Flags().GetString("parent")
 	spec.Body, err = bodyForWrite(cmd, body, format)
 	if err != nil {

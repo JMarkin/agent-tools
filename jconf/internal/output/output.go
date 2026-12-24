@@ -63,10 +63,17 @@ func Render(w io.Writer, payload Payload, opts Options) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
+	return renderRaw(w, raw, opts.MaxBytes, 0)
+}
+
+func renderRaw(w io.Writer, raw []byte, limit, required int) (Info, error) {
 	info := Info{Bytes: len(raw), Tokens: textcap.Tokens(string(raw))}
 	out := raw
-	if limited && len(raw) > opts.MaxBytes {
-		body, note := truncate(raw, opts.MaxBytes)
+	if limit > 0 && len(raw) > limit {
+		body, note := truncate(raw, limit)
+		if len(body) < required {
+			return Info{}, errs.New(errs.Usage, "max-bytes cannot hold page status")
+		}
 		out = make([]byte, 0, len(body)+len(note))
 		out = append(out, body...)
 		out = append(out, note...)
@@ -102,15 +109,16 @@ func renderPage(w io.Writer, p Payload, opts Options) (Info, error) {
 	if p.RequirePath {
 		status += "\npath=" + p.Fields["path"].(string)
 	}
-	if len(status)+len(noteOf(len(raw), len(raw))) > opts.MaxBytes {
-		return Info{}, errs.New(errs.Usage, "max-bytes cannot hold page status")
-	}
 	rest := strings.TrimPrefix(p.Text, p.Header+header)
 	if p.RequirePath {
 		rest = ""
 	}
 	p.Text = status + "\n" + p.Header + rest
-	return Render(w, p, opts)
+	raw, err = encode(p, opts.Format)
+	if err != nil {
+		return Info{}, err
+	}
+	return renderRaw(w, raw, opts.MaxBytes, len(status))
 }
 
 func limitedPageJSON(w io.Writer, p Payload, original, budget int) (Info, error) {

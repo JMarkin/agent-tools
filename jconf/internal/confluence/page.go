@@ -365,6 +365,7 @@ type UpdateSpec struct {
 	Parent         string
 	// BodyIsStorage skips the Markdown conversion UpdateSection does by default.
 	BodyIsStorage bool
+	Patch         *md.Patch
 }
 
 // spaceRef is the {key} shape writes carry.
@@ -477,15 +478,19 @@ func (c *Client) CreateDry(ctx context.Context, spec CreateSpec) (*DryRun, error
 
 // Update rewrites one page with a bumped version.
 func (c *Client) Update(ctx context.Context, spec UpdateSpec) (*Page, error) {
-	page, err := c.readForWrite(ctx, spec)
+	req, err := c.prepareUpdate(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := c.Do(ctx, http.MethodPut, "/content/"+spec.ID, nil, updateBody(page, spec, spec.Body))
+	raw, err := c.Do(ctx, http.MethodPut, "/content/"+spec.ID, nil, req)
 	if err != nil {
 		return nil, err
 	}
-	return decodePage(raw)
+	page, err := decodePage(raw)
+	if err == nil && spec.Patch != nil && !page.matches(spec.ID, "", "") {
+		return nil, errs.New(errs.Upstream, "unexpected published page identity or version")
+	}
+	return page, err
 }
 
 // UpdateDry previews the PUT; the read stays, because the body carries version+1.
@@ -494,11 +499,28 @@ func (c *Client) UpdateDry(ctx context.Context, spec UpdateSpec) (*DryRun, error
 		_, err := c.Update(ctx, spec)
 		return nil, err
 	}
-	page, err := c.readForWrite(ctx, spec)
+	req, err := c.prepareUpdate(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	return c.DoDry(ctx, http.MethodPut, "/content/"+spec.ID, nil, updateBody(page, spec, spec.Body))
+	return c.DoDry(ctx, http.MethodPut, "/content/"+spec.ID, nil, req)
+}
+
+func (c *Client) prepareUpdate(ctx context.Context, spec UpdateSpec) (updateRequest, error) {
+	if spec.Patch != nil && (spec.ID == "" || spec.ExpectVersion <= 0) {
+		return updateRequest{}, errs.New(errs.Usage, "patch requires a page id and a positive version")
+	}
+	page, err := c.readForWrite(ctx, spec)
+	if err != nil {
+		return updateRequest{}, err
+	}
+	if spec.Patch != nil {
+		spec.Body, err = spec.Patch.Apply(page.Body)
+		if err != nil {
+			return updateRequest{}, err
+		}
+	}
+	return updateBody(page, spec, spec.Body), nil
 }
 
 // readForWrite reads the current page and enforces the caller's version pin.
