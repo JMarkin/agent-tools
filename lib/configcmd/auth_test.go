@@ -119,6 +119,9 @@ func TestAuthStatusExitCodeFollowsRequiredCredentials(t *testing.T) {
 			if err != nil && !strings.Contains(err.Error(), test.creds[0].Name) {
 				t.Errorf("err = %q, want the credential named", err)
 			}
+			if err != nil && !strings.Contains(err.Error(), "auth secrets") {
+				t.Errorf("err = %q, want the hint to send the user to `auth secrets`", err)
+			}
 		})
 	}
 }

@@ -31,6 +31,7 @@ func authCommand(a Adapter) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return credentialStatus(cmd, a) },
 	})
+	cmd.AddCommand(secretsCommand(a))
 	return cmd
 }
 
@@ -71,7 +72,7 @@ func credentialStatus(cmd *cobra.Command, a Adapter) error {
 	}
 	if blocked != nil {
 		return errs.New(errs.Config, "no source answers for required credential %s", blocked.Name).
-			WithHint("%s", blockedHint(blocked, locked))
+			WithHint("%s", blockedHint(blocked, locked, a.Tool.Dir))
 	}
 	return nil
 }
@@ -111,14 +112,15 @@ func renderCredential(out io.Writer, c secret.Credential, options ref.Options) (
 
 // blockedHint names the action that unblocks a required credential: the manual
 // unlock first, because the tool will never do it.
-func blockedHint(blocked *secret.Credential, locked bool) string {
+func blockedHint(blocked *secret.Credential, locked bool, tool string) string {
 	if locked {
 		return "unlock the keyring in your own terminal first: rbw unlock"
 	}
+	store := "store it in the keyring, or run `" + tool + " auth secrets`"
 	if blocked.EnvName == "" {
-		return "store it in the keyring"
+		return store
 	}
-	return "set $" + blocked.EnvName + " or store it in the keyring"
+	return "set $" + blocked.EnvName + ", then " + store
 }
 
 // hasLockedSource reports a vault that holds an answer but wants unlocking first.
