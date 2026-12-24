@@ -68,6 +68,17 @@ func TestBatchKeepsOneGitHubRefusal(t *testing.T) {
 		srv.URL + "/acme/bad/blob/main/a.md",
 		srv.URL + "/acme/good/tree/main",
 	}
+	var opts fetchOptions
+	if err := opts.selection.Lines("1"); err != nil {
+		t.Fatal(err)
+	}
+	selected, _, err := a.fetchOne(t.Context(), f, urls[0], &opts, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := opts.selectBody(&selected.Envelope, "refuse"); err != nil || selected.Envelope.Git == nil || selected.Envelope.Markdown == "" {
+		t.Fatal(err)
+	}
 	results := a.fetchAll(context.Background(), f, urls, 2, 0)
 	if len(results) != len(urls) {
 		t.Fatalf("results = %d, want %d", len(results), len(urls))

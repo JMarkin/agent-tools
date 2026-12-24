@@ -33,6 +33,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/site"
 	libconfig "git.jmarkin.ru/jmarkin/agent-tools/lib/config"
 	liblog "git.jmarkin.ru/jmarkin/agent-tools/lib/log"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/mdselect"
 )
 
 // browserFactory builds the browser renderer. Tests replace it; US7 wires the
@@ -41,6 +42,7 @@ var browserFactory func() fetch.Browser
 
 // fetchOptions are the flags of one fetch request.
 type fetchOptions struct {
+	selection          mdselect.Selector
 	gitOnly, routeOnly bool
 	gitRef, gitPath    string
 	out                string
@@ -73,6 +75,9 @@ func (a *app) fetchCmd() *cobra.Command {
 		}),
 	}
 	f := cmd.Flags()
+	f.Func("lines", "select rendered lines N, A:B, :B or A:", o.selection.Lines)
+	f.Func("section", "select a unique Markdown heading and descendants", o.selection.Heading)
+	f.BoolFunc("toc", "list Markdown headings and ranges", o.selection.TOC)
 	f.BoolVar(&o.gitOnly, "git-only", false, "require a repository or Gist URL")
 	f.BoolVar(&o.routeOnly, "route-only", false, "print git, local or web without fetching")
 	f.StringVar(&o.gitRef, "ref", "", "repository ref or Gist revision (requires --git-only)")
@@ -107,6 +112,9 @@ func (a *app) printRoute(rawURL string) error {
 
 // doFetch runs one request and writes the payload.
 func (a *app) doFetch(ctx context.Context, rawURL string, o *fetchOptions) error {
+	if o.selectionConflict(a.cfg) {
+		return errs.New(errs.Usage, "selectors require guarded, unfiltered Markdown")
+	}
 	if !o.gitOnly && (o.gitRef != "" || o.gitPath != "") {
 		return errs.New(errs.Usage, "--ref and --path require --git-only")
 	}
@@ -129,7 +137,7 @@ func (a *app) doFetch(ctx context.Context, rawURL string, o *fetchOptions) error
 		return err
 	}
 	res.Envelope.CredentialSource = source
-	return a.render(res.Envelope, o.out)
+	return a.renderFetch(res.Envelope, o)
 }
 
 // fetchOne builds the request options and runs the ladder once.
@@ -174,19 +182,19 @@ func (a *app) fetchOne(ctx context.Context, f *fetch.Fetcher, rawURL string, o *
 		GuardBypass: a.cfg.GuardBypass,
 		NoBrowser:   a.cfg.NoBrowser,
 		NoVMCookies: a.cfg.NoVMCookies,
-		MaxTokens:   maxTokens,
-		CredFP:      credFingerprintWith(header, cookies, entry),
-		CodeHosts:   entries,
-		MaxBody:     a.cfg.MaxBodyBytes,
-		NoCache:     a.cfg.NoCache,
-		Refresh:     a.cfg.Refresh,
-		Offline:     a.cfg.Offline,
-		NoArchive:   a.cfg.NoArchive,
-		NoRaw:       a.cfg.NoRaw || !a.cfg.ArchiveRaw,
-		ArchiveOn:   a.cfg.Archive,
-		At:          at,
-		Diff:        o.diff,
-		MaxStale:    a.cfg.MaxStale.Duration,
+		Select:      o.selection.Active(), MaxTokens: o.budget(maxTokens),
+		CredFP:    credFingerprintWith(header, cookies, entry),
+		CodeHosts: entries,
+		MaxBody:   a.cfg.MaxBodyBytes,
+		NoCache:   a.cfg.NoCache,
+		Refresh:   a.cfg.Refresh,
+		Offline:   a.cfg.Offline,
+		NoArchive: a.cfg.NoArchive,
+		NoRaw:     a.cfg.NoRaw || !a.cfg.ArchiveRaw,
+		ArchiveOn: a.cfg.Archive,
+		At:        at,
+		Diff:      o.diff,
+		MaxStale:  a.cfg.MaxStale.Duration,
 	})
 	if err != nil {
 		return fetch.Result{}, source, a.authRefusal(f, rawURL, err)
@@ -291,12 +299,12 @@ func (a *app) doLocal(ctx context.Context, raw string, o *fetchOptions) error {
 		JSONPath:    o.jsonPath,
 		Readability: o.readability,
 		RawHTML:     o.rawHTML,
-		MaxTokens:   a.cfg.MaxTokens,
+		Select:      o.selection.Active(), MaxTokens: o.budget(a.cfg.MaxTokens),
 	}, source)
 	if err != nil {
 		return err
 	}
-	return a.render(res.Envelope, o.out)
+	return a.renderFetch(res.Envelope, o)
 }
 
 // readLocal loads stdin or a file:// body.
@@ -579,6 +587,9 @@ func (a *app) httpClient() (*client.Client, error) {
 // render writes the envelope in the configured format and reports warnings on
 // stderr.
 func (a *app) render(env output.Envelope, dest string) error {
+	return a.writeEnvelope(env, dest, false)
+}
+func (a *app) writeEnvelope(env output.Envelope, dest string, selected bool) error {
 	for _, warning := range env.Warnings {
 		a.diag.Notice("warn", "%s", warning)
 	}
@@ -596,6 +607,9 @@ func (a *app) render(env output.Envelope, dest string) error {
 		return errs.Wrap(errs.Failure, err, "render output")
 	}
 	if dest != "" {
+		if selected {
+			return writeSelection(dest, a.cfg.ArchiveDir, buf.Bytes())
+		}
 		if err := os.WriteFile(dest, buf.Bytes(), 0o600); err != nil {
 			return errs.Wrap(errs.Failure, err, "write %s", dest)
 		}
@@ -619,8 +633,6 @@ func parseAt(raw string) (*time.Time, error) {
 	return &at, nil
 }
 
-// credFingerprint derives credFP from what the request sends: cookie names, the
-// auth scheme and a truncated hash of the auth value, never the value itself.
 func credFingerprint(header http.Header, cookies []*http.Cookie) string {
 	names := make([]string, 0, len(cookies)+4)
 	for _, c := range cookies {

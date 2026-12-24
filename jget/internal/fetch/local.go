@@ -48,7 +48,7 @@ func (f *Fetcher) Local(ctx context.Context, o Options, source LocalSource) (Res
 	if err != nil {
 		return Result{}, err
 	}
-	report, err := scanBody(doc, resp.Body, o)
+	report, err := f.scanBody(doc, resp.Body, o)
 	if err != nil {
 		return Result{}, err
 	}

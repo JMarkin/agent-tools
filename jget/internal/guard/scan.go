@@ -2,6 +2,10 @@ package guard
 
 import (
 	"bytes"
+	"crypto/sha256"
+	_ "embed"
+	"fmt"
+	"io"
 	"strings"
 
 	stdhtml "golang.org/x/net/html"
@@ -19,11 +23,37 @@ type Result struct {
 // Scan inspects a page body and its markdown, redacts what it found and fails
 // when the caller asked to refuse a blocked page.
 func Scan(body []byte, markdown, action string) (Result, error) {
-	text := bodyText(body) + "\n" + markdown
-	sigFindings, evidence := engine.ScanEvidence(text)
-	report := output.GuardReport{
-		Ingest: scanIngest(body),
-		Yara:   sigFindings,
+	return scan(bytes.NewReader(body), markdown, action, engine)
+}
+
+//go:embed rules.go
+var rulesSource string
+
+//go:embed scan.go
+var scanSource string
+
+//go:embed signature.go
+var signatureSource string
+
+//go:embed signature_literal.go
+var literalSource string
+
+//go:embed signature_yara.go
+var yaraSource string
+
+var revision = fmt.Sprintf("dual-v2:%T:%x", engine, sha256.Sum256([]byte(rulesSource+scanSource+signatureSource+literalSource+yaraSource)))
+
+func Revision() string { return revision }
+
+func scan(body io.Reader, markdown, action string, scanner Engine) (Result, error) {
+	root, err := stdhtml.Parse(body)
+	if err != nil {
+		return Result{}, errs.New(errs.Blocked, "guard could not parse source")
+	}
+	sigFindings, evidence := scanner.ScanEvidence(textOf(root) + "\n" + markdown)
+	report := output.GuardReport{Ingest: scanIngest(root), Yara: sigFindings}
+	if firstBlocked(output.GuardReport{Yara: sigFindings}) == "guard-error" {
+		return Result{}, errs.New(errs.Blocked, "signature engine failed")
 	}
 	if action == ActionRefuse {
 		if rule := firstBlocked(report); rule != "" {
@@ -34,7 +64,7 @@ func Scan(body []byte, markdown, action string) (Result, error) {
 	}
 	findings := append(append([]output.Finding{}, report.Ingest...), report.Yara...)
 	redacted := redactMarkdown(markdown, findings, evidence)
-	if rule := firstBlocked(output.GuardReport{Yara: engine.Scan(redacted)}); rule != "" {
+	if rule := firstBlocked(output.GuardReport{Yara: scanner.Scan(redacted)}); rule != "" {
 		return Result{}, errs.New(errs.Blocked, "redaction could not remove %s", rule).
 			WithHint("the page hid an instruction in a form this build cannot cut; set JGET_GUARD_BYPASS=1 only if you trust it")
 	}
@@ -54,28 +84,25 @@ func firstBlocked(report output.GuardReport) string {
 }
 
 // scanIngest walks the DOM for markup aimed at a machine, not a reader.
-func scanIngest(body []byte) []output.Finding {
-	root, err := stdhtml.Parse(bytes.NewReader(body))
-	if err != nil {
-		return nil
-	}
+func scanIngest(root *stdhtml.Node) []output.Finding {
 	findings := make([]output.Finding, 0, 4)
-	var walk func(node *stdhtml.Node)
-	walk = func(node *stdhtml.Node) {
-		if len(findings) < reportLimit {
-			switch node.Type {
-			case stdhtml.ElementNode:
-				findings = append(findings, elementFindings(node)...)
-			case stdhtml.CommentNode:
-				findings = append(findings, commentFindings(node)...)
+	for node := range root.Descendants() {
+		var hits []output.Finding
+		switch node.Type {
+		case stdhtml.ElementNode:
+			hits = elementFindings(node)
+		case stdhtml.CommentNode:
+			hits = commentFindings(node)
+		}
+		for _, hit := range hits {
+			if len(findings) < reportLimit {
+				findings = append(findings, hit)
+			} else if hit.Severity == SeverityBlock && findings[reportLimit-1].Severity != SeverityBlock {
+				findings[reportLimit-1] = hit
 			}
 		}
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
-		}
 	}
-	walk(root)
-	return capReport(findings)
+	return findings
 }
 
 // elementFindings reports hidden elements and agent-only data attributes.
@@ -144,13 +171,4 @@ func textOf(node *stdhtml.Node) string {
 	}
 	walk(node)
 	return b.String()
-}
-
-// bodyText collects the readable text of a page.
-func bodyText(body []byte) string {
-	root, err := stdhtml.Parse(bytes.NewReader(body))
-	if err != nil {
-		return ""
-	}
-	return textOf(root)
 }

@@ -4,12 +4,15 @@ package mdselect
 import (
 	"errors"
 	"fmt"
+	"html"
 	"sort"
 	"strings"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textselect"
 )
@@ -19,16 +22,35 @@ type heading struct {
 	level, first, last int
 }
 
+type positionedATX struct{ parser.BlockParser }
+
+func (p positionedATX) Open(parent ast.Node, r text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	_, pos := r.Position()
+	node, state := p.BlockParser.Open(parent, r, pc)
+	// Goldmark omits the source span for empty headings, but they still close sections.
+	if node != nil && node.Lines().Len() == 0 {
+		node.Lines().Append(text.NewSegment(pos.Start, pos.Start))
+	}
+	return node, state
+}
+
 func titleOf(node ast.Node, source []byte) string {
 	var b strings.Builder
 	_ = ast.Walk(node, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if entering {
 			switch part := n.(type) {
 			case *ast.Text:
-				b.Write(part.Segment.Value(source))
+				value := part.Segment.Value(source)
+				if part.IsRaw() {
+					b.Write(value)
+				} else {
+					b.WriteString(html.UnescapeString(string(value)))
+				}
 				if part.SoftLineBreak() || part.HardLineBreak() {
 					b.WriteByte(' ')
 				}
+			case *ast.AutoLink:
+				b.Write(part.Label(source))
 			case *ast.String:
 				b.Write(part.Value)
 			}
@@ -41,7 +63,10 @@ func titleOf(node ast.Node, source []byte) string {
 func headings(body string) ([]heading, textselect.Index) {
 	source := []byte(body)
 	index := textselect.Lines(body)
-	root := goldmark.DefaultParser().Parse(text.NewReader(source))
+	p := goldmark.DefaultParser()
+	// Run before Goldmark's default ATX parser (priority 600).
+	p.AddOptions(parser.WithBlockParsers(util.Prioritized(positionedATX{parser.NewATXHeadingParser()}, 599)))
+	root := p.Parse(text.NewReader(source))
 	var result []heading
 	var open []int
 	for n := root.FirstChild(); n != nil; n = n.NextSibling() {

@@ -2,6 +2,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -59,6 +60,7 @@ type Options struct {
 	MaxTokens   int
 	GuardAction string
 	GuardBypass bool
+	Select      bool
 
 	CredFP                      string
 	NoCache, Refresh, Offline   bool
@@ -85,6 +87,7 @@ type Result struct {
 
 // Fetcher runs the ladder against one client and one archive.
 type Fetcher struct {
+	scan    func([]byte, string, string) (guard.Result, error)
 	Client  *client.Client
 	Browser Browser
 	Sites   *site.Registry
@@ -174,7 +177,7 @@ func (f *Fetcher) network(ctx context.Context, o Options, plan *cachePlan) (Resu
 	if err != nil {
 		return Result{}, "", nil, err
 	}
-	report, err := scanBody(doc, resp.Body, o)
+	report, err := f.scanBody(doc, resp.Body, o)
 	if err != nil {
 		return Result{}, "", nil, err
 	}
@@ -190,7 +193,15 @@ func (f *Fetcher) codehost(ctx context.Context, target *url.URL, o Options, star
 	}
 	h, entry, link := o.git.host, o.git.entry, o.git.link
 	f.Log.Debugf("code host %s claims %s", entry.Kind, liblog.URLTarget(o.URL))
-	get := f.codeHostGet(h, entry)
+	policy := http.Header{}
+	request := f.codeHostGet(h, entry)
+	get := func(ctx context.Context, u *url.URL, accept string) (*client.Response, error) {
+		r, err := request(ctx, u, accept)
+		if r != nil {
+			mergePolicy(policy, r.Header)
+		}
+		return r, err
+	}
 	rev, err := h.Resolve(ctx, entry, link, get)
 	if err != nil {
 		return Result{}, "", nil, true, err
@@ -199,13 +210,17 @@ func (f *Fetcher) codehost(ctx context.Context, target *url.URL, o Options, star
 	if err != nil {
 		return Result{}, "", resp, true, err
 	}
-	report, err := scanBody(doc, sourceOf(doc, resp), o)
+	report, err := f.scanBody(doc, sourceOf(doc, resp), o)
 	if err != nil {
 		return Result{}, "", resp, true, err
 	}
 	doc.Markdown = report.Markdown
 	if resp != nil {
 		resp.FinalURL = target
+		if resp.Header == nil {
+			resp.Header = http.Header{}
+		}
+		mergePolicy(resp.Header, policy)
 	}
 	res = f.result(doc, output.ModeProvider, resp, o, start, report.Report)
 	res.Envelope.Git = doc.Meta
@@ -256,13 +271,10 @@ func (f *Fetcher) codeHostEntries(target *url.URL, o Options) []Entry {
 // sourceOf returns the markup the guard reads: the payload, not the rendered
 // document, so a listing's names are scanned as they arrived.
 func sourceOf(doc content.Document, resp *client.Response) []byte {
-	if len(doc.SourceMarkup) > 0 {
-		return doc.SourceMarkup
-	}
 	if resp != nil {
 		return resp.Body
 	}
-	return nil
+	return doc.SourceMarkup
 }
 
 // StatusError is a non-2xx answer. It is reachable through errors.As, so the
@@ -287,19 +299,69 @@ func statusError(status int, target *url.URL) *StatusError {
 
 // scanBody runs both guards unless the caller audited a bypass. A provider that
 // converted its own markup hands that markup to the DOM pass, not the response.
-func scanBody(doc content.Document, body []byte, o Options) (guard.Result, error) {
+func (f *Fetcher) scanBody(doc content.Document, body []byte, o Options) (guard.Result, error) {
 	if o.GuardBypass {
+		if o.Select {
+			return guard.Result{}, errs.New(errs.Usage, "selectors require guards")
+		}
 		return guard.Result{Markdown: doc.Markdown}, nil
 	}
-	source := body
-	if len(doc.SourceMarkup) > 0 {
-		source = doc.SourceMarkup
+	scanner := f.scan
+	if scanner == nil {
+		scanner = guard.Scan
 	}
-	action := o.GuardAction
-	if action == "" {
-		action = guard.ActionRedact
+	res, err := scanner(body, doc.Markdown, o.action())
+	if err != nil || len(doc.SourceMarkup) == 0 || bytes.Equal(doc.SourceMarkup, body) {
+		return res, err
 	}
-	return guard.Scan(source, doc.Markdown, action)
+	next, err := scanner(doc.SourceMarkup, res.Markdown, o.action())
+	if err != nil {
+		return guard.Result{}, err
+	}
+	mergeGuard(&next.Report, res.Report)
+	return next, nil
+}
+
+func mergeGuard(dst *output.GuardReport, src output.GuardReport) {
+	dst.Ingest = append(dst.Ingest, src.Ingest...)
+	dst.Yara = append(dst.Yara, src.Yara...)
+}
+
+func (o Options) action() string {
+	if o.GuardAction == "" {
+		return guard.ActionRedact
+	}
+	return o.GuardAction
+}
+
+func (o Options) session() string {
+	if len(o.Header) == 0 && len(o.Cookies) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(o.Header)) {
+		fmt.Fprintf(h, "%q=%q;", name, o.Header[name])
+	}
+	for _, c := range o.Cookies {
+		fmt.Fprintf(h, "%q=%q;", c.Name, c.Value)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func stampSelection(m *archive.Meta, body string, o Options) {
+	m.Session = o.session()
+	m.SelectionProof = ""
+	if o.GuardBypass || o.RawHTML || o.Focus != "" || o.JSONPath != "" || m.ResolvedMode == output.ModeRaw {
+		return
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s %s %t %t %q %q %q\n", guard.Revision(), o.action(), o.Readability, m.Truncated, m.ResolvedMode, m.Credentials, m.URL)
+	h.Write([]byte(m.Session))
+	if err := json.NewEncoder(h).Encode(m.Guard); err != nil {
+		return
+	}
+	h.Write([]byte(body))
+	m.SelectionProof = hex.EncodeToString(h.Sum(nil))
 }
 
 // store decides whether the fresh result is written and what is served.
@@ -318,10 +380,17 @@ func (f *Fetcher) store(plan *cachePlan, res Result, mode string, resp *client.R
 	full := res.Document.Markdown
 	meta := metaFrom(res.Envelope, mode, resp, o, f.now())
 	meta.MarkdownBytes, meta.Tokens, meta.Truncated = len(full), textcap.Tokens(full), resp.Truncated
+	stampSelection(&meta, full, o)
 	if !f.canStore(o) || meta.Freshness.NoStore {
 		return res, nil
 	}
+	if weaker(plan.baseline, mode, full) {
+		return res, nil
+	}
 	if kept, ok := f.keepStronger(plan, mode, full, o); ok {
+		if o.Select {
+			mergeGuard(kept.Envelope.Guard, meta.Guard)
+		}
 		return kept, nil
 	}
 	if served, ok := f.revalidateIdentical(plan, meta, full, o); ok {
@@ -351,6 +420,10 @@ func (f *Fetcher) notModified(resp *client.Response, plan *cachePlan, o Options)
 	if resp.Status != http.StatusNotModified || plan == nil || plan.stored == nil {
 		return Result{}, false, nil
 	}
+	if fresh := freshnessOf(resp.Header); fresh.NoStore || fresh.Private && !plan.stored.Meta.Freshness.Private {
+		res, err := f.serveStored(plan, plan.stored, output.CacheRevalidated, o)
+		return res, true, err
+	}
 	res, err := f.revalidated(plan, f.now().UTC().Truncate(time.Millisecond), o)
 	return res, true, err
 }
@@ -364,6 +437,10 @@ func (f *Fetcher) revalidated(plan *cachePlan, at time.Time, o Options) (Result,
 	validated := *plan.stored
 	validated.Meta.ValidatedAt = at
 	return f.serveStored(plan, &validated, output.CacheRevalidated, o)
+}
+
+func weaker(b *archive.Version, mode, body string) bool {
+	return b != nil && (!archive.Supersedes(mode, b) || strings.TrimSpace(body) == "" && b.Meta.MarkdownBytes > 0)
 }
 
 // keepStronger serves the stored version when the fresh one ranks lower or holds no text.
@@ -394,6 +471,9 @@ func (f *Fetcher) keepStronger(plan *cachePlan, mode, markdown string, o Options
 // revalidateIdentical bumps validated_at when the network returned the stored
 // rendition instead of a new one.
 func (f *Fetcher) revalidateIdentical(plan *cachePlan, meta archive.Meta, markdown string, o Options) (Result, bool) {
+	if o.Select && (plan.stored == nil || meta.SelectionProof == "" || plan.stored.Meta.SelectionProof != meta.SelectionProof) {
+		return Result{}, false
+	}
 	if !f.sameRendition(plan, meta, markdown) {
 		return Result{}, false
 	}
@@ -564,6 +644,7 @@ func (f *Fetcher) browserEscalation(ctx context.Context, resp *client.Response, 
 	}
 	f.Log.Infof("browser render for %s improved class to %s", liblog.URLTarget(o.URL), browserVerdict.Class)
 	browserDoc.Warnings = append(browserDoc.Warnings, doc.Warnings...)
+	browserDoc.SourceMarkup = rendered
 	return browserDoc, output.ModeBrowser, nil
 }
 
@@ -573,7 +654,7 @@ func (f *Fetcher) provider(ctx context.Context, resp *client.Response, o Options
 	if f.Sites == nil || f.Sites.Lookup(resp.FinalURL) == nil {
 		return content.Document{}, false, nil
 	}
-	doc, err := f.Sites.Extract(ctx, resp.Body, resp.FinalURL, f.getter(resp.FinalURL, o))
+	doc, err := f.Sites.Extract(ctx, resp.Body, resp.FinalURL, f.getter(resp.FinalURL, o, resp.Header))
 	if err != nil {
 		return content.Document{}, false, err
 	}
@@ -589,7 +670,7 @@ func (f *Fetcher) provider(ctx context.Context, resp *client.Response, o Options
 // headers and cookies, a JSON accept, and never another origin than the page's
 // on the request or on any redirect hop, so a page cannot aim a credential
 // elsewhere.
-func (f *Fetcher) getter(page *url.URL, o Options) site.Getter {
+func (f *Fetcher) getter(page *url.URL, o Options, parent ...http.Header) site.Getter {
 	return func(ctx context.Context, u *url.URL) ([]byte, int, error) {
 		if !sameOrigin(u, page) {
 			return nil, 0, errs.New(errs.Network, "refusing to send the credential of %s to %s", page.Host, u.Host)
@@ -606,7 +687,20 @@ func (f *Fetcher) getter(page *url.URL, o Options) site.Getter {
 		if err != nil {
 			return nil, 0, err
 		}
+		if len(parent) > 0 {
+			mergePolicy(parent[0], resp.Header)
+		}
 		return resp.Body, resp.Status, nil
+	}
+}
+
+func mergePolicy(dst, src http.Header) {
+	policy := freshnessOf(src)
+	if policy.NoStore {
+		dst.Add("Cache-Control", "no-store")
+	}
+	if policy.Private {
+		dst.Add("Cache-Control", "private")
 	}
 }
 

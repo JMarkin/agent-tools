@@ -15,15 +15,19 @@ import (
 
 // cachePlan is the archive decision taken before the network.
 type cachePlan struct {
-	entry   archive.Entry
-	stored  *archive.Version
-	action  archive.Action
-	headers http.Header
+	entry    archive.Entry
+	baseline *archive.Version
+	stored   *archive.Version
+	action   archive.Action
+	headers  http.Header
 }
 
 // plan reads the newest stored version and decides what to do.
 func (f *Fetcher) plan(o Options) (*cachePlan, error) {
 	if f.Archive == nil || o.NoCache {
+		if o.Select && o.Offline {
+			return nil, errs.New(errs.Usage, "offline selection requires the archive")
+		}
 		return nil, nil
 	}
 	entry, err := archive.Derive(f.Archive.Root, o.URL, o.cacheIdentity())
@@ -35,13 +39,11 @@ func (f *Fetcher) plan(o Options) (*cachePlan, error) {
 		return nil, err
 	}
 	newest := archive.Newest(versions)
-	if newest != nil && (newest.Meta.Git != nil) != (o.git != nil) {
-		newest = nil
-	}
-	if o.JSONPath != "" {
-		newest = nil // stored markdown cannot be re-sliced, so --json-path always fetches
-	}
 	p := &cachePlan{entry: entry, stored: newest}
+	if err := f.checkCandidate(p, o); err != nil {
+		return nil, err
+	}
+	newest = p.stored
 	if newest != nil {
 		p.headers = archive.ConditionalHeaders(newest.Meta)
 	}
@@ -55,13 +57,62 @@ func (f *Fetcher) plan(o Options) (*cachePlan, error) {
 	return p, nil
 }
 
+func (f *Fetcher) checkCandidate(p *cachePlan, o Options) error {
+	v := p.stored
+	if o.JSONPath != "" || v == nil || (v.Meta.Git != nil) != (o.git != nil) || !sameSession(v.Meta, o) {
+		p.stored = nil
+		return nil
+	}
+	if !o.Select {
+		return nil
+	}
+	if !eligible(v.Meta, o) {
+		p.stored = nil
+		return nil
+	}
+	if _, err := f.storedBody(p.entry, v, o); err != nil {
+		if o.Offline {
+			return err
+		}
+		p.baseline = &archive.Version{Meta: archive.Meta{QualityRank: v.Meta.QualityRank, MarkdownBytes: v.Meta.MarkdownBytes}}
+		p.stored = nil
+	}
+	return nil
+}
+
+func sameSession(m archive.Meta, o Options) bool {
+	if m.Session == "" && m.SelectionProof == "" {
+		return true
+	}
+	return m.Session == o.session()
+}
+
+func eligible(m archive.Meta, o Options) bool {
+	return m.Credentials == creds(o.CredFP) && !m.Freshness.NoStore && sameSession(m, o)
+}
+
+func (f *Fetcher) storedBody(entry archive.Entry, v *archive.Version, o Options) ([]byte, error) {
+	if !sameSession(v.Meta, o) || o.Select && !eligible(v.Meta, o) {
+		return nil, errs.New(errs.CacheMiss, "no matching stored version")
+	}
+	body, err := f.Archive.Markdown(entry, v.Name)
+	if o.Select {
+		m := v.Meta
+		stampSelection(&m, string(body), o)
+		if err != nil || m.SelectionProof == "" || m.SelectionProof != v.Meta.SelectionProof {
+			return nil, errs.New(errs.Blocked, "unverified archive version; fetch online")
+		}
+	}
+	return body, err
+}
+
 // serveStored renders a result from a stored version, applying the caller's
 // token cap to the stored body.
 func (f *Fetcher) serveStored(plan *cachePlan, v *archive.Version, cache string, o Options) (Result, error) {
 	if v == nil {
 		return Result{}, errs.New(errs.CacheMiss, "no stored version")
 	}
-	stored, err := f.Archive.Markdown(plan.entry, v.Name)
+	stored, err := f.storedBody(plan.entry, v, o)
 	if err != nil {
 		return Result{}, err
 	}
@@ -126,7 +177,9 @@ func (f *Fetcher) historical(o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	versions = slices.DeleteFunc(versions, func(v archive.Version) bool { return (v.Meta.Git != nil) != (o.git != nil) })
+	versions = slices.DeleteFunc(versions, func(v archive.Version) bool {
+		return (v.Meta.Git != nil) != (o.git != nil) || !o.Select && !sameSession(v.Meta, o)
+	})
 	if len(versions) == 0 {
 		return Result{}, errs.New(errs.CacheMiss, "no stored versions of %s", o.URL)
 	}
@@ -215,7 +268,7 @@ func storedTitle(meta archive.Meta, markdown string) string {
 
 // freshnessOf reads the cache policy the server declared.
 func freshnessOf(h http.Header) archive.Freshness {
-	cacheControl := h.Get("Cache-Control")
+	cacheControl := strings.Join(h.Values("Cache-Control"), ", ")
 	fresh := archive.Freshness{
 		CacheControl: cacheControl,
 		NoStore:      hasDirective(cacheControl, "no-store"),

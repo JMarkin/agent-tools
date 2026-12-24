@@ -73,3 +73,23 @@ func TestSelector(t *testing.T) {
 		t.Error("invalid range")
 	}
 }
+
+func TestVisibleHeading(t *testing.T) {
+	body := "# <https://example.org> <a@example.org>\n## A &amp; B &#43; `&amp;`"
+	want := "1:2 # https://example.org a@example.org\n2:2 ## A & B + &amp;\n"
+	if got := Outline(body); got != want {
+		t.Errorf("outline %q, want %q", got, want)
+	}
+	if _, err := Section(body, "A & B + &amp;"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEmptyHeadingBoundary(t *testing.T) {
+	for _, body := range []string{"# A\ntext\n#\nother", "# A\n```\n#\n```\n  #\nother"} {
+		span, err := Section(body, "A")
+		if err != nil || span.Last != span.Total-2 {
+			t.Errorf("%q: %+v %v", body, span, err)
+		}
+	}
+}

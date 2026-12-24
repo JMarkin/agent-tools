@@ -181,11 +181,12 @@ func listingDocument(link Link, rev Revision, dirPath string, entries []githubEn
 	markdown += "Path: `" + displayPath(dirPath) + "` · Ref: `" + rev.Ref + "` · Commit: `" + rev.Commit + "`\n\n"
 	markdown += entryTable(entries)
 	return content.Document{
-		Title:    link.Project + "/" + displayPath(dirPath),
-		SiteName: "GitHub",
-		Provider: "github",
-		Markdown: markdown,
-		Meta:     githubMeta(link, rev, dirPath, ShapeTree),
+		Title:        link.Project + "/" + displayPath(dirPath),
+		SiteName:     "GitHub",
+		Provider:     "github",
+		Markdown:     markdown,
+		Meta:         githubMeta(link, rev, dirPath, ShapeTree),
+		SourceMarkup: []byte(markdown),
 	}
 }
 
@@ -209,11 +210,12 @@ func rootDocument(link Link, rev Revision, repo githubRepo, entries []githubEntr
 		markdown += "\n## README\n\n" + body + "\n"
 	}
 	return content.Document{
-		Title:    link.Project,
-		SiteName: "GitHub",
-		Provider: "github",
-		Markdown: markdown,
-		Meta:     githubMeta(link, rev, "", ShapeRoot),
+		Title:        link.Project,
+		SiteName:     "GitHub",
+		Provider:     "github",
+		Markdown:     markdown,
+		Meta:         githubMeta(link, rev, "", ShapeRoot),
+		SourceMarkup: []byte(markdown),
 	}
 }
 

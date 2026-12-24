@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/mdselect"
 	"net/url"
 	"strings"
 	"testing"
@@ -55,6 +56,17 @@ func TestGistRead(t *testing.T) {
 			doc, resp, err := r.read(t.Context(), rev, 0)
 			if err != nil {
 				t.Fatal(err)
+			}
+			var sel mdselect.Selector
+			if err := sel.Lines("1"); err != nil {
+				t.Fatal(err)
+			}
+			report, err := (&Fetcher{}).scanBody(doc, sourceOf(doc, resp), Options{Select: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line, _, err := sel.Apply(report.Markdown); err != nil || line == "" || !strings.HasPrefix(doc.Markdown, line) {
+				t.Fatal(line, err)
 			}
 			if calls != tc.calls || doc.Provider != "github" || doc.Meta["repo"] != "gist/abc123" || doc.Meta["commit"] != sha || doc.Meta["path"] != tc.want {
 				t.Fatalf("calls=%d doc=%+v", calls, doc)

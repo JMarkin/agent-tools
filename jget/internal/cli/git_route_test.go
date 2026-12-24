@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
 	"strings"
 	"testing"
 )
@@ -22,6 +23,19 @@ func TestGitRouteCLI(t *testing.T) {
 		code, out, diag := runCLI(t, append([]string{"fetch"}, args...)...)
 		if code == 0 {
 			t.Errorf("%v: %s %s", args, out, diag)
+		}
+	}
+}
+
+func TestGitRenderedSelection(t *testing.T) {
+	for _, kind := range []string{"git", "gist"} {
+		env := output.Envelope{Git: map[string]string{"kind": kind}, Markdown: "# File\n\nbody\n", Provider: kind}
+		var o fetchOptions
+		if err := o.selection.Lines("3"); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.selectBody(&env, "refuse"); err != nil || env.Markdown != "body\n" || env.Git["kind"] != kind {
+			t.Fatal(env, err)
 		}
 	}
 }

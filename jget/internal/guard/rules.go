@@ -95,11 +95,3 @@ func excerpt(text string) string {
 func finding(severity, rule, text string, offset int) output.Finding {
 	return output.Finding{Severity: severity, Rule: rule, Excerpt: excerpt(text), Offset: offset}
 }
-
-// capReport trims a finding list to the report limit.
-func capReport(findings []output.Finding) []output.Finding {
-	if len(findings) <= reportLimit {
-		return findings
-	}
-	return findings[:reportLimit]
-}

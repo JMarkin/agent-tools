@@ -18,6 +18,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/fetch"
 	"git.jmarkin.ru/jmarkin/agent-tools/jget/internal/output"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
 )
 
 const pageHTML = `<!doctype html><html><head><title>Garden tools</title></head><body><article>
@@ -637,5 +638,76 @@ func checkFrontMatterProvider(t *testing.T, page string) {
 	}
 	if !strings.Contains(head, "provider: confluence") {
 		t.Fatalf("front matter = %q, want the provider", head)
+	}
+}
+
+func TestFetchSelectionPreflight(t *testing.T) {
+	inTempHome(t)
+	for _, flags := range [][]string{{"--toc", "--toc"}, {"--toc", "--lines=2"}, {"--lines="}, {"--section="}, {"--lines=0"}, {"--section=x", "--section=y"}, {"--toc", "--raw-html"}, {"--toc", "--diff"}, {"--toc", "--focus=x"}, {"--toc", "--route-only"}, {"--lines=1", "--json-path=x"}} {
+		code, out, _ := runAgain(t, append([]string{"fetch", "./missing.html"}, flags...)...)
+		if code != 2 || out != "" {
+			t.Errorf("%v returned %d %q", flags, code, out)
+		}
+	}
+	t.Setenv("JGET_GUARD_BYPASS", "1")
+	if code, _, _ := runAgain(t, "fetch", "./missing.html", "--toc"); code != 2 {
+		t.Fatal(code)
+	}
+	for _, name := range []string{"context", "submit"} {
+		if code, _, diag := runAgain(t, name, "--lines=1"); code != 2 || !strings.Contains(diag, "unknown flag: --lines") {
+			t.Error(name)
+		}
+	}
+}
+
+func TestFetchSelectionOutput(t *testing.T) {
+	inTempHome(t)
+	page := strings.Replace(pageHTML, "</article>", `<h2>Late</h2><p>Unicode: 世界</p><p hidden>private canary</p></article>`, 1)
+	srv, _ := fixture(t, page, "text/html")
+	code, body, _ := runAgain(t, "fetch", srv.URL, "--section=Late", "--max-tokens=1", "--format=json", "--no-cache")
+	var cut output.Envelope
+	if code != 0 || json.Unmarshal([]byte(body), &cut) != nil || !cut.Truncated || strings.Contains(cut.Markdown, "世界") {
+		t.Fatal(code, body)
+	}
+	for _, format := range []string{"json", "jsonl", "md"} {
+		code, out, diag := runAgain(t, "fetch", srv.URL, "--section=Late", "--format="+format, "--meta", "--max-tokens=16", "--no-cache", "--cookie=sid=one")
+		if code != 0 || !strings.Contains(out, "世界") || !strings.Contains(diag, "guard") || !strings.Contains(diag, "ingest=1") || strings.Contains(diag, "private canary") {
+			t.Fatalf("%d: %s %s", code, out, diag)
+		}
+		if format == "md" {
+			continue
+		}
+		var env output.Envelope
+		if json.Unmarshal([]byte(out), &env) != nil || env.CredentialSource != credExplicit || env.Guard == nil || env.Guard.Empty() || env.Truncated || env.Tokens != textcap.Tokens(env.Markdown) || strings.Contains(env.Markdown, "spade") {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestFetchSelectionDestinations(t *testing.T) {
+	home := inTempHome(t)
+	root := filepath.Join(home, "archive")
+	t.Setenv("JGET_ARCHIVE_DIR", root)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(home, "link")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	src := "file://" + writeFixture(t, "a.html", webPage+"<p hidden>canary</p>")
+	dest := filepath.Join(home, "out")
+	code, out, diag := runAgain(t, "fetch", src, "--lines=1:", "--max-tokens=1", "-o", dest)
+	if code != 0 || out != "" || !strings.Contains(diag, "ingest=1") || strings.Contains(diag, "canary") {
+		t.Fatal(code, diag)
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil || !strings.Contains(string(data), "archive stays untouched") {
+		t.Fatal(err, string(data))
+	}
+	for _, file := range []string{dest, filepath.Join(root, "new"), filepath.Join(alias, "new")} {
+		if code, _, _ := runAgain(t, "fetch", src, "--toc", "-o", file); code != 2 {
+			t.Errorf("accepted %q: %d", file, code)
+		}
 	}
 }

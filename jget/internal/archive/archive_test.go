@@ -287,3 +287,19 @@ func TestVersionsOnMissingEntry(t *testing.T) {
 		t.Fatalf("versions = %d", len(versions))
 	}
 }
+
+func TestSelectionStampRoundTrip(t *testing.T) {
+	a := New(t.TempDir())
+	entry, err := Derive(a.Root, "https://example.com/a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.Append(entry, Fetch{Meta: Meta{URL: entry.URL, FetchedAt: time.Now(), SelectionProof: "proof"}, Markdown: []byte("text")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions, err := a.Versions(entry)
+	if err != nil || len(versions) != 1 || versions[0].Meta.SelectionProof != "proof" {
+		t.Fatal("lost proof", err)
+	}
+}
