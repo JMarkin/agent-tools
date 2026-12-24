@@ -11,6 +11,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/errs"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/pageref"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/mdselect"
 )
 
 // pageRow is one listing entry: a page and its depth in the listing being printed.
@@ -63,15 +64,19 @@ func newPageCmd() *cobra.Command {
 
 // newPageGetCmd reads one page and prints the body below its metadata.
 func newPageGetCmd() *cobra.Command {
+	var sel mdselect.Selector
 	cmd := &cobra.Command{
 		Use:   "get <ref|--space K --title T>",
 		Short: "read one page as Markdown or storage XHTML",
 		Args:  usageArgs(cobra.MaximumNArgs(1)),
-		RunE:  runPageGet,
+		RunE:  func(cmd *cobra.Command, args []string) error { return runPageGet(cmd, args, sel) },
 	}
 	refFlags(cmd)
 	bodyFormatFlag(cmd)
 	cmd.Flags().StringP("output", "o", "", "write the body to this file, uncapped")
+	cmd.Flags().Func("lines", "select one line or inclusive A:B range", sel.Lines)
+	cmd.Flags().Func("section", "select a unique Markdown heading and descendants", sel.Heading)
+	cmd.Flags().BoolFunc("toc", "list Markdown headings and line ranges", sel.TOC)
 	cmd.Flags().Bool("offline", false, "use only a cached page")
 	cmd.Flags().Bool("no-cache", false, "bypass page cache")
 	cmd.Flags().Bool("path", false, "return metadata and the full local Markdown path")
@@ -79,7 +84,7 @@ func newPageGetCmd() *cobra.Command {
 }
 
 // runPageGet prints the capped body, or writes the uncapped one to --output.
-func runPageGet(cmd *cobra.Command, args []string) error {
+func runPageGet(cmd *cobra.Command, args []string, sel mdselect.Selector) error {
 	ref, err := referenceOf(cmd, args)
 	if err != nil {
 		return err
@@ -92,21 +97,31 @@ func runPageGet(cmd *cobra.Command, args []string) error {
 	if incompatibleRead(bypass, offline, pathOnly, dest, format) {
 		return errs.New(errs.Usage, "incompatible page cache flags")
 	}
-	if format != bodyMarkdown && format != bodyStorage {
-		return errs.New(errs.Usage, "unknown body format")
+	if err := validateSelection(sel, pathOnly, format); err != nil {
+		return err
 	}
 	view, err := pageForRead(cmd, args, ref, dest)
 	if err != nil {
 		return err
 	}
-	return emitPageView(cmd, view, dest, pathOnly)
+	return emitPageView(cmd, view, dest, pathOnly, sel)
+}
+
+func validateSelection(sel mdselect.Selector, pathOnly bool, format string) error {
+	if format != bodyMarkdown && format != bodyStorage {
+		return errs.New(errs.Usage, "unknown body format")
+	}
+	if sel.Active() && (pathOnly || format != bodyMarkdown) {
+		return errs.New(errs.Usage, "selectors require Markdown without --path")
+	}
+	return nil
 }
 
 func incompatibleRead(bypass, offline, pathOnly bool, dest, format string) bool {
 	return bypass && (offline || pathOnly) || pathOnly && (dest != "" || format != bodyMarkdown)
 }
 
-func emitPageView(cmd *cobra.Command, v *pageView, dest string, pathOnly bool) error {
+func emitPageView(cmd *cobra.Command, v *pageView, dest string, pathOnly bool, sel mdselect.Selector) error {
 	body := v.Page.Markdown
 	if bodyFormatOf(cmd) == bodyStorage {
 		body = v.Page.Body
@@ -116,10 +131,17 @@ func emitPageView(cmd *cobra.Command, v *pageView, dest string, pathOnly bool) e
 	if pathOnly {
 		body = ""
 	}
+	body, span, err := sel.Apply(body)
+	if err != nil {
+		return errs.New(errs.Usage, "%s", err)
+	}
 	p := output.Payload{Header: metadataText(&v.Page), Fields: pageFields(&v.Page, body), Tags: v.tags, RequirePath: pathOnly}
+	if sel.Active() {
+		addBounds(&p, span)
+	}
 	if v.path != "" {
 		p.Fields["path"] = v.path
-		p.Text = "path=" + v.path + "\n"
+		p.Text += "path=" + v.path + "\n"
 	}
 	if dest == "" {
 		p.Text += body

@@ -16,6 +16,7 @@ import (
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/output"
 	"git.jmarkin.ru/jmarkin/agent-tools/jconf/internal/pageref"
 	"git.jmarkin.ru/jmarkin/agent-tools/lib/textcap"
+	"git.jmarkin.ru/jmarkin/agent-tools/lib/textselect"
 )
 
 const (
@@ -201,6 +202,16 @@ func stamp(t time.Time) string {
 func metadataText(page *confluence.Page) string {
 	return fmt.Sprintf("id=%s space=%s version=%d updated=%s parent=%s title=%q\nurl=%s\n",
 		page.ID, page.Space, page.Version, stamp(page.Updated), page.Parent, page.Title, page.URL)
+}
+
+func addBounds(p *output.Payload, s textselect.Span) {
+	p.Tags = append(p.Tags, ":partial")
+	if s.First != 0 {
+		p.Fields["line_start"], p.Fields["line_end"] = s.First, s.Last
+		p.Text += fmt.Sprintf("lines=%d:%d ", s.First, s.Last)
+	}
+	p.Fields["total_lines"] = s.Total
+	p.Text += fmt.Sprintf("total_lines=%d\n", s.Total)
 }
 
 // pageFields is the JSON shape of one page read.

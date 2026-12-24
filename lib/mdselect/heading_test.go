@@ -1,6 +1,9 @@
 package mdselect
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 const document = "intro\n# Deploy\n## **Run** [now](https://example.com)\n\n~~~text\n# hidden\n~~~\n> # quote\n\n- # list\n\nNext\n====\ntext\n"
 
@@ -37,5 +40,36 @@ func TestSection(t *testing.T) {
 	}
 	if got := Outline("  # Hello `world`\r\nbody"); got != "1:2 # Hello world\n" {
 		t.Fatal(got)
+	}
+}
+
+func TestSelector(t *testing.T) {
+	for _, kind := range []string{"lines", "section", "toc"} {
+		var sel Selector
+		bind := map[string]func(string) error{"lines": sel.Lines, "section": sel.Heading, "toc": sel.TOC}
+		arg := map[string]string{"lines": "2", "section": "Deploy", "toc": "true"}[kind]
+		if err := bind[kind](arg); err != nil || !sel.Active() {
+			t.Fatal(kind, err)
+		}
+		if err := bind[kind](arg); err == nil {
+			t.Fatal("duplicate accepted")
+		}
+		view, span, err := sel.Apply(document)
+		if err != nil || span.Total != 14 || !strings.Contains(view, "Deploy") {
+			t.Error(kind, span, err)
+		}
+	}
+	var s Selector
+	if s.Lines("0") == nil || s.Heading(" ") == nil || s.TOC("bad") == nil {
+		t.Error("invalid selector accepted")
+	}
+	if _, _, err := s.Apply(document); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Lines("100"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Apply(document); err == nil {
+		t.Error("invalid range")
 	}
 }

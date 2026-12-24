@@ -49,9 +49,9 @@
 
 **Independent test**: Quickstart step 3 compares every selected line with a seeded local file.
 
-- [ ] T022 [US2] FR-006 FR-007 FR-012 Test selector conflicts, duplicate and explicitly empty flags, invalid ranges, fenced headings, nested and ambiguous titles, raw rejection, offline, selection before cap, JSON bounds, tags and complete selected -o in jconf/internal/cli/page_select_test.go.
-- [ ] T023 [US2] FR-007 FR-012 Bind page get selectors, validate syntax and conflicts early and call lib/textselect and lib/mdselect with the complete body in jconf/internal/cli/page.go.
-- [ ] T024 [US2] FR-006 FR-007 Apply selection before output handling, report bounds and :partial in jconf/internal/cli/page.go and jconf/internal/cli/source.go.
+- [X] T022 [US2] FR-006 FR-007 FR-012 Test selector conflicts, duplicate and explicitly empty flags, invalid ranges, fenced headings, nested and ambiguous titles, raw rejection, offline, selection before cap, JSON bounds, tags and complete selected -o in jconf/internal/cli/page_select_test.go.
+- [X] T023 [US2] FR-007 FR-012 Bind page get selectors, validate syntax and conflicts early and call lib/textselect and lib/mdselect with the complete body in jconf/internal/cli/page.go.
+- [X] T024 [US2] FR-006 FR-007 Apply selection before output handling, report bounds and :partial in jconf/internal/cli/page.go and jconf/internal/cli/source.go.
 
 **Checkpoint**: Approve T022 before T023. Check saved bytes and existing raw behavior.
 

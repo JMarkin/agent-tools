@@ -66,6 +66,10 @@ func headings(body string) ([]heading, textselect.Index) {
 
 func Outline(body string) string {
 	rows, _ := headings(body)
+	return renderOutline(rows)
+}
+
+func renderOutline(rows []heading) string {
 	var b strings.Builder
 	for _, h := range rows {
 		fmt.Fprintf(&b, "%d:%d %s %s\n", h.first, h.last, strings.Repeat("#", h.level), h.title)
